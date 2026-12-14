@@ -79,8 +79,11 @@ Preserve=hello
     $tray = Get-LauncherField $settings 'trayHeader'
     $save = Get-LauncherField $settings 'commit'
     $status = Get-LauncherField $settings 'feedback'
-    $author = $settings.Controls | Where-Object { $_.Text -eq '原作者 xudaxia666' }
-    Assert-LauncherUI ($author.Visible -and $author.Right -lt (Get-LauncherField $settings 'cancelButton').Left) '署名位于设置底栏左侧'
+    $aboutButton = Get-LauncherField $settings 'aboutButton'
+    $about = Get-LauncherField $window 'about'
+    $author = Get-LauncherField $about 'author'
+    $repo = Get-LauncherField $about 'repository'
+    Assert-LauncherUI ($aboutButton.Visible -and $aboutButton.Right -lt (Get-LauncherField $settings 'cancelButton').Left) '关于墨影入口位于设置底栏左侧'
     $shot = Get-LauncherField $settings 'shot'
     $fps = Get-LauncherField $settings 'fps'
     $path = (Get-LauncherField $settings 'folderField').Editor
@@ -91,11 +94,23 @@ Preserve=hello
     Set-LauncherKey $shot 'Control, Alt, S'
     $save.PerformClick()
     Assert-LauncherUI ($status.Text -like '*相同*' -and (Get-FileHash $ini).Hash -eq $before) '拦截重复组合键'
-    Assert-LauncherUI ($author.Visible -and $status.Visible -and !$author.Bounds.IntersectsWith($status.Bounds)) '快捷键提示不覆盖署名'
+    Assert-LauncherUI ($aboutButton.Visible -and $status.Visible -and !$aboutButton.Bounds.IntersectsWith($status.Bounds)) '快捷键提示不覆盖关于入口'
+    $aboutButton.PerformClick()
+    Assert-LauncherUI ($about.Visible -and !$save.Visible -and $author.Visible -and $repo.Visible -and
+        $author.Text -eq 'xudaxia666' -and $author.Url -ceq 'https://github.com/xudaxia666' -and
+        $repo.Url -ceq 'https://github.com/xudaxia666/Moying' -and $repo.Bottom -le $about.Height -and
+        $about.AccessibleName.Contains($assembly.GetName().Version.ToString(3))) '关于页显示版本、作者主页与公开仓库链接'
+    Assert-TitleBarPaint $header '关于墨影'
+    (Get-LauncherField $header 'back').PerformClick()
+    Assert-LauncherUI ($keys.Expanded -and $shot.Text -eq 'Ctrl+Alt+S' -and $status.Text -like '*相同*') '返回设置后保留校验反馈'
     Set-LauncherKey $shot 'Control, Shift, Q'
     $record.PerformClick()
     Set-LauncherKey $fps 'Down'
     $path.Text = 'relative'
+    $aboutButton.PerformClick()
+    Set-LauncherKey $window 'Escape'
+    Assert-LauncherUI ($settings.Visible -and $record.Expanded -and $fps.Value -eq 60 -and $path.Text -eq 'relative' -and
+        (Get-FileHash $ini).Hash -eq $before) 'Esc 从关于页返回原分组，未保存的草稿不丢失、不落盘'
     $tray.PerformClick()
     $save.PerformClick()
     Assert-LauncherUI ($status.Text -like '*完整*' -and $path.Visible -and $fps.Value -eq 60 -and
@@ -128,8 +143,8 @@ Preserve=hello
     Assert-LauncherUI ($settings.Visible -and $shot.Text -eq $after.ScreenshotKey -and $fps.Value -eq 60) '托盘进入设置回显'
     $tray.PerformClick()
     $tray.PerformClick()
-    Assert-LauncherUI (!$tray.Expanded -and $save.Bottom -le $settings.Height -and $author.Visible -and
-        $author.Top -ge (Get-LauncherField $settings 'scrolling').Bottom) '折叠后保留署名和保存入口'
+    Assert-LauncherUI (!$tray.Expanded -and $save.Bottom -le $settings.Height -and $aboutButton.Visible -and
+        $aboutButton.Top -ge (Get-LauncherField $settings 'scrolling').Bottom) '折叠后保留关于和保存入口'
     Assert-TitleBarPaint $header '设置全部折叠'
     (Get-LauncherField $header 'back').PerformClick()
     Assert-TitleBarPaint $header '返回首页'

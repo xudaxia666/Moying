@@ -4,13 +4,15 @@ using static NTLauncher.LauncherStyle;
 
 namespace NTLauncher;
 
+internal enum LauncherPage { Home = 0, Settings = 1, About = 2 }
+
 internal sealed class LauncherHeader : Panel
 {
     private readonly Bitmap home = LoadPainting("InkHome"), settings = LoadPainting("InkSettings");
-    private readonly Bitmap logo = LoadLogo();
+    internal Bitmap Logo { get; } = LoadLogo();
     private readonly WindowButton back = new("返回快捷操作", Glyph.Back);
     private readonly WindowButton minimize = new("最小化", Glyph.Minimize), close = new("关闭到托盘", Glyph.Close);
-    private bool general;
+    private LauncherPage page;
 
     [DllImport("user32.dll", EntryPoint = "SendMessageW")]
     private static extern IntPtr SendMessage(IntPtr window, int msg, IntPtr wParam, IntPtr lParam);
@@ -40,11 +42,12 @@ internal sealed class LauncherHeader : Panel
         Controls.AddRange([back, minimize, close]);
     }
 
-    public void Arrange(bool showSettings)
+    public void Arrange(LauncherPage current)
     {
-        general = showSettings;
+        page = current;
         int P(int v) => LogicalToDeviceUnits(v);
-        back.Visible = general;
+        back.Visible = page != LauncherPage.Home;
+        back.AccessibleName = back.Text = page == LauncherPage.About ? "返回通用设置" : "返回快捷操作";
         back.SetBounds(P(9), 0, P(41), Height);
         minimize.SetBounds(Width - P(79), 0, P(36), P(41));
         close.SetBounds(Width - P(43), 0, P(36), P(41));
@@ -68,6 +71,7 @@ internal sealed class LauncherHeader : Panel
         var g = e.Graphics;
         g.Clear(Color.White);
         float d = DeviceDpi / 96f;
+        bool general = page != LauncherPage.Home;
         var image = general ? settings : home;
         // 画稿按原比例从底边对齐。设置页画稿上部留白被裁去，山脊不与返回按钮重叠。
         float w = general ? Math.Min(Width * .65f, Height * 5.3f) : Math.Min(Width, Height * 2.65f);
@@ -80,11 +84,17 @@ internal sealed class LauncherHeader : Panel
         if (!general)
         {
             int side = Math.Min(LogicalToDeviceUnits(54), Height / 2);
-            g.DrawImage(logo, new Rectangle(LogicalToDeviceUnits(20), (Height - side) / 2, side, side));
+            g.DrawImage(Logo, new Rectangle(LogicalToDeviceUnits(20), (Height - side) / 2, side, side));
         }
         int left = LogicalToDeviceUnits(general ? 60 : 81);
         using var font = Typeface((general ? 20 : 32) * d, true);
-        TextRenderer.DrawText(g, general ? "通用设置" : AppIdentity.Name, font,
+        string title = page switch
+        {
+            LauncherPage.About => "关于墨影",
+            LauncherPage.Settings => "通用设置",
+            _ => AppIdentity.Name
+        };
+        TextRenderer.DrawText(g, title, font,
             new Rectangle(left, 0, Width - left, Height), Ink, Line);
     }
 
@@ -94,7 +104,7 @@ internal sealed class LauncherHeader : Panel
         {
             home.Dispose();
             settings.Dispose();
-            logo.Dispose();
+            Logo.Dispose();
         }
         base.Dispose(disposing);
     }

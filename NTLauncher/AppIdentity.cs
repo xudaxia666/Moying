@@ -4,6 +4,10 @@ internal static class AppIdentity
 {
     public const string Name = "墨影";
     public const string Title = Name + " · 截图与录屏";
+    public const string Author = "xudaxia666";
+    public const string AuthorUrl = "https://github.com/" + Author;
+    public const string RepositoryUrl = AuthorUrl + "/Moying";
+    public static string Version => typeof(AppIdentity).Assembly.GetName().Version!.ToString(3);
     public static string Caption(string operation) => $"{Name} · {operation}";
 
     // 自启动和离线翻译都要使用本次构建的应用入口，不能误启动旧目录的副本或 dotnet 宿主。

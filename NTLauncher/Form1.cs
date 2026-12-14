@@ -19,11 +19,13 @@ internal sealed partial class Form1 : Form
     private readonly LaunchTile settingsTab = new("通用设置", LaunchAction.Settings);
     private readonly Label notice = new() { TextAlign = ContentAlignment.MiddleCenter, AutoEllipsis = true, ForeColor = LauncherStyle.Red };
     private readonly GeneralSettingsPage settings;
+    private readonly AboutPage about;
     private readonly ToolTip tips = new();
     private ShortcutRegistry? shortcuts;
     private RecordingAreaForm? picker;
     private RecordingForm? toolbar;
-    private bool exiting, loaded, onSettings, resourcesDisposed;
+    private bool exiting, loaded, resourcesDisposed;
+    private LauncherPage currentPage;
     private string hotkeyError = "";
     [DllImport("dwmapi.dll")] private static extern int DwmFlush();
     [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
@@ -44,17 +46,19 @@ internal sealed partial class Form1 : Form
         DoubleBuffered = true;
         ClientSize = new Size(400, 394);
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath) ?? SystemIcons.Application;
-        header = new LauncherHeader(() => ShowPage(false)) { TabIndex = 2 };
+        header = new LauncherHeader(() => ShowPage(currentPage == LauncherPage.About)) { TabIndex = 2 };
         settings = new GeneralSettingsPage(Apply, () => ShowPage(false)) { Visible = false };
+        about = new AboutPage(header.Logo) { Visible = false };
+        settings.AboutRequested += () => LayoutPage(LauncherPage.About);
         settings.SectionChanged += () =>
         {
-            if (onSettings)
+            if (currentPage == LauncherPage.Settings)
             {
-                LayoutPage(true);
+                LayoutPage(LauncherPage.Settings);
             }
         };
         home.Controls.AddRange([shotTile, recordTile, files, settingsTab, notice]);
-        Controls.AddRange([home, settings, header]);
+        Controls.AddRange([home, settings, about, header]);
         shotTile.Click += (_, _) => TakeScreenshot();
         recordTile.Click += (_, _) => BeginSelection();
         files.Click += (_, _) => OpenFolder();
@@ -103,7 +107,7 @@ internal sealed partial class Form1 : Form
         shortcuts = new ShortcutRegistry(Handle);
         hotkeyError = string.Join("；", shortcuts.Apply(prefs, () => { }, true));
         RefreshHome();
-        LayoutPage(false);
+        LayoutPage(LauncherPage.Home);
     }
     protected override void OnShown(EventArgs e)
     {
@@ -123,7 +127,8 @@ internal sealed partial class Form1 : Form
         {
             return;
         }
-        if (general && (!onSettings || !Visible))
+        // 在同一设置会话内查看关于页不重新读盘，返回时保留展开分组、输入草稿和校验反馈。
+        if (general && (currentPage == LauncherPage.Home || !Visible))
         {
             settings.LoadSettings(prefs);
         }
@@ -139,36 +144,58 @@ internal sealed partial class Form1 : Form
         {
             WindowState = FormWindowState.Normal;
         }
-        LayoutPage(general);
+        LayoutPage(general ? LauncherPage.Settings : LauncherPage.Home);
         Activate();
     }
-    private void LayoutPage(bool general)
+
+    protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
-        bool switching = onSettings != general;
-        onSettings = general;
+        if (currentPage == LauncherPage.About && keyData == Keys.Escape)
+        {
+            ShowPage(true);
+            return true;
+        }
+        return base.ProcessCmdKey(ref msg, keyData);
+    }
+
+    private void LayoutPage(LauncherPage page)
+    {
+        bool switching = currentPage != page;
+        currentPage = page;
+        bool general = page != LauncherPage.Home;
         var work = Screen.FromControl(this).WorkingArea;
         int P(int value) => LogicalToDeviceUnits(value);
         int warning = string.IsNullOrEmpty(hotkeyError) ? 0 : P(32);
         int width = Math.Min(P(general ? 504 : 400), Math.Max(1, work.Width - P(16)));
-        int height = Math.Min(general ? P(settings.LogicalHeight + 62) : P(394) + warning,
-            Math.Max(1, work.Height - P(16)));
+        int height = Math.Min(page switch
+        {
+            LauncherPage.About => P(AboutPage.LogicalHeight + 62),
+            LauncherPage.Settings => P(settings.LogicalHeight + 62),
+            _ => P(394) + warning
+        }, Math.Max(1, work.Height - P(16)));
         int x = Left + (switching ? (Width - width) / 2 : 0);
         int y = Top + (switching ? (Height - height) / 2 : 0);
         SuspendLayout();
         Bounds = new Rectangle(Math.Clamp(x, work.Left, work.Right - width), Math.Clamp(y, work.Top, work.Bottom - height), width, height);
         int top = general ? P(62) : Math.Clamp(height - P(242) - warning, P(65), P(152));
         header.SetBounds(0, 0, width, top);
-        header.Arrange(general);
+        header.Arrange(page);
         if (general)
         {
             home.Hide();
-            settings.SetBounds(0, top, width, Math.Max(1, height - top));
-            settings.Show();
-            settings.UpdateMetrics();
+            settings.Visible = page == LauncherPage.Settings;
+            about.Visible = page == LauncherPage.About;
+            Control content = page == LauncherPage.Settings ? settings : about;
+            content.SetBounds(0, top, width, Math.Max(1, height - top));
+            if (page == LauncherPage.Settings)
+            {
+                settings.UpdateMetrics();
+            }
         }
         else
         {
             settings.Hide();
+            about.Hide();
             home.SetBounds(0, top, width, Math.Max(1, height - top));
             int footer = Math.Min(P(48), home.Height / 4);
             int folder = Math.Min(P(56), home.Height / 4);
@@ -194,7 +221,7 @@ internal sealed partial class Form1 : Form
         base.OnDpiChanged(e);
         if (loaded)
         {
-            BeginInvoke(new Action(() => LayoutPage(onSettings)));
+            BeginInvoke(new Action(() => LayoutPage(currentPage)));
         }
     }
     private void RefreshHome()
@@ -377,7 +404,7 @@ internal sealed partial class Form1 : Form
     {
         if (m.Msg == HotKey.WM_HOTKEY && shortcuts != null && shortcuts.Resolve(m.WParam.ToInt32(), out var command))
         {
-            if (onSettings && Visible && settings.ActiveEditor is { } editor)
+            if (currentPage == LauncherPage.Settings && Visible && settings.ActiveEditor is { } editor)
             {
                 editor.CaptureShortcut(command.Key);
                 return;

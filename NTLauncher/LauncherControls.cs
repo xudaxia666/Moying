@@ -18,7 +18,7 @@ internal static class LauncherStyle
     {
         Down = 0xE70D, Up = 0xE70E, Close = 0xE711, Settings = 0xE713, Video = 0xE714,
         Forward = 0xE72A, Back = 0xE72B, Minimize = 0xE738, Keyboard = 0xE765, Next = 0xE76C,
-        Power = 0xE7E8, Folder = 0xE8B7
+        Power = 0xE7E8, Folder = 0xE8B7, Info = 0xE946
     }
 
     public static void Icon(Graphics g, Glyph icon, float cx, float cy, float size, Color color)
