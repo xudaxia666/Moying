@@ -26,6 +26,7 @@ internal sealed class GeneralSettingsPage : UserControl
     private readonly SettingsSection trayHeader = new("启动与托盘", LauncherStyle.Glyph.Power);
     private readonly Panel scrolling = new() { AutoScroll = true }, page = new();
     private readonly Panel keyboard = new(), recording = new(), tray = new();
+    private readonly Label author = Caption("原作者 xudaxia666");
     private readonly Label feedback = Caption(""), pathLabel = Caption("保存目录"),
         fpsLabel = Caption("帧率"), modeLabel = Caption("窗口帧率模式");
     private readonly LauncherButton browse = new("浏览…"), commit = new("保存设置") { Primary = true }, cancelButton = new("取消");
@@ -83,9 +84,15 @@ internal sealed class GeneralSettingsPage : UserControl
         }
         page.Controls.AddRange([keysHeader, keyboard, recordHeader, recording, trayHeader, tray]);
         scrolling.Controls.Add(page);
+        author.Font = new Font("Microsoft YaHei UI", 9f);
+        author.ForeColor = LauncherStyle.Muted;
         feedback.AccessibleName = "保存反馈";
         feedback.Font = new Font("Microsoft YaHei UI", 9.5f);
-        feedback.TextChanged += (_, _) => tips.SetToolTip(feedback, feedback.Text);
+        feedback.TextChanged += (_, _) =>
+        {
+            tips.SetToolTip(feedback, feedback.Text);
+            ArrangeFooterText();
+        };
         cancelButton.Click += (_, _) => cancel();
         commit.Click += (_, _) =>
         {
@@ -109,7 +116,7 @@ internal sealed class GeneralSettingsPage : UserControl
                 feedback.Text = ex.GetBaseException().Message;
             }
         };
-        Controls.AddRange([scrolling, feedback, cancelButton, commit]);
+        Controls.AddRange([scrolling, author, feedback, cancelButton, commit]);
         Expand(keysHeader);
     }
 
@@ -198,8 +205,19 @@ internal sealed class GeneralSettingsPage : UserControl
         int mid = Height - footer / 2;
         commit.SetBounds(Width - margin - P(112), mid - P(18), P(112), P(36));
         cancelButton.SetBounds(commit.Left - gap - P(75), commit.Top, P(75), commit.Height);
-        feedback.SetBounds(margin, mid - P(36), cancelButton.Left - margin - gap, P(72));
+        ArrangeFooterText();
         Invalidate();
+    }
+
+    private void ArrangeFooterText()
+    {
+        int P(int value) => LogicalToDeviceUnits(value);
+        int left = P(20), width = Math.Max(1, cancelButton.Left - left - P(10));
+        // 署名固定在设置底栏。保存或校验产生提示时，左侧按实际行数上下排布，给按钮保留完整宽度。
+        int message = feedback.Text.Length == 0 ? 0 : Math.Min(P(54), feedback.GetPreferredSize(new Size(width, 0)).Height);
+        int top = commit.Top + (commit.Height - P(22) - message) / 2;
+        author.SetBounds(left, top, width, P(22));
+        feedback.SetBounds(left, author.Bottom, width, message);
     }
 
     protected override void OnPaint(PaintEventArgs e)

@@ -81,9 +81,6 @@ internal sealed class LauncherHeader : Panel
         {
             int side = Math.Min(LogicalToDeviceUnits(54), Height / 2);
             g.DrawImage(logo, new Rectangle(LogicalToDeviceUnits(20), (Height - side) / 2, side, side));
-            using var author = Typeface(13 * d);
-            var caption = new Rectangle(LogicalToDeviceUnits(22), (Height + side) / 2, Width / 2, Math.Min(Height / 4, LogicalToDeviceUnits(28)));
-            TextRenderer.DrawText(g, "原作者 xudaxia666", author, caption, Muted, Line);
         }
         int left = LogicalToDeviceUnits(general ? 60 : 81);
         using var font = Typeface((general ? 20 : 32) * d, true);
@@ -102,8 +99,18 @@ internal sealed class LauncherHeader : Panel
         base.Dispose(disposing);
     }
 
-    private sealed class WindowButton(string name, Glyph symbol) : LauncherButton(name)
+    private sealed class WindowButton : LauncherButton
     {
+        private readonly Glyph symbol;
+
+        public WindowButton(string name, Glyph symbol) : base(name)
+        {
+            this.symbol = symbol;
+            // 平面按钮默认跳过背景绘制。图标未覆盖的部分必须先重绘父级山水图，避免复用其它按钮的残影。
+            SetStyle(ControlStyles.Opaque, false);
+            BackColor = Color.Transparent;
+        }
+
         protected override void PaintButton(Graphics g, float d)
         {
             if (Hot)

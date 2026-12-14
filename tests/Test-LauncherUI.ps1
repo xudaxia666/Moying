@@ -29,6 +29,20 @@ function Set-LauncherKey($control, [System.Windows.Forms.Keys]$chord) {
     $message = [System.Windows.Forms.Message]::new()
     [void]$control.GetType().GetMethod('ProcessCmdKey', $flags).Invoke($control, @($message, $chord))
 }
+function Assert-TitleBarPaint($header, [string]$state) {
+    # 整窗截图会先画父级，掩盖子按钮复用缓冲区时的残影。逐个检查图标和悬停底色以外的区域。
+    $failed = foreach ($button in $header.Controls) {
+        if (!$button.Visible) { continue }
+        $bitmap = [Drawing.Bitmap]::new($button.Width, $button.Height)
+        try {
+            $button.DrawToBitmap($bitmap, $button.ClientRectangle)
+            $pixel = $bitmap.GetPixel(1, 1)
+            if ($pixel.A -ne 255 -or $pixel.GetBrightness() -lt 0.85) { $button.AccessibleName }
+        }
+        finally { $bitmap.Dispose() }
+    }
+    Assert-LauncherUI (!$failed) "$state 标题栏独立重绘 $($failed -join '、')"
+}
 
 New-Item -ItemType Directory -Path $work | Out-Null
 try {
@@ -56,6 +70,7 @@ Preserve=hello
     $window.ShowInTaskbar = $false
     $window.Show()
     [Windows.Forms.Application]::DoEvents()
+    $header = Get-LauncherField $window 'header'
     Assert-LauncherUI ((Get-LauncherField $window 'shotTile').Visible -and (Get-LauncherField $window 'recordTile').Visible) '首页显示截图与录屏'
     $open = Get-LauncherField $window 'settingsTab'
     $open.PerformClick()
@@ -64,6 +79,8 @@ Preserve=hello
     $tray = Get-LauncherField $settings 'trayHeader'
     $save = Get-LauncherField $settings 'commit'
     $status = Get-LauncherField $settings 'feedback'
+    $author = $settings.Controls | Where-Object { $_.Text -eq '原作者 xudaxia666' }
+    Assert-LauncherUI ($author.Visible -and $author.Right -lt (Get-LauncherField $settings 'cancelButton').Left) '署名位于设置底栏左侧'
     $shot = Get-LauncherField $settings 'shot'
     $fps = Get-LauncherField $settings 'fps'
     $path = (Get-LauncherField $settings 'folderField').Editor
@@ -74,6 +91,7 @@ Preserve=hello
     Set-LauncherKey $shot 'Control, Alt, S'
     $save.PerformClick()
     Assert-LauncherUI ($status.Text -like '*相同*' -and (Get-FileHash $ini).Hash -eq $before) '拦截重复组合键'
+    Assert-LauncherUI ($author.Visible -and $status.Visible -and !$author.Bounds.IntersectsWith($status.Bounds)) '快捷键提示不覆盖署名'
     Set-LauncherKey $shot 'Control, Shift, Q'
     $record.PerformClick()
     Set-LauncherKey $fps 'Down'
@@ -102,20 +120,24 @@ Preserve=hello
     Assert-LauncherUI ($status.Text -eq '设置已保存' -and $after.Fps -eq 60 -and $after.WindowFrameRate -eq 'Fixed' -and
         $after.ScreenshotKey -eq 'Ctrl+Shift+Q' -and $after.AutoCopyVideo -and !$after.RunTip -and
         $after.Screenshot.ShapeWidth -eq 7 -and $after.Folder -eq $path.Text -and (Select-String -Path $ini -Pattern 'Preserve=hello' -Quiet)) '跨组提交与其它配置保留'
-    $header = Get-LauncherField $window 'header'
     (Get-LauncherField $header 'back').PerformClick()
+    Assert-LauncherUI (!$author.Visible) '返回主界面后隐藏署名'
     Assert-LauncherUI ($open.Visible -and (Get-LauncherField $window 'files').Detail -eq $after.Folder) '返回后更新录屏目录'
     $traySettings = (Get-LauncherField $window 'menu').Items | Where-Object { $_.Text -eq '通用设置…' }
     $traySettings.PerformClick()
     Assert-LauncherUI ($settings.Visible -and $shot.Text -eq $after.ScreenshotKey -and $fps.Value -eq 60) '托盘进入设置回显'
     $tray.PerformClick()
     $tray.PerformClick()
-    Assert-LauncherUI (!$tray.Expanded -and $save.Bottom -le $settings.Height) '折叠后仍能保存'
+    Assert-LauncherUI (!$tray.Expanded -and $save.Bottom -le $settings.Height -and $author.Visible -and
+        $author.Top -ge (Get-LauncherField $settings 'scrolling').Bottom) '折叠后保留署名和保存入口'
+    Assert-TitleBarPaint $header '设置全部折叠'
     (Get-LauncherField $header 'back').PerformClick()
+    Assert-TitleBarPaint $header '返回首页'
     (Get-LauncherField $header 'minimize').PerformClick()
     Assert-LauncherUI ($window.WindowState -eq 'Minimized') '最小化'
     $traySettings.PerformClick()
     Assert-LauncherUI ($window.WindowState -eq 'Normal' -and $keys.Expanded) '托盘恢复窗口'
+    Assert-TitleBarPaint $header '恢复后展开快捷键'
     (Get-LauncherField $header 'back').PerformClick()
     if ($CheckCapture) {
         # 仅验证进入和取消，选区内容不写入剪贴板或文件，不开始录制。
