@@ -1,0 +1,479 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+
+namespace NTLauncher;
+
+internal sealed partial class Form1 : Form
+{
+    private readonly SettingsFile settingsFile = new(Path.Combine(AppContext.BaseDirectory, "config.ini"));
+    private LauncherSettings prefs;
+    private readonly bool startInTray;
+    private readonly NotifyIcon tray = new();
+    private readonly ContextMenuStrip menu = new();
+    private readonly ToolStripMenuItem trayShot = new("截图"), trayRecord = new("屏幕录制"), trayPause = new("暂停 / 继续");
+    private readonly LauncherHeader header;
+    private readonly Panel home = new() { AccessibleName = "快捷操作" };
+    private readonly LaunchTile shotTile = new("屏幕截图", LaunchAction.Screenshot);
+    private readonly LaunchTile recordTile = new("屏幕录制", LaunchAction.Record);
+    private readonly LaunchTile files = new("录屏目录", LaunchAction.Folder) { AccessibleName = "打开录屏目录" };
+    private readonly LaunchTile settingsTab = new("通用设置", LaunchAction.Settings);
+    private readonly Label notice = new() { TextAlign = ContentAlignment.MiddleCenter, AutoEllipsis = true, ForeColor = LauncherStyle.Red };
+    private readonly GeneralSettingsPage settings;
+    private readonly ToolTip tips = new();
+    private ShortcutRegistry? shortcuts;
+    private RecordingAreaForm? picker;
+    private RecordingForm? toolbar;
+    private bool exiting, loaded, onSettings, resourcesDisposed;
+    private string hotkeyError = "";
+    [DllImport("dwmapi.dll")] private static extern int DwmFlush();
+    [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
+
+    internal Form1(bool silent)
+    {
+        prefs = settingsFile.Read();
+        startInTray = silent;
+        Text = AppIdentity.Title;
+        AccessibleName = Text;
+        Font = new Font("Microsoft YaHei UI", 9f);
+        AutoScaleDimensions = new SizeF(96, 96);
+        AutoScaleMode = AutoScaleMode.Dpi;
+        BackColor = LauncherStyle.Paper;
+        StartPosition = FormStartPosition.CenterScreen;
+        FormBorderStyle = FormBorderStyle.None;
+        MaximizeBox = false;
+        DoubleBuffered = true;
+        ClientSize = new Size(400, 394);
+        Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath) ?? SystemIcons.Application;
+        header = new LauncherHeader(() => ShowPage(false)) { TabIndex = 2 };
+        settings = new GeneralSettingsPage(Apply, () => ShowPage(false)) { Visible = false };
+        settings.SectionChanged += () =>
+        {
+            if (onSettings)
+            {
+                LayoutPage(true);
+            }
+        };
+        home.Controls.AddRange([shotTile, recordTile, files, settingsTab, notice]);
+        Controls.AddRange([home, settings, header]);
+        shotTile.Click += (_, _) => TakeScreenshot();
+        recordTile.Click += (_, _) => BeginSelection();
+        files.Click += (_, _) => OpenFolder();
+        settingsTab.Click += (_, _) => ShowPage(true);
+        BuildTray();
+    }
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        // 只改变非客户区的表现，仍用同一窗口句柄接收已注册的全局快捷键。
+        if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000))
+        {
+            const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
+            int round = 2;
+            DwmSetWindowAttribute(Handle, DWMWA_WINDOW_CORNER_PREFERENCE, ref round, sizeof(int));
+        }
+    }
+
+    private void BuildTray()
+    {
+        tray.Icon = Icon;
+        tray.Text = AppIdentity.Title;
+        tray.ContextMenuStrip = menu;
+        tray.Visible = true;
+        trayShot.Click += (_, _) => TakeScreenshot();
+        trayRecord.Click += (_, _) => { if (toolbar?.Busy == true) { toolbar.RecordShortcut(); } else { BeginSelection(); } };
+        trayPause.Click += (_, _) => toolbar?.PauseOrResume();
+        menu.Items.AddRange(new ToolStripItem[] { trayShot, trayRecord, trayPause, new ToolStripSeparator() });
+        menu.Items.Add("长截图…", null, (_, _) => OpenWorkspace(CaptureMode.Long));
+        menu.Items.Add("打开" + AppIdentity.Name, null, (_, _) => ShowPage(false));
+        menu.Items.Add("通用设置…", null, (_, _) => ShowPage(true));
+        menu.Items.Add("打开录屏目录", null, (_, _) => OpenFolder());
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add("退出" + AppIdentity.Name, null, (_, _) => ExitLauncher());
+        tray.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) { if (prefs.TrayClickScreenshot) { TakeScreenshot(); } else { ShowPage(false); } } };
+    }
+    protected override void OnLoad(EventArgs e)
+    {
+        base.OnLoad(e);
+        if (loaded)
+        {
+            return;
+        }
+        loaded = true;
+        shortcuts = new ShortcutRegistry(Handle);
+        hotkeyError = string.Join("；", shortcuts.Apply(prefs, () => { }, true));
+        RefreshHome();
+        LayoutPage(false);
+    }
+    protected override void OnShown(EventArgs e)
+    {
+        base.OnShown(e);
+        if (startInTray)
+        {
+            Hide();
+        }
+        if (startInTray && prefs.RunTip)
+        {
+            tray.ShowBalloonTip(1800, AppIdentity.Title, hotkeyError.Length == 0 ? "已在系统托盘就绪" : hotkeyError, hotkeyError.Length == 0 ? ToolTipIcon.Info : ToolTipIcon.Warning);
+        }
+    }
+    internal void ShowPage(bool general)
+    {
+        if (IsDisposed)
+        {
+            return;
+        }
+        if (general && (!onSettings || !Visible))
+        {
+            settings.LoadSettings(prefs);
+        }
+        if (general && toolbar is { Busy: false, Visible: true })
+        {
+            toolbar.TopMost = false;
+        }
+        if (!Visible)
+        {
+            Show();
+        }
+        if (WindowState == FormWindowState.Minimized)
+        {
+            WindowState = FormWindowState.Normal;
+        }
+        LayoutPage(general);
+        Activate();
+    }
+    private void LayoutPage(bool general)
+    {
+        bool switching = onSettings != general;
+        onSettings = general;
+        var work = Screen.FromControl(this).WorkingArea;
+        int P(int value) => LogicalToDeviceUnits(value);
+        int warning = string.IsNullOrEmpty(hotkeyError) ? 0 : P(32);
+        int width = Math.Min(P(general ? 504 : 400), Math.Max(1, work.Width - P(16)));
+        int height = Math.Min(general ? P(settings.LogicalHeight + 62) : P(394) + warning,
+            Math.Max(1, work.Height - P(16)));
+        int x = Left + (switching ? (Width - width) / 2 : 0);
+        int y = Top + (switching ? (Height - height) / 2 : 0);
+        SuspendLayout();
+        Bounds = new Rectangle(Math.Clamp(x, work.Left, work.Right - width), Math.Clamp(y, work.Top, work.Bottom - height), width, height);
+        int top = general ? P(62) : Math.Clamp(height - P(242) - warning, P(65), P(152));
+        header.SetBounds(0, 0, width, top);
+        header.Arrange(general);
+        if (general)
+        {
+            home.Hide();
+            settings.SetBounds(0, top, width, Math.Max(1, height - top));
+            settings.Show();
+            settings.UpdateMetrics();
+        }
+        else
+        {
+            settings.Hide();
+            home.SetBounds(0, top, width, Math.Max(1, height - top));
+            int footer = Math.Min(P(48), home.Height / 4);
+            int folder = Math.Min(P(56), home.Height / 4);
+            int rows = Math.Max(2, home.Height - footer - folder - warning);
+            shotTile.SetBounds(0, 0, width, rows / 2);
+            recordTile.SetBounds(0, rows / 2, width, rows - rows / 2);
+            notice.SetBounds(P(12), rows, width - P(24), warning);
+            files.SetBounds(0, rows + warning, width, folder);
+            settingsTab.SetBounds(0, home.Height - footer, width, footer);
+            home.Show();
+        }
+        if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000))
+        {
+            using var outline = CaptureStyle.Rounded(ClientRectangle, P(12));
+            var previous = Region;
+            Region = new Region(outline);
+            previous?.Dispose();
+        }
+        ResumeLayout();
+    }
+    protected override void OnDpiChanged(DpiChangedEventArgs e)
+    {
+        base.OnDpiChanged(e);
+        if (loaded)
+        {
+            BeginInvoke(new Action(() => LayoutPage(onSettings)));
+        }
+    }
+    private void RefreshHome()
+    {
+        string key(CaptureAction a, string configured) => shortcuts?.Active(a) == true ? configured : string.IsNullOrEmpty(configured) || !prefs.HotkeysEnabled ? "未设快捷键" : "快捷键未启用";
+        shotTile.Detail = key(CaptureAction.Screenshot, prefs.ScreenshotKey);
+        recordTile.Detail = key(CaptureAction.Record, prefs.RecordKey);
+        shotTile.Enabled = trayShot.Enabled = prefs.ScreenshotEnabled;
+        shotTile.Invalidate();
+        recordTile.Invalidate();
+        trayShot.ShortcutKeyDisplayString = shortcuts?.Active(CaptureAction.Screenshot) == true ? prefs.ScreenshotKey : "";
+        trayRecord.ShortcutKeyDisplayString = shortcuts?.Active(CaptureAction.Record) == true ? prefs.RecordKey : "";
+        trayPause.ShortcutKeyDisplayString = shortcuts?.Active(CaptureAction.Pause) == true ? prefs.PauseKey : "";
+        trayPause.Visible = toolbar?.Busy == true;
+        files.Detail = prefs.Folder;
+        files.AccessibleDescription = prefs.Folder;
+        files.Invalidate();
+        tips.SetToolTip(files, prefs.Folder);
+        tips.SetToolTip(shotTile, shotTile.Detail);
+        tips.SetToolTip(recordTile, recordTile.Detail);
+        notice.Text = hotkeyError;
+        notice.Visible = notice.Text.Length > 0;
+        tips.SetToolTip(notice, notice.Text);
+    }
+
+    private void Apply(LauncherSettings before, LauncherSettings edited, StartupRegistration? startup = null)
+    {
+        var (next, write) = settingsFile.Prepare(before, edited);
+        bool changedKeys = next.HotkeysEnabled != prefs.HotkeysEnabled || next.ScreenshotEnabled != prefs.ScreenshotEnabled ||
+            next.ScreenshotKey != prefs.ScreenshotKey || next.RecordKey != prefs.RecordKey || next.PauseKey != prefs.PauseKey;
+        void Commit()
+        {
+            // 截图和录屏工具条只保存自身参数，只有通用设置允许修改 Windows 启动项。
+            if (startup == null)
+            {
+                write();
+                return;
+            }
+            if (startup.CanEdit && startup.IsCurrent != edited.AutoRun && next.AutoRun != edited.AutoRun)
+            {
+                // 仅修复登记路径时，INI 值可能和原快照相同。磁盘偏好若已被改写，不能提交相反的启动项。
+                throw new IOException("开机启动设置已变化，请重新打开通用设置。");
+            }
+            startup.Commit(edited.AutoRun, write);
+        }
+        if ((changedKeys || startup != null) && shortcuts != null)
+        {
+            shortcuts.Apply(next, Commit);
+            hotkeyError = "";
+        }
+        else
+        {
+            Commit();
+        }
+        prefs = next;
+        RefreshHome();
+        toolbar?.RefreshTools();
+    }
+    private void TakeScreenshot() => OpenWorkspace(CaptureMode.Screenshot);
+    private void BeginSelection() => OpenWorkspace(CaptureMode.Recording);
+    private void OpenWorkspace(CaptureMode mode)
+    {
+        if (longEditor is { IsDisposed: false } && mode == CaptureMode.Long)
+        {
+            longEditor.Activate();
+            return;
+        }
+        if (mode != CaptureMode.Recording && !prefs.ScreenshotEnabled)
+        {
+            return;
+        }
+        if (longActive)
+        {
+            MessageBox.Show("请先完成或取消当前长截图。", "截图");
+            return;
+        }
+        if (picker != null)
+        {
+            picker.Activate();
+            return;
+        }
+        if (mode == CaptureMode.Recording && toolbar?.Busy == true)
+        {
+            toolbar.BringForward();
+            return;
+        }
+        bool fromHome = Visible, fromBar = toolbar is { Visible: true, Busy: false };
+        var foreground = WindowHideLease.GetForegroundWindow();
+        Hide();
+        toolbar?.SuspendSelection();
+        DwmFlush();
+        try
+        {
+            var before = prefs;
+            var surface = new RecordingAreaForm(mode, foreground, before.ScreenshotEnabled, toolbar?.Busy != true, before.Screenshot);
+            picker = surface;
+            surface.FormClosed += (_, _) =>
+            {
+                RememberScreenshotSettings(before, surface);
+                var selected = surface.Choice;
+                var action = surface.ActionTaken;
+                var result = surface.TakeOutput();
+                var lease = surface.TakeWindowLease();
+                var selectedMode = surface.Mode;
+                picker = null;
+                if (exiting || Disposing || IsDisposed || !IsHandleCreated)
+                {
+                    result?.Dispose();
+                    lease?.Dispose();
+                    return;
+                }
+                BeginInvoke(new Action(() =>
+                {
+                    if (exiting)
+                    {
+                        result?.Dispose();
+                        lease?.Dispose();
+                        return;
+                    }
+                    if (action != ImageAction.None)
+                    {
+                        void RestorePending()
+                        {
+                            if (fromBar && !exiting && toolbar is { IsDisposed: false, Busy: false })
+                            {
+                                toolbar.RestoreSelection();
+                            }
+                        }
+                        if (action != ImageAction.Long)
+                        {
+                            lease?.Dispose();
+                            RestorePending();
+                        }
+                        try
+                        {
+                            CompleteScreenshotAction(action, selected, result, lease, RestorePending);
+                        }
+                        finally { result?.Dispose(); }
+                        return;
+                    }
+                    if (selected != null && selectedMode == CaptureMode.Recording)
+                    {
+                        recordingHidden?.Dispose();
+                        recordingHidden = lease;
+                        if (toolbar == null || toolbar.IsDisposed)
+                        {
+                            toolbar = new RecordingForm(selected, () => prefs, (b, n) => Apply(b, n), () => ShowPage(true), BeginSelection);
+                            toolbar.RecordingStatusChanged += status =>
+                            {
+                                if (toolbar.Busy) { recordingStarted = true; }
+                                else if (recordingStarted) { ReleaseRecordingWindow(); }
+                                tray.Text = status.Length == 0 ? AppIdentity.Title : AppIdentity.Caption(status);
+                                trayRecord.Text = toolbar.Busy ? "停止录屏" : "屏幕录制";
+                                RefreshHome();
+                            };
+                            toolbar.FormClosed += (_, _) => { ReleaseRecordingWindow(); toolbar = null; RefreshHome(); };
+                        }
+                        toolbar.ShowTarget(selected);
+                    }
+                    else
+                    {
+                        lease?.Dispose();
+                        if (fromBar)
+                        {
+                            toolbar?.RestoreSelection();
+                        }
+                        else if (fromHome)
+                        {
+                            ShowPage(false);
+                        }
+                    }
+                }));
+            };
+            surface.Show();
+            surface.Activate();
+        }
+        catch (Exception ex) { picker = null; if (fromBar) { toolbar?.RestoreSelection(); } else if (fromHome) { ShowPage(false); } MessageBox.Show(ex.GetBaseException().Message, "选择录制范围"); }
+    }
+    protected override void WndProc(ref Message m)
+    {
+        if (m.Msg == HotKey.WM_HOTKEY && shortcuts != null && shortcuts.Resolve(m.WParam.ToInt32(), out var command))
+        {
+            if (onSettings && Visible && settings.ActiveEditor is { } editor)
+            {
+                editor.CaptureShortcut(command.Key);
+                return;
+            }
+            if (Form.ActiveForm?.Modal == true)
+            {
+                return;
+            }
+            switch (command.Action)
+            {
+                case CaptureAction.Screenshot:
+                    TakeScreenshot();
+                    break;
+                case CaptureAction.Record:
+                    if (toolbar?.Busy == true)
+                    {
+                        toolbar.RecordShortcut();
+                    }
+                    else if (picker != null)
+                    {
+                        picker.Activate();
+                    }
+                    else if (toolbar is { Visible: true })
+                    {
+                        toolbar.RecordShortcut();
+                    }
+                    else
+                    {
+                        BeginSelection();
+                    }
+                    break;
+                case CaptureAction.Pause:
+                    toolbar?.PauseOrResume();
+                    break;
+            }
+            return;
+        }
+        base.WndProc(ref m);
+    }
+    private void OpenFolder()
+    {
+        try
+        {
+            Directory.CreateDirectory(prefs.Folder);
+            Process.Start(new ProcessStartInfo(prefs.Folder) { UseShellExecute = true });
+        }
+        catch (Exception ex) { MessageBox.Show(this, ex.GetBaseException().Message, "打开录屏目录"); }
+    }
+    private void ExitLauncher()
+    {
+        if (longEditor is { IsDisposed: false })
+        {
+            longEditor.Activate();
+            MessageBox.Show(longEditor, "请先保存或关闭正在编辑的长截图。", "退出" + AppIdentity.Name);
+            return;
+        }
+        if (longActive)
+        {
+            MessageBox.Show("请先完成或取消当前长截图。", "退出" + AppIdentity.Name);
+            return;
+        }
+        if (toolbar?.Busy == true)
+        {
+            toolbar.BringForward();
+            MessageBox.Show(toolbar, "请先停止录制或等待保存完成。", "退出" + AppIdentity.Name);
+            return;
+        }
+        exiting = true;
+        Close();
+    }
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        if (!exiting && e.CloseReason == CloseReason.UserClosing)
+        {
+            e.Cancel = true;
+            Hide();
+        }
+        base.OnFormClosing(e);
+    }
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing && !resourcesDisposed)
+        {
+            resourcesDisposed = true;
+            exiting = true;
+            ReleaseRecordingWindow();
+            longEditor?.Dispose();
+            longHidden?.Dispose();
+            picker?.Dispose();
+            toolbar?.Dispose();
+            shortcuts?.Dispose();
+            tray.Visible = false;
+            tray.Dispose();
+            menu.Dispose();
+            tips.Dispose();
+        }
+        base.Dispose(disposing);
+    }
+}

@@ -1,0 +1,178 @@
+using System.Drawing.Drawing2D;
+using System.Runtime.InteropServices;
+using static NTLauncher.LauncherStyle;
+
+namespace NTLauncher;
+
+internal sealed class LauncherHeader : Panel
+{
+    private readonly Bitmap home = LoadPainting("InkHome"), settings = LoadPainting("InkSettings");
+    private readonly Bitmap logo = LoadLogo();
+    private readonly WindowButton back = new("返回快捷操作", Glyph.Back);
+    private readonly WindowButton minimize = new("最小化", Glyph.Minimize), close = new("关闭到托盘", Glyph.Close);
+    private bool general;
+
+    [DllImport("user32.dll", EntryPoint = "SendMessageW")]
+    private static extern IntPtr SendMessage(IntPtr window, int msg, IntPtr wParam, IntPtr lParam);
+
+    private static Bitmap LoadPainting(string name)
+    {
+        using var stream = typeof(LauncherHeader).Assembly.GetManifestResourceStream($"NTLauncher.Resources.{name}.png")!;
+        using var image = Image.FromStream(stream);
+        return new Bitmap(image);
+    }
+
+    private static Bitmap LoadLogo()
+    {
+        using var stream = typeof(LauncherHeader).Assembly.GetManifestResourceStream("NTLauncher.Resources.NTLauncher.ico")!;
+        using var icon = new Icon(stream, 256, 256);
+        return icon.ToBitmap();
+    }
+
+    public LauncherHeader(Action goBack)
+    {
+        DoubleBuffered = true;
+        ResizeRedraw = true;
+        BackColor = Color.White;
+        back.Click += (_, _) => goBack();
+        minimize.Click += (_, _) => FindForm()!.WindowState = FormWindowState.Minimized;
+        close.Click += (_, _) => FindForm()!.Close();
+        Controls.AddRange([back, minimize, close]);
+    }
+
+    public void Arrange(bool showSettings)
+    {
+        general = showSettings;
+        int P(int v) => LogicalToDeviceUnits(v);
+        back.Visible = general;
+        back.SetBounds(P(9), 0, P(41), Height);
+        minimize.SetBounds(Width - P(79), 0, P(36), P(41));
+        close.SetBounds(Width - P(43), 0, P(36), P(41));
+        Invalidate(true);
+    }
+
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        base.OnMouseDown(e);
+        if (e.Button == MouseButtons.Left && FindForm() is { } window)
+        {
+            // 将标题区域的拖动交给系统，避免跨屏时自行换算缩放后的鼠标坐标。
+            Capture = false;
+            const int WM_NCLBUTTONDOWN = 0xA1, HTCAPTION = 2;
+            SendMessage(window.Handle, WM_NCLBUTTONDOWN, HTCAPTION, 0);
+        }
+    }
+
+    protected override void OnPaintBackground(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.Clear(Color.White);
+        float d = DeviceDpi / 96f;
+        var image = general ? settings : home;
+        // 画稿按原比例从底边对齐。设置页画稿上部留白被裁去，山脊不与返回按钮重叠。
+        float w = general ? Math.Min(Width * .65f, Height * 5.3f) : Math.Min(Width, Height * 2.65f);
+        float h = w * image.Height / image.Width;
+        float x = general ? Width * .655f - w / 2 : Width - w;
+        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+        g.DrawImage(image, new RectangleF(x, Height - h, w, h));
+        using var border = new Pen(Divider);
+        g.DrawLine(border, 0, Height - 1, Width, Height - 1);
+        if (!general)
+        {
+            int side = Math.Min(LogicalToDeviceUnits(54), Height / 2);
+            g.DrawImage(logo, new Rectangle(LogicalToDeviceUnits(20), (Height - side) / 2, side, side));
+            using var author = Typeface(13 * d);
+            var caption = new Rectangle(LogicalToDeviceUnits(22), (Height + side) / 2, Width / 2, Math.Min(Height / 4, LogicalToDeviceUnits(28)));
+            TextRenderer.DrawText(g, "原作者 xudaxia666", author, caption, Muted, Line);
+        }
+        int left = LogicalToDeviceUnits(general ? 60 : 81);
+        using var font = Typeface((general ? 20 : 32) * d, true);
+        TextRenderer.DrawText(g, general ? "通用设置" : AppIdentity.Name, font,
+            new Rectangle(left, 0, Width - left, Height), Ink, Line);
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            home.Dispose();
+            settings.Dispose();
+            logo.Dispose();
+        }
+        base.Dispose(disposing);
+    }
+
+    private sealed class WindowButton(string name, Glyph symbol) : LauncherButton(name)
+    {
+        protected override void PaintButton(Graphics g, float d)
+        {
+            if (Hot)
+            {
+                LauncherStyle.Box(g, new RectangleF(2 * d, (Height - 30 * d) / 2, Width - 4 * d, 30 * d),
+                    5 * d, symbol == Glyph.Close ? Red : Hover, Color.Empty, 0);
+            }
+            LauncherStyle.Icon(g, symbol, Width / 2f, Height / 2f, (symbol == Glyph.Back ? 19 : 12) * d,
+                symbol == Glyph.Close && Hot ? Color.White : Ink);
+        }
+    }
+}
+
+internal enum LaunchAction { Screenshot = 1, Record = 2, Folder = 3, Settings = 4 }
+
+internal sealed class LaunchTile(string title, LaunchAction action) : LauncherButton(title)
+{
+    public string Detail { get; set; } = "";
+
+    protected override void PaintButton(Graphics g, float d)
+    {
+        bool settings = action == LaunchAction.Settings, folder = action == LaunchAction.Folder;
+        var ink = settings ? Color.White : Enabled ? Ink : Muted;
+        g.Clear(settings ? Hot ? Color.FromArgb(55, 53, 53) : Dark : Hot ? Hover : Paper);
+        using var font = Typeface((settings || folder ? 15 : 20) * d, !settings && !folder);
+        float cy = Height / 2f;
+        if (settings || folder)
+        {
+            LauncherStyle.Icon(g, settings ? Glyph.Settings : Glyph.Folder, 34 * d, cy, (settings ? 22 : 20) * d, ink);
+        }
+        else
+        {
+            PaintCaptureIcon(g, 38 * d, cy, d, ink);
+        }
+        int x = Px(folder || settings ? 60 : 72);
+        TextRenderer.DrawText(g, Text, font, new Rectangle(x, 0, Width - x, Height), ink, Line);
+        if (settings)
+        {
+            LauncherStyle.Icon(g, Glyph.Next, Width - Px(25), cy, Px(14), Color.White);
+            return;
+        }
+        using var divider = new Pen(Divider);
+        g.DrawLine(divider, 0, Height - 1, Width, Height - 1);
+        if (folder)
+        {
+            TextRenderer.DrawText(g, Detail, font, new Rectangle(Px(145), 0, Width - Px(225), Height),
+                Muted, Line | TextFormatFlags.PathEllipsis);
+            TextRenderer.DrawText(g, "打开", font, new Rectangle(Width - Px(70), 0, Px(36), Height), ink, Line);
+            LauncherStyle.Icon(g, Glyph.Forward, Width - Px(26), cy, Px(16), ink);
+            return;
+        }
+        LauncherStyle.DrawKeys(g, Detail, new Rectangle(Px(162), 0, Width - Px(181), Height), d, true, false, Enabled);
+    }
+
+    private void PaintCaptureIcon(Graphics g, float x, float y, float d, Color ink)
+    {
+        // 延用原启动器的取景框和录制圆点，避免和文档扫描、摄像头入口混淆。
+        if (action == LaunchAction.Record)
+        {
+            using var ring = new Pen(Red, 2 * d);
+            using var dot = new SolidBrush(Red);
+            g.DrawEllipse(ring, x - 14 * d, y - 14 * d, 28 * d, 28 * d);
+            g.FillEllipse(dot, x - 6 * d, y - 6 * d, 12 * d, 12 * d);
+            return;
+        }
+        using var pen = new Pen(ink, 3 * d) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
+        foreach (var (dx, dy) in new[] { (-d, -d), (d, -d), (-d, d), (d, d) })
+        {
+            g.DrawLines(pen, new PointF[] { new(x + 6 * dx, y + 12 * dy), new(x + 12 * dx, y + 12 * dy), new(x + 12 * dx, y + 6 * dy) });
+        }
+    }
+}

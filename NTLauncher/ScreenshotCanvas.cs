@@ -1,0 +1,1021 @@
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+
+namespace NTLauncher;
+
+internal enum ScreenshotTool
+{
+    Select, Rectangle, Ellipse, Arrow, Pen, Highlight, Mosaic, Text, Number, Watermark
+}
+
+internal sealed class ScreenshotCanvas : Control
+{
+    private abstract class Mark
+    {
+        public Point Offset
+        {
+            get; set;
+        }
+
+        public void Draw(Graphics graphics)
+        {
+            var state = graphics.Save();
+            try
+            {
+                graphics.TranslateTransform(Offset.X, Offset.Y);
+                Paint(graphics);
+            }
+            finally { graphics.Restore(state); }
+        }
+
+        protected abstract void Paint(Graphics graphics);
+    }
+
+    private sealed class ClearMark : Mark
+    {
+        protected override void Paint(Graphics graphics)
+        {
+        }
+    }
+
+    private sealed class RedactionMark(Rectangle[] regions) : Mark
+    {
+        protected override void Paint(Graphics graphics)
+        {
+            graphics.SmoothingMode = SmoothingMode.None;
+            graphics.FillRectangles(Brushes.Black, regions);
+        }
+    }
+
+    private sealed class Watermark(string text, Color color, WatermarkStyle style, Size frame, WatermarkStamp stamp) : Mark
+    {
+        public string Text { get; } = text;
+        public Color Color { get; } = color;
+        public WatermarkStyle Style { get; } = style;
+        // 以首次添加时的选区为基准，裁剪或撤销时只移动原有图案，不重新排版。
+        public Size Frame { get; } = frame;
+        public float FontSize => ResolveWatermarkSize(Style, Frame);
+        protected override void Paint(Graphics g)
+        {
+            // 完全透明时保留文字和样式供继续编辑，导出不留下文字或阴影。
+            if (Text.Length > 0 && Style.Transparency < 100)
+            {
+                stamp.Paint(g, this);
+            }
+        }
+    }
+
+    // 选区共享预先旋转的透明字样。密度只改变平铺间距，无须重新栅格化文字。
+    private sealed class WatermarkStamp : IDisposable
+    {
+        private (string Text, int Argb, float FontSize, int Angle) cached;
+        private readonly record struct Slice(Bitmap Image, int X, int Y);
+        private List<Slice> slices = [];
+        private SizeF size;
+        private double sine, cosine;
+
+        public void Paint(Graphics g, Watermark mark)
+        {
+            var style = mark.Style;
+            float fontSize = mark.FontSize;
+            // 只给水印字样叠加 Alpha，缓存随透明度失效，标注色板仍使用原色。
+            int alpha = (int)Math.Round((100 - style.Transparency) * 255d / 100);
+            var ink = Color.FromArgb(alpha, mark.Color);
+            if (slices.Count == 0 || cached != (mark.Text, ink.ToArgb(), fontSize, style.Angle))
+            {
+                Build(mark.Text, ink, fontSize, style.Angle);
+            }
+            // 只缩放空白，密集档也保留文字自身的宽高，长文本不会互相覆盖。
+            float gap = fontSize * (style.Density switch
+            {
+                WatermarkDensity.Sparse => 3f,
+                WatermarkDensity.Loose => 1.75f,
+                WatermarkDensity.Compact => .55f,
+                WatermarkDensity.Dense => .2f,
+                _ => 1f
+            });
+            int stepX = (int)Math.Ceiling(size.Width + gap * 3);
+            int stepY = (int)Math.Ceiling(size.Height + gap * 2);
+            // 窄选区可能只截到两行之间的空白，尤其是大字号竖排时。将一枚字样对准选区中心。
+            if (Math.Min(mark.Frame.Width, mark.Frame.Height) < 2 * stepY)
+            {
+                g.TranslateTransform((int)Math.Round((mark.Frame.Width - size.Width * cosine - size.Height * sine) / 2),
+                    (int)Math.Round((mark.Frame.Height + size.Width * sine - size.Height * cosine) / 2));
+            }
+            var clip = g.VisibleClipBounds;
+            // 将可见区域反转到文字坐标系，正负倾角的极值落在不同的角上。预留阴影和奇数行的半格偏移。
+            double minY = clip.Top * cosine + Math.Min(clip.Left * sine, clip.Right * sine);
+            double maxY = clip.Bottom * cosine + Math.Max(clip.Left * sine, clip.Right * sine);
+            double minX = clip.Left * cosine - Math.Max(clip.Top * sine, clip.Bottom * sine);
+            double maxX = clip.Right * cosine - Math.Min(clip.Top * sine, clip.Bottom * sine);
+            int firstRow = (int)Math.Floor((minY - size.Height - 4) / stepY);
+            int lastRow = (int)Math.Ceiling((maxY + 4) / stepY);
+            int firstCol = (int)Math.Floor((minX - size.Width - 4) / stepX) - 1;
+            int lastCol = (int)Math.Ceiling((maxX + 4) / stepX);
+            for (int row = firstRow; row <= lastRow; row++)
+            {
+                int y = row * stepY, shift = (row & 1) * (stepX / 2);
+                for (int col = firstCol; col <= lastCol; col++)
+                {
+                    int x = col * stepX + shift;
+                    int dx = (int)Math.Round(x * cosine + y * sine);
+                    int dy = (int)Math.Round(y * cosine - x * sine);
+                    foreach (var part in slices)
+                    {
+                        int px = dx + part.X, py = dy + part.Y;
+                        if (clip.IntersectsWith(new Rectangle(px, py, part.Image.Width, part.Image.Height)))
+                        {
+                            g.DrawImageUnscaled(part.Image, px, py);
+                        }
+                    }
+                }
+            }
+        }
+
+        private void Build(string text, Color color, float fontSize, int angle)
+        {
+            using var font = new Font("Microsoft YaHei UI", fontSize, FontStyle.Bold, GraphicsUnit.Pixel);
+            using var measure = new Bitmap(1, 1);
+            using var graphics = Graphics.FromImage(measure);
+            var measured = graphics.MeasureString(text, font);
+            // 阴影最多保持原来的深度，文字变淡时按原 Alpha 比例同步淡出，避免加深水印反而压暗文字颜色。
+            int shadowAlpha = Math.Min(56, (int)Math.Round(color.A * 56d / 82));
+            using var shadow = new SolidBrush(Color.FromArgb(shadowAlpha, Color.Black));
+            using var foreground = new SolidBrush(color);
+            var next = new List<Slice>();
+            var (sin, cos) = Math.SinCos(-angle * Math.PI / 180);
+            int width = (int)Math.Ceiling(measured.Width) + 3, height = (int)Math.Ceiling(measured.Height) + 3;
+            var bounds = Rectangle.FromLTRB(
+                (int)Math.Floor(Math.Min(0, height * sin)) - 2, (int)Math.Floor(Math.Min(0, -width * sin)) - 2,
+                (int)Math.Ceiling(width * cos + Math.Max(0, height * sin)) + 2,
+                (int)Math.Ceiling(height * cos + Math.Max(0, -width * sin)) + 2);
+            // 沿文字的主方向分片，接近竖直时改按 Y 切片，避免除以接近 0 的余弦。
+            bool vertical = Math.Abs(sin) > cos;
+            int start = vertical ? bounds.Top : bounds.Left, end = vertical ? bounds.Bottom : bounds.Right;
+            double along = vertical ? cos : sin, across = vertical ? sin : cos;
+            const int sliceWidth = 192;
+            try
+            {
+                // 长字符串倾斜后的外接矩形大多透明。先排版一次，再沿字带切成窄片，避免分配/混合大片空像素。
+                using var strip = end - start > sliceWidth ? new Bitmap(width, height, PixelFormat.Format32bppPArgb) : null;
+                void Glyphs(Graphics g)
+                {
+                    g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+                    g.DrawString(text, font, shadow, 1, 1);
+                    g.DrawString(text, font, foreground, 0, 0);
+                }
+                if (strip != null)
+                {
+                    using var layout = Graphics.FromImage(strip);
+                    Glyphs(layout);
+                }
+                for (int from = start; from < end; from += sliceWidth)
+                {
+                    int to = Math.Min(from + sliceWidth, end);
+                    // 字带内的原始纵坐标为 x * sin + y * cos，取该片内上下两条边的最远交点。
+                    double a = -Math.Max(from * along, to * along) / across;
+                    double b = (height - Math.Min(from * along, to * along)) / across;
+                    int low = Math.Max(vertical ? bounds.Left : bounds.Top, (int)Math.Floor(Math.Min(a, b)) - 3);
+                    int high = Math.Min(vertical ? bounds.Right : bounds.Bottom, (int)Math.Ceiling(Math.Max(a, b)) + 3);
+                    var part = vertical ? Rectangle.FromLTRB(low, from, high, to) : Rectangle.FromLTRB(from, low, to, high);
+                    var image = new Bitmap(part.Width, part.Height, PixelFormat.Format32bppPArgb);
+                    next.Add(new Slice(image, part.X, part.Y));
+                    using var g = Graphics.FromImage(image);
+                    g.TranslateTransform(-part.X, -part.Y);
+                    g.RotateTransform(angle);
+                    if (strip == null)
+                    {
+                        Glyphs(g);
+                    }
+                    else
+                    {
+                        g.DrawImage(strip, new Rectangle(Point.Empty, strip.Size), 0, 0, strip.Width, strip.Height, GraphicsUnit.Pixel);
+                    }
+                }
+            }
+            catch { foreach (var part in next) { part.Image.Dispose(); } throw; }
+            Dispose();
+            slices = next;
+            cached = (text, color.ToArgb(), fontSize, angle);
+            size = measured;
+            (sine, cosine) = (sin, cos);
+        }
+        public void Dispose()
+        {
+            foreach (var part in slices)
+            {
+                part.Image.Dispose();
+            }
+            slices.Clear();
+        }
+    }
+
+    private abstract class Gesture : Mark
+    {
+        public abstract void Extend(Rectangle pixel);
+        public virtual bool Empty => false;
+    }
+
+    private static TextureBrush CreateMosaicTexture()
+    {
+        // 格纹只取固定的不透明灰阶，完全不读取截图。改变遮盖下的原文不会改变输出色块。
+        const int cell = 8, side = 16;
+        using var tile = new Bitmap(cell * side, cell * side, PixelFormat.Format32bppArgb);
+        using (var graphics = Graphics.FromImage(tile))
+        using (var block = new SolidBrush(Color.Black))
+        {
+            var random = new Random(412);
+            for (int y = 0; y < side; y++)
+            {
+                for (int x = 0; x < side; x++)
+                {
+                    int gray = 64 + random.Next(7) * 14;
+                    block.Color = Color.FromArgb(gray, gray + 4, gray + 8);
+                    graphics.FillRectangle(block, x * cell, y * cell, cell, cell);
+                }
+            }
+        }
+        return new TextureBrush(tile, WrapMode.Tile);
+    }
+
+    private sealed class MosaicStroke(Rectangle start, MosaicMode mode, int diameter, TextureBrush texture) : Gesture
+    {
+        private readonly Rectangle firstPixel = start;
+        private readonly List<Point> points = [Center(start)];
+        private Rectangle area = start;
+
+        private static Point Center(Rectangle pixel) => new(pixel.Left + pixel.Width / 2, pixel.Top + pixel.Height / 2);
+
+        public override void Extend(Rectangle pixel)
+        {
+            if (mode == MosaicMode.Rectangle)
+            {
+                // 只保留起点到当前端点的范围，反向拖动和缩回都不会留下之前的预览。
+                area = Rectangle.Union(firstPixel, pixel);
+                return;
+            }
+            var point = Center(pixel);
+            if (point != points[^1]) { points.Add(point); }
+        }
+
+        protected override void Paint(Graphics g)
+        {
+            // 无抗锯齿、无半透明混合。预览、提交和撤销重放共用同一条路径，笔刷两次采样间连续覆盖。
+            g.CompositingMode = CompositingMode.SourceCopy;
+            g.SmoothingMode = SmoothingMode.None;
+            g.InterpolationMode = InterpolationMode.NearestNeighbor;
+            g.PixelOffsetMode = PixelOffsetMode.Half;
+            if (mode == MosaicMode.Rectangle)
+            {
+                g.FillRectangle(texture, area);
+                return;
+            }
+            if (points.Count == 1)
+            {
+                var point = points[0];
+                if (diameter == 1)
+                {
+                    g.FillRectangle(texture, point.X, point.Y, 1, 1);
+                }
+                else
+                {
+                    g.FillEllipse(texture, point.X - diameter / 2, point.Y - diameter / 2, diameter, diameter);
+                }
+                return;
+            }
+            // 奇数直径的中心落在像素中心，偶数直径落在像素边界，避免 1 px 笔画整体错开一行。
+            if ((diameter & 1) != 0) { g.PixelOffsetMode = PixelOffsetMode.None; }
+            using var pen = new Pen(texture, diameter)
+            {
+                StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round
+            };
+            g.DrawLines(pen, points.ToArray());
+        }
+    }
+
+    private sealed class Stroke(ScreenshotTool kind, Point start, Color color, int width, int textSize) : Gesture
+    {
+        public ScreenshotTool Kind { get; } = kind;
+        public NumberStyle NumberStyle { get; init; }
+        private List<Point> Points { get; } = [start];
+        public string Caption { get; set; } = "";
+        public float TextSize { get; } = textSize;
+
+        public override bool Empty => Kind switch
+        {
+            ScreenshotTool.Rectangle or ScreenshotTool.Ellipse => Points[0].X == Points[^1].X || Points[0].Y == Points[^1].Y,
+            ScreenshotTool.Arrow => Points[0] == Points[^1],
+            _ => false
+        };
+
+        public override void Extend(Rectangle pixel)
+        {
+            Point point = pixel.Location, last = Points[^1];
+            if (point == last)
+            {
+                return;
+            }
+            if ((Kind is ScreenshotTool.Rectangle or ScreenshotTool.Ellipse or ScreenshotTool.Arrow) && Points.Count > 1)
+            {
+                Points[^1] = point;
+            }
+            else
+            {
+                Points.Add(point);
+            }
+        }
+
+        protected override void Paint(Graphics g)
+        {
+            Point first = Points[0], last = Points[^1];
+            var bounds = Rectangle.FromLTRB(Math.Min(first.X, last.X), Math.Min(first.Y, last.Y),
+                Math.Max(first.X, last.X), Math.Max(first.Y, last.Y));
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            using var pen = new Pen(color, width) { LineJoin = LineJoin.Round };
+            using var ink = new SolidBrush(color);
+            switch (Kind)
+            {
+                case ScreenshotTool.Rectangle:
+                    if (bounds.Width > 0 && bounds.Height > 0)
+                    {
+                        g.DrawRectangle(pen, bounds);
+                    }
+                    break;
+                case ScreenshotTool.Ellipse:
+                    if (bounds.Width > 0 && bounds.Height > 0)
+                    {
+                        g.DrawEllipse(pen, bounds);
+                    }
+                    break;
+                case ScreenshotTool.Arrow:
+                    if (first != last)
+                    {
+                        using var cap = new AdjustableArrowCap(4, 5, true);
+                        pen.CustomEndCap = cap;
+                        g.DrawLine(pen, first, last);
+                    }
+                    break;
+                case ScreenshotTool.Highlight:
+                case ScreenshotTool.Pen:
+                    if (Kind == ScreenshotTool.Highlight)
+                    {
+                        pen.Color = Color.FromArgb(90, color);
+                        pen.Width = Math.Max(10, width * 4);
+                    }
+                    pen.StartCap = pen.EndCap = LineCap.Round;
+                    if (Points.Count > 1)
+                    {
+                        g.DrawLines(pen, Points.ToArray());
+                    }
+                    else
+                    {
+                        using var dot = new SolidBrush(pen.Color);
+                        g.FillEllipse(dot, first.X - pen.Width / 2, first.Y - pen.Width / 2, pen.Width, pen.Width);
+                    }
+                    break;
+                case ScreenshotTool.Text:
+                    using (var font = new Font("Microsoft YaHei UI", TextSize, FontStyle.Regular, GraphicsUnit.Pixel))
+                    {
+                        AnnotationTextBox.DrawCaption(g, Caption, font, ink, first);
+                    }
+                    break;
+                case ScreenshotTool.Number:
+                    using (var font = new Font("Segoe UI", TextSize, FontStyle.Bold, GraphicsUnit.Pixel))
+                    using (var format = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
+                    {
+                        float diameter = Math.Max(TextSize * 1.6f, g.MeasureString(Caption, font).Width + width * 2);
+                        var circle = new RectangleF(first.X - diameter / 2, first.Y - diameter / 2, diameter, diameter);
+                        g.FillEllipse(ink, circle);
+                        g.DrawString(Caption, font, color.GetBrightness() > .62f ? Brushes.Black : Brushes.White, circle, format);
+                    }
+                    break;
+            }
+        }
+    }
+
+    private Bitmap original;
+    private Bitmap rendered;
+    private readonly List<Mark> history = [];
+    private readonly WatermarkStamp watermarkStamp = new();
+    private Watermark? draft;
+    private Bitmap? withoutWatermark;
+    private Gesture? gesture;
+    private TextureBrush? mosaicTexture;
+    private Point? brushPointer;
+    private AnnotationTextBox? editor;
+    private Font? editorFont;
+    private Point textAnchor;
+    private ScreenshotTool tool;
+    public ScreenshotSettings Settings { get; private set; }
+    public event EventHandler? HistoryChanged;
+    internal long ContentVersion
+    {
+        get; private set;
+    }
+    public bool CanUndo => draft != null || history.Count != 0;
+    public bool HasRedaction => gesture is MosaicStroke ||
+        history.Skip(history.FindLastIndex(mark => mark is ClearMark) + 1).Any(mark => mark is MosaicStroke or RedactionMark);
+    public string WatermarkText => (draft ?? VisibleWatermark())?.Text ?? "";
+    public Color WatermarkColor => (draft ?? VisibleWatermark()) is { Text.Length: > 0 } mark ? mark.Color : InkColor;
+    public WatermarkStyle WatermarkOptions => draft?.Style ?? Settings.Watermark;
+    private static float ResolveWatermarkSize(WatermarkStyle style, Size frame) =>
+        style.FontSize == 0 ? Math.Clamp(frame.Width / 24f, 16, 52) : style.FontSize;
+    public float WatermarkFontSize => (draft ?? VisibleWatermark())?.FontSize ?? ResolveWatermarkSize(Settings.Watermark, original.Size);
+    public Color InkColor
+    {
+        get => Settings.InkColor;
+        set => Settings = Settings with { InkColor = value };
+    }
+    public int TextSize
+    {
+        get => Settings.TextSize;
+        set => Settings = Settings with { TextSize = Math.Clamp(value, 12, 96) };
+    }
+    public NumberStyle NumberStyle
+    {
+        get => Settings.NumberStyle;
+        set => Settings = Settings with { NumberStyle = value };
+    }
+    public int StrokeWidth
+    {
+        get => tool is ScreenshotTool.Rectangle or ScreenshotTool.Ellipse ? Settings.ShapeWidth : Settings.StrokeWidth;
+        set
+        {
+            int width = Math.Clamp(value, 1, 32);
+            Settings = tool is ScreenshotTool.Rectangle or ScreenshotTool.Ellipse
+                ? Settings with { ShapeWidth = width } : Settings with { StrokeWidth = width };
+        }
+    }
+    public int MosaicBrushSize
+    {
+        get => Settings.MosaicBrushSize;
+        set
+        {
+            Settings = Settings with { MosaicBrushSize = Math.Clamp(value, 1, ScreenshotSettings.MaxMosaicBrushSize) };
+            Invalidate();
+        }
+    }
+    public MosaicMode MosaicMode
+    {
+        get => Settings.MosaicMode;
+        set
+        {
+            if (value == Settings.MosaicMode) { return; }
+            DiscardGesture();
+            Settings = Settings with { MosaicMode = value };
+            brushPointer = null;
+            Invalidate();
+        }
+    }
+    public ScreenshotTool Tool
+    {
+        get => tool;
+        set
+        {
+            if (tool == value)
+            {
+                return;
+            }
+            EndText(true);
+            CommitWatermark();
+            DiscardGesture();
+            UpdateBrushPointer(null);
+            tool = value;
+            Cursor = value switch
+            {
+                ScreenshotTool.Select or ScreenshotTool.Watermark => Cursors.Default,
+                ScreenshotTool.Text => Cursors.IBeam,
+                _ => Cursors.Cross
+            };
+        }
+    }
+
+    public ScreenshotCanvas(Bitmap source, ScreenshotSettings settings)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        Settings = settings;
+        original = CopyPixels(source);
+        try
+        {
+            rendered = (Bitmap)original.Clone();
+        }
+        catch { original.Dispose(); throw; }
+        AccessibleName = "截图编辑画布";
+        BackColor = Color.FromArgb(35, 38, 44);
+        TabStop = true;
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+    }
+
+    private static Bitmap CopyPixels(Bitmap source)
+    {
+        var copy = new Bitmap(source.Width, source.Height, PixelFormat.Format32bppArgb);
+        try
+        {
+            using var g = Graphics.FromImage(copy);
+            g.CompositingMode = CompositingMode.SourceCopy;
+            g.DrawImage(source, new Rectangle(Point.Empty, source.Size), 0, 0, source.Width, source.Height, GraphicsUnit.Pixel);
+            return copy;
+        }
+        catch { copy.Dispose(); throw; }
+    }
+
+    private float ScaleFactor => Math.Max(.0001f, Math.Min(ClientSize.Width / (float)original.Width, ClientSize.Height / (float)original.Height));
+    private RectangleF ImageBounds
+    {
+        get
+        {
+            float scale = ScaleFactor, w = original.Width * scale, h = original.Height * scale;
+            return new RectangleF((ClientSize.Width - w) / 2, (ClientSize.Height - h) / 2, w, h);
+        }
+    }
+    private Rectangle ImagePixel(Point location)
+    {
+        var b = ImageBounds;
+        float scale = ScaleFactor;
+        int x = Math.Clamp((int)((location.X - b.Left) / scale), 0, original.Width - 1);
+        int y = Math.Clamp((int)((location.Y - b.Top) / scale), 0, original.Height - 1);
+        if (tool != ScreenshotTool.Mosaic || scale >= 1)
+        {
+            return new Rectangle(x, y, 1, 1);
+        }
+        // 缩小预览时一个屏幕像素可能对应多个原图像素，框选须覆盖首尾两端的完整像素范围。
+        int right = Math.Clamp((int)Math.Ceiling((location.X + 1 - b.Left) / scale), x + 1, original.Width);
+        int bottom = Math.Clamp((int)Math.Ceiling((location.Y + 1 - b.Top) / scale), y + 1, original.Height);
+        return Rectangle.FromLTRB(x, y, right, bottom);
+    }
+
+    private RectangleF BrushOutline(Point point)
+    {
+        float size = Math.Max(1, MosaicBrushSize * ScaleFactor);
+        return new RectangleF(point.X - size / 2, point.Y - size / 2, size, size);
+    }
+
+    private void UpdateBrushPointer(Point? point)
+    {
+        if (brushPointer == point) { return; }
+        int pad = LogicalToDeviceUnits(3);
+        if (brushPointer is Point old) { Invalidate(Rectangle.Inflate(Rectangle.Ceiling(BrushOutline(old)), pad, pad)); }
+        brushPointer = point;
+        if (point is Point next) { Invalidate(Rectangle.Inflate(Rectangle.Ceiling(BrushOutline(next)), pad, pad)); }
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        var dest = ImageBounds;
+        g.InterpolationMode = ScaleFactor >= 1 ? InterpolationMode.NearestNeighbor : InterpolationMode.HighQualityBilinear;
+        g.PixelOffsetMode = PixelOffsetMode.Half;
+        var surface = draft == null ? rendered : PreviewBase();
+        g.DrawImage(surface, dest, new RectangleF(0, 0, surface.Width, surface.Height), GraphicsUnit.Pixel);
+        if (draft != null || gesture != null)
+        {
+            var state = g.Save();
+            try
+            {
+                g.SetClip(dest, CombineMode.Intersect);
+                g.TranslateTransform(dest.X, dest.Y);
+                g.ScaleTransform(ScaleFactor, ScaleFactor);
+                draft?.Draw(g);
+                gesture?.Draw(g);
+            }
+            finally { g.Restore(state); }
+        }
+        // 提示圈只画在控件上，不能写入截图或随撤销记录重放。
+        if (brushPointer is Point pointer && tool == ScreenshotTool.Mosaic && MosaicMode == MosaicMode.Brush)
+        {
+            var circle = BrushOutline(pointer);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            using var edge = new Pen(Color.FromArgb(190, Color.Black), 3);
+            g.DrawEllipse(edge, circle);
+            g.DrawEllipse(Pens.White, circle);
+        }
+        base.OnPaint(e);
+    }
+
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        base.OnMouseDown(e);
+        if (tool is ScreenshotTool.Select or ScreenshotTool.Watermark || e.Button != MouseButtons.Left || !ImageBounds.Contains(e.Location))
+        {
+            return;
+        }
+        EndText(true);
+        Focus();
+        var pixel = ImagePixel(e.Location);
+        var point = pixel.Location;
+        if (tool == ScreenshotTool.Text)
+        {
+            BeginText(point);
+            return;
+        }
+        if (tool == ScreenshotTool.Mosaic)
+        {
+            gesture = new MosaicStroke(pixel, MosaicMode, MosaicBrushSize, mosaicTexture ??= CreateMosaicTexture());
+            Capture = true;
+            Invalidate();
+            return;
+        }
+        if (tool == ScreenshotTool.Number)
+        {
+            // 两套序号独立递增。以当前可见历史为准，撤销或清空后不会跳号，切换样式也不会重排旧标记。
+            int next = history.Skip(history.FindLastIndex(m => m is ClearMark) + 1).OfType<Stroke>()
+                .Count(s => s.Kind == ScreenshotTool.Number && s.NumberStyle == NumberStyle) + 1;
+            Commit(new Stroke(tool, point, InkColor, 2, TextSize)
+            {
+                NumberStyle = NumberStyle,
+                Caption = NumberStyle == NumberStyle.Alphabetic ? AlphabeticLabel(next) : next.ToString(System.Globalization.CultureInfo.InvariantCulture)
+            });
+            return;
+        }
+        gesture = new Stroke(tool, point, InkColor, StrokeWidth, TextSize);
+        Capture = true;
+        Invalidate();
+    }
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        base.OnMouseMove(e);
+        if (tool == ScreenshotTool.Mosaic && MosaicMode == MosaicMode.Brush)
+        {
+            UpdateBrushPointer(ImageBounds.Contains(e.Location) ? e.Location : null);
+        }
+        if (gesture == null)
+        {
+            return;
+        }
+        gesture.Extend(ImagePixel(e.Location));
+        Invalidate();
+    }
+    protected override void OnMouseLeave(EventArgs e)
+    {
+        UpdateBrushPointer(null);
+        base.OnMouseLeave(e);
+    }
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        base.OnMouseUp(e);
+        if (e.Button != MouseButtons.Left || gesture == null)
+        {
+            return;
+        }
+        gesture.Extend(ImagePixel(e.Location));
+        EndGesture();
+    }
+    protected override void OnMouseCaptureChanged(EventArgs e)
+    {
+        base.OnMouseCaptureChanged(e);
+        if (!Capture && gesture != null)
+        {
+            DiscardGesture();
+        }
+    }
+
+    private void EndGesture()
+    {
+        var stroke = gesture;
+        if (stroke == null)
+        {
+            return;
+        }
+        gesture = null;
+        Capture = false;
+        if (stroke.Empty)
+        {
+            Invalidate();
+            return;
+        }
+        Commit(stroke);
+    }
+
+    private void DiscardGesture()
+    {
+        if (gesture == null)
+        {
+            return;
+        }
+        gesture = null;
+        Capture = false;
+        Invalidate();
+    }
+    private static string AlphabeticLabel(int number)
+    {
+        string label = "";
+        while (number > 0)
+        {
+            number--;
+            label = (char)('A' + number % 26) + label;
+            number /= 26;
+        }
+        return label;
+    }
+
+    private void BeginText(Point anchor)
+    {
+        textAnchor = anchor;
+        var box = new AnnotationTextBox { ForeColor = InkColor };
+        editor = box;
+        Controls.Add(box);
+        PositionTextBox();
+        box.TextChanged += (_, _) => PositionTextBox();
+        box.KeyDown += (_, e) =>
+        {
+            if (!box.Composing && (e.KeyCode == Keys.Escape || (e.KeyCode == Keys.Enter && !e.Shift)))
+            {
+                e.Handled = true;
+                e.SuppressKeyPress = true;
+                EndText(e.KeyCode != Keys.Escape);
+                Focus();
+            }
+        };
+        box.Leave += (_, _) =>
+        {
+            if (editor == box) { EndText(true); }
+        };
+        box.Focus();
+    }
+    private void PositionTextBox()
+    {
+        if (editor == null)
+        {
+            return;
+        }
+        var b = ImageBounds;
+        int x = (int)(b.Left + textAnchor.X * ScaleFactor), y = (int)(b.Top + textAnchor.Y * ScaleFactor);
+        float size = Math.Max(1, TextSize * ScaleFactor);
+        if (editorFont == null || Math.Abs(editorFont.Size - size) > .01f)
+        {
+            var old = editorFont;
+            editorFont = new Font("Microsoft YaHei UI", size, FontStyle.Regular, GraphicsUnit.Pixel);
+            editor.Font = editorFont;
+            old?.Dispose();
+        }
+        var desired = editor.ContentSize();
+        editor.Bounds = new Rectangle(x, y, Math.Clamp(desired.Width, 1, Math.Max(1, (int)b.Right - x)),
+            Math.Clamp(desired.Height, 1, Math.Max(1, (int)b.Bottom - y)));
+    }
+    protected override void OnResize(EventArgs e)
+    {
+        base.OnResize(e);
+        PositionTextBox();
+    }
+    private void EndText(bool accept)
+    {
+        var box = editor;
+        if (box == null)
+        {
+            return;
+        }
+        editor = null;
+        string caption = box.Text;
+        Controls.Remove(box);
+        box.Dispose();
+        editorFont?.Dispose();
+        editorFont = null;
+        if (accept && !string.IsNullOrWhiteSpace(caption))
+        {
+            Commit(new Stroke(ScreenshotTool.Text, textAnchor, InkColor, StrokeWidth, TextSize) { Caption = caption });
+        }
+    }
+
+    private void Commit(Mark mark)
+    {
+        using (var g = Graphics.FromImage(rendered))
+        {
+            if (mark is ClearMark)
+            {
+                ResetSurface(g);
+            }
+            else
+            {
+                mark.Draw(g);
+            }
+        }
+        history.Add(mark);
+        ContentVersion++;
+        Invalidate();
+        HistoryChanged?.Invoke(this, EventArgs.Empty);
+    }
+    private void ResetSurface(Graphics g)
+    {
+        g.CompositingMode = CompositingMode.SourceCopy;
+        g.DrawImageUnscaled(original, Point.Empty);
+        g.CompositingMode = CompositingMode.SourceOver;
+    }
+    private void Rebuild()
+    {
+        using var g = Graphics.FromImage(rendered);
+        ResetSurface(g);
+        Replay(g, VisibleWatermark());
+        Invalidate();
+    }
+    private void Replay(Graphics g, Watermark? visible)
+    {
+        int from = history.FindLastIndex(m => m is ClearMark) + 1;
+        for (int i = from; i < history.Count; i++)
+        {
+            var mark = history[i];
+            if (mark is not Watermark || ReferenceEquals(mark, visible))
+            {
+                mark.Draw(g);
+            }
+        }
+    }
+    private Watermark? VisibleWatermark()
+    {
+        for (int i = history.Count - 1; i >= 0; i--)
+        {
+            if (history[i] is ClearMark)
+            {
+                break;
+            }
+            if (history[i] is Watermark mark)
+            {
+                return mark.Text.Length == 0 ? null : mark;
+            }
+        }
+        return null;
+    }
+    private Bitmap PreviewBase()
+    {
+        if (withoutWatermark != null)
+        {
+            return withoutWatermark;
+        }
+        if (VisibleWatermark() == null)
+        {
+            return rendered;
+        }
+        var surface = (Bitmap)original.Clone();
+        try
+        {
+            using var g = Graphics.FromImage(surface);
+            Replay(g, null);
+        }
+        catch { surface.Dispose(); throw; }
+        withoutWatermark = surface;
+        return surface;
+    }
+    public void Clear()
+    {
+        EndText(true);
+        CommitWatermark();
+        DiscardGesture();
+        if (history.Count > 0 && history[^1] is not ClearMark)
+        {
+            Commit(new ClearMark());
+        }
+    }
+    public void Undo()
+    {
+        EndText(true);
+        DiscardGesture();
+        if (draft != null)
+        {
+            ResetDraft();
+            ContentVersion++;
+            Invalidate();
+            HistoryChanged?.Invoke(this, EventArgs.Empty);
+            return;
+        }
+        if (!CanUndo)
+        {
+            return;
+        }
+        var removed = history[^1];
+        history.RemoveAt(history.Count - 1);
+        // 撤销改样式或清空时，属性条与下次成功输出的设置都要跟随恢复的水印。
+        if (removed is Watermark or ClearMark && VisibleWatermark() is { } restored)
+        {
+            Settings = Settings with { Watermark = restored.Style };
+        }
+        ContentVersion++;
+        Rebuild();
+        HistoryChanged?.Invoke(this, EventArgs.Empty);
+    }
+    public void PreviewWatermark(string text, Color color, WatermarkStyle? style = null)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        text = string.IsNullOrWhiteSpace(text) ? "" : text.ReplaceLineEndings(" ");
+        style ??= WatermarkOptions;
+        if (text == WatermarkText && style == WatermarkOptions && (text.Length == 0 || color.ToArgb() == WatermarkColor.ToArgb()))
+        {
+            return;
+        }
+        // 可以先调样式再输入。空水印不改变图片，也不占用撤销记录。
+        if (text.Length == 0 && draft == null && VisibleWatermark() == null)
+        {
+            Settings = Settings with { Watermark = style };
+            return;
+        }
+        EndText(true);
+        EndGesture();
+        bool couldUndo = CanUndo;
+        var previous = VisibleWatermark();
+        if (text == (previous?.Text ?? "") && (text.Length == 0 ||
+            (color.ToArgb() == previous!.Color.ToArgb() && style == previous.Style)))
+        {
+            ResetDraft();
+        }
+        else
+        {
+            draft = new Watermark(text, color, style, previous?.Frame ?? original.Size, watermarkStamp)
+            {
+                Offset = previous?.Offset ?? Point.Empty
+            };
+        }
+        ContentVersion++;
+        // 文本事件只更新草稿；连续键入由 WinForms 合并刷新，不在输入回调里遍历画布像素。
+        Invalidate();
+        if (couldUndo != CanUndo)
+        {
+            HistoryChanged?.Invoke(this, EventArgs.Empty);
+        }
+    }
+    private void ResetDraft()
+    {
+        draft = null;
+        withoutWatermark?.Dispose();
+        withoutWatermark = null;
+    }
+    public void CommitWatermark()
+    {
+        if (draft == null)
+        {
+            return;
+        }
+        var mark = draft;
+        // 连续输入或拖动只提交最后一次预览，撤销时一起恢复文字、颜色和排版。
+        var surface = PreviewBase();
+        if (!ReferenceEquals(surface, rendered))
+        {
+            rendered.Dispose();
+            rendered = surface;
+            withoutWatermark = null;
+        }
+        ResetDraft();
+        Settings = Settings with { Watermark = mark.Style };
+        Commit(mark);
+    }
+    internal void Redact(IReadOnlyList<Rectangle> regions, long expectedVersion)
+    {
+        EndText(true);
+        EndGesture();
+        CommitWatermark();
+        // 识别期间若选区或标注发生变化，原坐标不再可靠，不能把遮盖误写到其他内容上。
+        if (ContentVersion != expectedVersion)
+        {
+            throw new InvalidOperationException("截图内容已变化，请重新识别后遮盖。");
+        }
+        var bounds = new Rectangle(Point.Empty, original.Size);
+        var clipped = regions.Select(r => Rectangle.Intersect(r, bounds)).Where(r => r.Width > 0 && r.Height > 0).ToArray();
+        if (clipped.Length > 0)
+        {
+            Commit(new RedactionMark(clipped));
+        }
+    }
+    public Bitmap RenderImage()
+    {
+        EndText(true);
+        EndGesture();
+        CommitWatermark();
+        return (Bitmap)rendered.Clone();
+    }
+    public void Reframe(Bitmap source, Point annotationOffset, bool moving = false)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        EndText(true);
+        DiscardGesture();
+        CommitWatermark();
+        var updated = CopyPixels(source);
+        Bitmap surface;
+        try
+        {
+            surface = (Bitmap)updated.Clone();
+        }
+        catch { updated.Dispose(); throw; }
+        original.Dispose();
+        rendered.Dispose();
+        original = updated;
+        rendered = surface;
+        ContentVersion++;
+        // 整体移动选区时，普通标注仍随框移动；手动和自动隐私遮盖必须跟住原来的屏幕内容。
+        foreach (var mark in history)
+        {
+            if (moving && mark is not (MosaicStroke or RedactionMark)) { continue; }
+            mark.Offset = new Point(mark.Offset.X + annotationOffset.X, mark.Offset.Y + annotationOffset.Y);
+        }
+        Rebuild();
+    }
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            EndText(false);
+            ResetDraft();
+            watermarkStamp.Dispose();
+            mosaicTexture?.Dispose();
+            original.Dispose();
+            rendered.Dispose();
+        }
+        base.Dispose(disposing);
+    }
+}

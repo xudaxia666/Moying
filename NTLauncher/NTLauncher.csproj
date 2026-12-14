@@ -1,0 +1,68 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <AssemblyName>Moying</AssemblyName>
+    <Product>墨影</Product>
+    <Version>1.0.0</Version>
+    <Authors>xudaxia666</Authors>
+    <Copyright>Copyright © 2026 xudaxia666</Copyright>
+    <RepositoryUrl>https://github.com/xudaxia666/Moying</RepositoryUrl>
+    <AssemblyTitle>墨影 · 截图与录屏</AssemblyTitle>
+    <!-- 保留源码命名空间和现有资源名，避免应用改名影响图标及离线模型清单。 -->
+    <RootNamespace>NTLauncher</RootNamespace>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <!-- 安装包随附独立的长期支持版桌面运行时，不改变原有的开发构建入口。 -->
+    <TargetFramework Condition="'$(MoyingInstaller)' == 'true'">net10.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <RollForward>Major</RollForward>
+    <CodePage>65001</CodePage>
+    <!-- 录屏库按平台加载原生实现。解决方案的默认配置也必须映射到具体架构。 -->
+    <Platforms>x64;x86</Platforms>
+    <Platform Condition="'$(Platform)' == '' Or '$(Platform)' == 'AnyCPU'">x64</Platform>
+    <PlatformTarget Condition="'$(Platform)' == 'x64'">x64</PlatformTarget>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <ApplicationIcon>Resources\NTLauncher.ico</ApplicationIcon>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(MoyingInstaller)' == 'true'">
+    <!-- 本程序的控件均由代码创建，无窗体设计器序列化。安装版只排除这一项设计器诊断。 -->
+    <NoWarn>$(NoWarn);WFO1000</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="BergamotTranslatorSharp" Version="0.7.0" />
+    <PackageReference Include="ScreenRecorderLib" Version="7.0.1" />
+    <EmbeddedResource Include="Resources\TranslationModels.json" />
+    <EmbeddedResource Include="Resources\InkHome.png;Resources\InkSettings.png;Resources\NTLauncher.ico" />
+  </ItemGroup>
+
+  <!-- 旧版把用户配置记成了生成物。首次升级时先从清理清单移除，避免 Clean 或增量构建删除已有配置。 -->
+  <Target Name="ProtectLauncherSettings" BeforeTargets="CoreClean;_CleanGetCurrentAndPriorFileWrites"
+          Condition="Exists('$(TargetDir)config.ini') and Exists('$(IntermediateOutputPath)$(CleanFile)')">
+    <ReadLinesFromFile File="$(IntermediateOutputPath)$(CleanFile)">
+      <Output TaskParameter="Lines" ItemName="_LauncherOutputs" />
+    </ReadLinesFromFile>
+    <ItemGroup>
+      <_LauncherOutputs Remove="$(TargetDir)config.ini" />
+    </ItemGroup>
+    <WriteLinesToFile File="$(IntermediateOutputPath)$(CleanFile)" Lines="@(_LauncherOutputs)"
+                      Overwrite="true" WriteOnlyWhenDifferent="true" />
+  </Target>
+
+  <Target Name="ProtectPublishedSettings" AfterTargets="_GetCurrentAndPriorPublishFileWrites">
+    <ItemGroup>
+      <_PriorPublishFileWrites Remove="$(_NormalizedPublishDir)config.ini" />
+    </ItemGroup>
+  </Target>
+
+  <!-- 模板仅在目录中没有配置时初始化，不跟踪为可清理的生成物，也不把本机设置带到发布目录。 -->
+  <Target Name="InitializeLauncherSettings" AfterTargets="Build" Condition="!Exists('$(TargetDir)config.ini')">
+    <Copy SourceFiles="config.ini" DestinationFolder="$(TargetDir)" />
+  </Target>
+  <Target Name="InitializePublishedSettings" AfterTargets="Publish" Condition="!Exists('$(PublishDir)config.ini')">
+    <Copy SourceFiles="config.ini" DestinationFolder="$(PublishDir)" />
+  </Target>
+</Project>

@@ -1,0 +1,684 @@
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+using System.Runtime.InteropServices;
+
+namespace NTLauncher;
+
+internal enum CaptureMode
+{
+    Screenshot, Recording, Long
+}
+internal enum ImageAction
+{
+    None, Copy, Save, ShareFile, Pin, Extract, Translate, Long
+}
+
+internal sealed partial class RecordingAreaForm
+{
+    private readonly FlowLayoutPanel modeBar = Strip(10), editBar = Strip(48), sizeBar = Strip(7);
+    private readonly ToolTip hoverTips = new() { ShowAlways = true, InitialDelay = 230, ReshowDelay = 100 };
+    private readonly Dictionary<CaptureMode, Button> modeButtons = new();
+    private readonly List<(Panel Handle, int X, int Y)> handles = new();
+    private readonly Dictionary<CaptureIcon, CaptureIconButton> iconButtons = new();
+    private readonly Label dimension = new() { AutoSize = true }, radiusValue = new() { AutoSize = true };
+    private readonly CaptureValueSlider radius = new(0, 48) { AccessibleName = "圆角半径" };
+    private readonly CaptureSwitch shade = new(true) { Text = "阴影", AutoSize = true };
+    private readonly CaptureSwitch hideWindow = new(false) { Text = "隐藏当前窗口", AutoSize = true };
+    private ScreenshotCanvas? editing;
+    private ScreenshotSettings screenshotSettings;
+    internal ScreenshotSettings? FinishedSettings { get; private set; }
+    private Bitmap? output;
+    private WindowHideLease? hiddenWindow;
+    private Rectangle range, initialRange;
+    private Point initialMouse;
+    private int dragX, dragY;
+    private bool adjusting;
+    private CancellationTokenSource? redacting;
+    internal CaptureMode Mode
+    {
+        get; private set;
+    }
+    internal ImageAction ActionTaken
+    {
+        get; private set;
+    }
+    internal Bitmap? TakeOutput()
+    {
+        var result = output;
+        output = null;
+        return result;
+    }
+    internal WindowHideLease? TakeWindowLease()
+    {
+        var result = hiddenWindow;
+        hiddenWindow = null;
+        return result;
+    }
+    private int ScalePx(int value) => Math.Max(1, LogicalToDeviceUnits(value));
+    private static FlowLayoutPanel Strip(int gray) => new() { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = false, Margin = Padding.Empty, BackColor = Color.FromArgb(gray, gray, gray), ForeColor = Color.White, Cursor = Cursors.Default };
+    private static void RoundControl(Control c, int rad)
+    {
+        if (c.Width <= 1 || c.Height <= 1)
+        {
+            return;
+        }
+        using var p = CaptureStyle.Rounded(new RectangleF(0, 0, c.Width, c.Height), Math.Min(rad, Math.Min(c.Width, c.Height) / 2f));
+        var old = c.Region;
+        c.Region = new Region(p);
+        old?.Dispose();
+    }
+    private void InitializeCaptureTools(CaptureMode mode, IntPtr foreground, bool allowScreenshots)
+    {
+        Mode = mode;
+        hiddenWindow = new WindowHideLease(foreground);
+        foreach (var bar in new[] { modeBar, sizeBar, editBar })
+        {
+            bar.Padding = new Padding(ScalePx(4));
+            bar.Font = new Font("Microsoft YaHei UI", 9f);
+            Controls.Add(bar);
+            bar.SizeChanged += (_, _) => RoundControl(bar, ScalePx(8));
+        }
+        var grip = new Label { Text = "⠿", AutoSize = true, Anchor = AnchorStyles.Left, ForeColor = Color.DarkGray, Cursor = Cursors.SizeAll };
+        modeBar.Controls.Add(grip);
+        Point? offset = null;
+        grip.MouseDown += (_, e) => { if (e.Button == MouseButtons.Left) { offset = PointToClient(MousePosition) - new Size(modeBar.Location); grip.Capture = true; } };
+        grip.MouseMove += (_, _) => { if (offset is Point p) { modeBar.Location = Fit(PointToClient(MousePosition) - new Size(p), modeBar.Size); Invalidate(); } };
+        grip.MouseUp += (_, _) => { offset = null; grip.Capture = false; };
+        foreach (var (kind, label) in new[] { (CaptureMode.Screenshot, "截图"), (CaptureMode.Recording, "录屏"), (CaptureMode.Long, "长截图") })
+        {
+            var b = new Button
+            {
+                Text = label,
+                AccessibleName = label + "模式",
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                ForeColor = Color.White,
+                FlatStyle = FlatStyle.Flat,
+                Padding = new Padding(ScalePx(6), 0, ScalePx(6), 0),
+                Margin = new Padding(1),
+                Cursor = Cursors.Hand,
+                Enabled = allowScreenshots || kind == CaptureMode.Recording
+            };
+            b.FlatAppearance.BorderSize = 0;
+            b.Click += (_, _) => SwitchMode(kind);
+            modeButtons.Add(kind, b);
+            modeBar.Controls.Add(b);
+        }
+        hideWindow.ForeColor = Color.White;
+        hideWindow.Enabled = hiddenWindow.Available;
+        hideWindow.Anchor = AnchorStyles.Left;
+        hoverTips.SetToolTip(hideWindow, hiddenWindow.Available ? "临时最小化唤起截图时的前台窗口" : "请在要隐藏的应用窗口中按截图快捷键");
+        modeBar.Controls.Add(hideWindow);
+        hideWindow.CheckedChanged += (_, _) => ChangeHiddenWindow();
+        foreach (var c in new Control[] { dimension, new Label { Text = "圆角", AutoSize = true }, radius, radiusValue, shade })
+        {
+            c.Anchor = AnchorStyles.Left;
+            c.ForeColor = Color.White;
+            c.Margin = new Padding(ScalePx(4), 0, ScalePx(3), 0);
+            sizeBar.Controls.Add(c);
+        }
+        radius.Size = new Size(ScalePx(78), ScalePx(22));
+        radius.BackColor = sizeBar.BackColor;
+        if (documentViewport == null)
+        {
+            radius.Value = screenshotSettings.CornerRadius;
+            shade.Checked = screenshotSettings.Shadow;
+        }
+        radiusValue.Text = radius.Value.ToString();
+        radius.ValueChanged += (_, _) => { radiusValue.Text = radius.Value.ToString(); ApplyCanvasCorners(); Invalidate(); };
+        shade.CheckedChanged += (_, _) => Invalidate();
+        AddIcon(CaptureIcon.Menu, "截图选项", b =>
+        {
+            if (documentViewport != null)
+            {
+                MenuAt(b, ("停止绘制", CaptureIcon.Pen, () => Use(ScreenshotTool.Select, false)), ("识别敏感文字并遮盖…", CaptureIcon.Mosaic, PreviewRedaction));
+                return;
+            }
+            MenuAt(b, ("重新选区", CaptureIcon.Rectangle, ResetRange), ("移动选区", CaptureIcon.Menu, () => Use(ScreenshotTool.Select)),
+                ("识别敏感文字并遮盖…", CaptureIcon.Mosaic, PreviewRedaction));
+        });
+        AddIcon(CaptureIcon.Shapes, "形状", _ => Use(lastShape));
+        AddIcon(CaptureIcon.Arrow, "箭头", _ => Use(ScreenshotTool.Arrow));
+        AddIcon(CaptureIcon.Pen, "画笔", _ => Use(ScreenshotTool.Pen));
+        AddIcon(CaptureIcon.Number, "序号", _ => Use(lastMark));
+        AddIcon(CaptureIcon.Chevron, "文本 / 序号", owner => ShowToolChoices(owner, false));
+        Separator();
+        AddIcon(CaptureIcon.Mosaic, "马赛克", _ => Use(lastEffect));
+        AddIcon(CaptureIcon.Chevron, "马赛克 / 高亮 / 水印", owner => ShowToolChoices(owner, true));
+        Separator();
+        AddIcon(CaptureIcon.Pin, "钉在桌面", _ => RunImageAction(ImageAction.Pin));
+        AddIcon(CaptureIcon.Long, "长截图", _ => SwitchMode(CaptureMode.Long));
+        AddIcon(CaptureIcon.Translate, "翻译", _ => RunImageAction(ImageAction.Translate));
+        AddIcon(CaptureIcon.TextScan, "提取文字", _ => RunImageAction(ImageAction.Extract));
+        Separator();
+        AddIcon(CaptureIcon.Undo, "撤销 · Ctrl+Z", _ => editing?.Undo());
+        AddIcon(CaptureIcon.Share, "分享", b => MenuAt(b, ("复制图片用于发送", CaptureIcon.Share, () => RunImageAction(ImageAction.Copy)), ("保存并复制 PNG 附件…", CaptureIcon.Save, () => RunImageAction(ImageAction.ShareFile))));
+        AddIcon(CaptureIcon.Save, "保存 · Ctrl+S", _ => RunImageAction(ImageAction.Save));
+        Separator();
+        AddIcon(CaptureIcon.Cancel, "取消 · Esc", _ => { Choice = null; Close(); });
+        AddIcon(CaptureIcon.Done, "完成 · 复制图片", _ => RunImageAction(ImageAction.Copy));
+        InitializeAnnotationBar();
+        foreach (var (x, y) in new[] { (-1, -1), (0, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (0, 1), (1, 1) })
+        {
+            var h = new Panel { Size = new Size(ScalePx(9), ScalePx(9)), Visible = false, Cursor = x == 0 ? Cursors.SizeNS : y == 0 ? Cursors.SizeWE : x == y ? Cursors.SizeNWSE : Cursors.SizeNESW };
+            h.Paint += (_, e) => { e.Graphics.SmoothingMode = SmoothingMode.AntiAlias; using var p = new Pen(Color.DodgerBlue, ScalePx(1)); e.Graphics.FillEllipse(Brushes.White, 1, 1, h.Width - 3, h.Height - 3); e.Graphics.DrawEllipse(p, 1, 1, h.Width - 3, h.Height - 3); };
+            using (var circle = new GraphicsPath())
+            {
+                circle.AddEllipse(0, 0, h.Width, h.Height);
+                h.Region = new Region(circle);
+            }
+            Controls.Add(h);
+            handles.Add((h, x, y));
+            BindDrag(h, x, y);
+        }
+        editBar.Hide();
+        sizeBar.Hide();
+        modeBar.PerformLayout();
+        MarkMode();
+        var w = Screen.FromPoint(MousePosition).WorkingArea;
+        modeBar.Location = Fit(new Point(w.Left - desktop.Left + (w.Width - modeBar.PreferredSize.Width) / 2, w.Top - desktop.Top + ScalePx(4)), modeBar.PreferredSize);
+    }
+    private void MarkMode()
+    {
+        Text = AppIdentity.Caption(Mode == CaptureMode.Recording ? "选择录制范围" : "截图工作区");
+        foreach (var item in modeButtons)
+        {
+            item.Value.BackColor = item.Key == Mode ? Color.FromArgb(54, 54, 54) : modeBar.BackColor;
+        }
+    }
+    private void AddIcon(CaptureIcon icon, string name, Action<Button> action)
+    {
+        var b = new CaptureIconButton(icon, name, ScalePx(32));
+        b.Click += (_, _) => action(b);
+        editBar.Controls.Add(b);
+        hoverTips.SetToolTip(b, name);
+        iconButtons.TryAdd(icon, b);
+    }
+    private void Separator() => editBar.Controls.Add(new Panel { BackColor = Color.FromArgb(82, 82, 82), Size = new Size(ScalePx(1), ScalePx(18)), Anchor = AnchorStyles.Left, Margin = new Padding(ScalePx(3), 0, ScalePx(3), 0) });
+    private void MenuAt(Control owner, params (string Text, CaptureIcon Icon, Action Action)[] options)
+    {
+        var menu = new ToolbarPopup(owner);
+        foreach (var option in options)
+        {
+            menu.AddChoice(option.Text, option.Action, icon: option.Icon);
+        }
+        ShowAnnotationMenu(menu, owner);
+    }
+    private void Use(ScreenshotTool tool, bool toggle = true)
+    {
+        if (editing == null)
+        {
+            return;
+        }
+        editing.Tool = toggle && editing.Tool == tool ? ScreenshotTool.Select : tool;
+        foreach (var pair in iconButtons)
+        {
+            pair.Value.Selected = editing.Tool switch
+            {
+                ScreenshotTool.Rectangle or ScreenshotTool.Ellipse => pair.Key == CaptureIcon.Shapes,
+                ScreenshotTool.Arrow => pair.Key == CaptureIcon.Arrow,
+                ScreenshotTool.Pen => pair.Key == CaptureIcon.Pen,
+                ScreenshotTool.Number or ScreenshotTool.Text => pair.Key == CaptureIcon.Number,
+                ScreenshotTool.Mosaic or ScreenshotTool.Highlight or ScreenshotTool.Watermark => pair.Key == CaptureIcon.Mosaic,
+                _ => false
+            };
+            pair.Value.Invalidate();
+        }
+        UpdateAnnotationBar();
+        LayoutSelection();
+        if (editing.Tool == ScreenshotTool.Watermark)
+        {
+            watermarkField.FocusText();
+            UpdatePixelLoupe(MousePosition);
+        }
+        else
+        {
+            editing.Focus();
+        }
+    }
+    private bool ContainsEditingText() => watermarkField.TextFocused || editing?.Controls.Cast<Control>().Any(c => c is TextBoxBase && c.Focused) == true;
+    private bool ConfirmNewCapture(string mode)
+    {
+        // 重新采集直接读取桌面，当前截图的遮盖不会跟随。避免用户误以为新内容也已打码。
+        if (editing?.HasRedaction != true) { return true; }
+        return MessageBox.Show(this, $"切换到{mode}会重新采集屏幕，当前打码不会保留。确定继续吗？",
+            "隐私打码", MessageBoxButtons.OKCancel, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.OK;
+    }
+    private void SwitchMode(CaptureMode next)
+    {
+        if (Mode == next)
+        {
+            return;
+        }
+        if (next != CaptureMode.Screenshot && !ConfirmNewCapture(next == CaptureMode.Long ? "长截图" : "录屏"))
+        {
+            return;
+        }
+        Mode = next;
+        MarkMode();
+        UpdateSelectionHint(MousePosition);
+        if (editing != null && Choice != null)
+        {
+            if (next != CaptureMode.Screenshot && (Choice.Bounds.Width < 16 || Choice.Bounds.Height < 16 ||
+                !Screen.AllScreens.Any(s => s.Bounds.Contains(Choice.Bounds))))
+            {
+                ResetRange();
+                hoverTips.Show("请在一块显示器内重新选择至少 16 × 16 像素的区域。", modeBar, 0, modeBar.Height, 2500);
+                return;
+            }
+            AcceptRange();
+        }
+        else
+        {
+            Invalidate();
+        }
+    }
+    private void AcceptRange()
+    {
+        if (Choice == null)
+        {
+            return;
+        }
+        if (Mode == CaptureMode.Recording)
+        {
+            if (Choice.Kind == TargetKind.Area)
+            {
+                var b = Choice.Bounds;
+                b.Width -= b.Width % 2;
+                b.Height -= b.Height % 2;
+                Choice = Choice with
+                {
+                    Bounds = b
+                };
+            }
+            Close();
+            return;
+        }
+        var r = Choice.Bounds;
+        r.Offset(-desktop.Left, -desktop.Top);
+        r = Rectangle.Intersect(ClientRectangle, r);
+        if (r.Width < 1 || r.Height < 1)
+        {
+            Choice = null;
+            return;
+        }
+        range = r;
+        using var crop = FrozenDesktop.Clone(r, PixelFormat.Format32bppArgb);
+        if (Mode == CaptureMode.Long)
+        {
+            output = new Bitmap(crop);
+            ExitWith(ImageAction.Long);
+            return;
+        }
+        if (editing != null)
+        {
+            return;
+        }
+        AttachCanvas(crop, this, r);
+        BindDrag(editing!, 0, 0);
+        Use(ScreenshotTool.Select, false);
+        sizeBar.Show();
+        editBar.Show();
+        LayoutSelection();
+        editing!.Focus();
+        UpdateSelectionHint(MousePosition);
+        Invalidate();
+    }
+    private void ResetRange()
+    {
+        redacting?.Cancel();
+        if (editing != null)
+        {
+            screenshotSettings = editing.Settings;
+            editing.Dispose();
+        }
+        editing = null;
+        Choice = null;
+        range = Rectangle.Empty;
+        anchor = null;
+        drag = Rectangle.Empty;
+        foreach (var h in handles)
+        {
+            h.Handle.Hide();
+        }
+        editBar.Hide();
+        annotationBar.Hide();
+        sizeBar.Hide();
+        UpdateHover(MousePosition);
+        UpdateSelectionHint(MousePosition);
+        Invalidate();
+    }
+    private async void PreviewRedaction()
+    {
+        if (editing == null || redacting != null)
+        {
+            return;
+        }
+        var job = new CancellationTokenSource();
+        redacting = job;
+        try
+        {
+            await PrivacyRedaction.ApplyAsync(this, editing, job.Token);
+        }
+        catch (OperationCanceledException) when (job.IsCancellationRequested) { }
+        catch (Exception ex) { if (!IsDisposed && !Disposing) { MessageBox.Show(this, ex.Message, "隐私打码"); } }
+        finally { redacting = null; job.Dispose(); }
+    }
+    private void BindDrag(Control c, int dx, int dy)
+    {
+        c.MouseDown += (_, e) =>
+        {
+            if (e.Button != MouseButtons.Left || editing == null || (c == editing && editing.Tool != ScreenshotTool.Select))
+            {
+                return;
+            }
+            adjusting = true;
+            dragX = dx;
+            dragY = dy;
+            initialRange = range;
+            initialMouse = c.PointToScreen(e.Location);
+            Capture = true;
+            editing.Hide();
+            UpdatePixelLoupe(initialMouse);
+            Invalidate();
+        };
+    }
+    private void FinishAdjustment(Point screenPoint)
+    {
+        if (editing == null || !adjusting)
+        {
+            return;
+        }
+        UpdateDrag(screenPoint);
+        adjusting = false;
+        Capture = false;
+        if (range != initialRange)
+        {
+            using var crop = FrozenDesktop.Clone(range, PixelFormat.Format32bppArgb);
+            editing.Reframe(crop, initialRange.Location - new Size(range.Location), moving: dragX == 0 && dragY == 0);
+            RefreshWatermarkField();
+            var world = range;
+            world.Offset(desktop.Location);
+            Choice = CaptureTarget.Area(Screen.FromRectangle(world), world);
+        }
+        editing.Show();
+        LayoutSelection();
+        UpdatePixelLoupe(screenPoint);
+        Invalidate();
+    }
+    private void UpdateDrag(Point screenPoint)
+    {
+        if (editing == null)
+        {
+            return;
+        }
+        var d = screenPoint - new Size(initialMouse);
+        var b = initialRange;
+        int left = b.Left, top = b.Top, right = b.Right, bottom = b.Bottom;
+        if (dragX == 0 && dragY == 0)
+        {
+            left = Math.Clamp(left + d.X, 0, Width - b.Width);
+            top = Math.Clamp(top + d.Y, 0, Height - b.Height);
+            right = left + b.Width;
+            bottom = top + b.Height;
+        }
+        else
+        {
+            if (dragX < 0)
+            {
+                left = Math.Clamp(left + d.X, 0, right - Math.Min(12, b.Width));
+            }
+            if (dragX > 0)
+            {
+                right = Math.Clamp(right + d.X, left + Math.Min(12, b.Width), Width);
+            }
+            if (dragY < 0)
+            {
+                top = Math.Clamp(top + d.Y, 0, bottom - Math.Min(12, b.Height));
+            }
+            if (dragY > 0)
+            {
+                bottom = Math.Clamp(bottom + d.Y, top + Math.Min(12, b.Height), Height);
+            }
+        }
+        var next = Rectangle.FromLTRB(left, top, right, bottom);
+        if (next == range)
+        {
+            return;
+        }
+        var previous = range;
+        range = next;
+        LayoutSelection();
+        InvalidateRangeChange(previous, next);
+    }
+    private Point Fit(Point location, Size size)
+    {
+        var display = Screen.FromPoint(new Point(location.X + desktop.X, location.Y + desktop.Y)).Bounds;
+        display.Offset(-desktop.X, -desktop.Y);
+        return new Point(Math.Clamp(location.X, display.Left, Math.Max(display.Left, display.Right - size.Width)), Math.Clamp(location.Y, display.Top, Math.Max(display.Top, display.Bottom - size.Height)));
+    }
+    private void LayoutSelection()
+    {
+        if (documentViewport != null)
+        {
+            LayoutDocument();
+            return;
+        }
+        if (editing == null)
+        {
+            return;
+        }
+        if (!adjusting)
+        {
+            editing.Bounds = range;
+            ApplyCanvasCorners();
+        }
+        foreach (var h in handles)
+        {
+            h.Handle.Location = new Point(range.Left + (h.X + 1) * range.Width / 2 - h.Handle.Width / 2, range.Top + (h.Y + 1) * range.Height / 2 - h.Handle.Height / 2);
+            if (!adjusting)
+            {
+                h.Handle.Show();
+                h.Handle.BringToFront();
+            }
+        }
+        dimension.Text = $"{range.Width} × {range.Height}";
+        int pad = ScalePx(8);
+        var world = range;
+        world.Offset(desktop.Location);
+        var monitor = Screen.FromRectangle(world).Bounds;
+        monitor.Offset(-desktop.X, -desktop.Y);
+        Point Within(int x, int y, Size s) => new(Math.Clamp(x, monitor.Left, Math.Max(monitor.Left, monitor.Right - s.Width)), Math.Clamp(y, monitor.Top, Math.Max(monitor.Top, monitor.Bottom - s.Height)));
+        sizeBar.Location = Within(range.Left, range.Top - sizeBar.Height - pad, sizeBar.Size);
+        if (sizeBar.Bounds.IntersectsWith(modeBar.Bounds))
+        {
+            sizeBar.Location = Within(range.Left, modeBar.Bottom + pad, sizeBar.Size);
+        }
+        int bottom = range.Bottom + pad;
+        if (bottom + editBar.Height > monitor.Bottom)
+        {
+            bottom = range.Bottom - editBar.Height - pad;
+        }
+        editBar.Location = Within(range.Right - editBar.Width, bottom, editBar.Size);
+        if (!adjusting)
+        {
+            sizeBar.BringToFront();
+            editBar.BringToFront();
+            modeBar.BringToFront();
+        }
+        PositionAnnotationBar(monitor);
+        if (pixelLoupe is { Visible: true })
+        {
+            pixelLoupe.BringToFront();
+        }
+    }
+    private void ApplyCanvasCorners()
+    {
+        if (editing == null)
+        {
+            return;
+        }
+        var old = editing.Region;
+        if (radius.Value == 0)
+        {
+            editing.Region = null;
+        }
+        else
+        {
+            using var p = ImageFinish.Outline(range.Size, radius.Value);
+            editing.Region = new Region(p);
+        }
+        old?.Dispose();
+    }
+    private void PaintSelection(Graphics g)
+    {
+        if (shade.Checked)
+        {
+            var state = g.Save();
+            if (adjusting)
+            {
+                g.ExcludeClip(range);
+            }
+            ImageFinish.Shadow(g, range, radius.Value);
+            g.Restore(state);
+        }
+        using var p = new Pen(Color.DodgerBlue, ScalePx(1));
+        g.DrawRectangle(p, range.Left - 1, range.Top - 1, range.Width + 1, range.Height + 1);
+    }
+    private void RunImageAction(ImageAction action)
+    {
+        if (editing == null)
+        {
+            return;
+        }
+        Bitmap? image = null;
+        try
+        {
+            image = editing.RenderImage();
+            if (action is not (ImageAction.Extract or ImageAction.Translate) && (radius.Value > 0 || shade.Checked))
+            {
+                var styled = ImageFinish.Render(image, radius.Value, shade.Checked);
+                image.Dispose();
+                image = styled;
+            }
+            if (action == ImageAction.Save || action == ImageAction.ShareFile)
+            {
+                if (!ImageFinish.Save(this, image, action == ImageAction.ShareFile))
+                {
+                    return;
+                }
+            }
+            else if (action == ImageAction.Copy)
+            {
+                ImageFinish.Copy(image);
+            }
+            else
+            {
+                output = image;
+                image = null;
+            }
+            // 图片输出成功后才记住样式，取消对话框或复制失败时保留上次完成的参数。
+            if (action is ImageAction.Save or ImageAction.ShareFile or ImageAction.Copy)
+            {
+                FinishedSettings = documentViewport == null
+                    ? editing.Settings with { CornerRadius = radius.Value, Shadow = shade.Checked }
+                    : editing.Settings;
+            }
+            ExitWith(action);
+        }
+        catch (Exception ex) { MessageBox.Show(this, ex.GetBaseException().Message, "截图", MessageBoxButtons.OK, MessageBoxIcon.Information); }
+        finally { image?.Dispose(); }
+    }
+    private void ExitWith(ImageAction action)
+    {
+        ActionTaken = action;
+        Close();
+    }
+    private async void ChangeHiddenWindow()
+    {
+        if (hiddenWindow == null || !hideWindow.Enabled)
+        {
+            return;
+        }
+        hideWindow.Enabled = false;
+        try
+        {
+            Hide();
+            hiddenWindow.Set(hideWindow.Checked);
+            await Task.Delay(230);
+            if (IsDisposed || Disposing)
+            {
+                return;
+            }
+            CaptureDesktopPixels();
+            windows = CaptureTarget.Windows();
+            UpdateHover(MousePosition);
+            UpdateSelectionHint(MousePosition);
+            if (editing != null)
+            {
+                using var crop = FrozenDesktop.Clone(range, PixelFormat.Format32bppArgb);
+                editing.Reframe(crop, Point.Empty);
+            }
+        }
+        catch (Exception ex) { if (!IsDisposed) { MessageBox.Show(ex.GetBaseException().Message, "隐藏当前窗口"); } }
+        finally { if (!IsDisposed && !Disposing) { hideWindow.Enabled = hiddenWindow.Available; Show(); Activate(); Invalidate(); } }
+    }
+}
+
+internal sealed class WindowHideLease : IDisposable
+{
+    private readonly IntPtr handle;
+    private readonly int pid;
+    private bool hidden, wasMaximized;
+    public WindowHideLease(IntPtr h)
+    {
+        handle = h;
+        GetWindowThreadProcessId(h, out pid);
+    }
+    public bool Available
+    {
+        get
+        {
+            if (handle == IntPtr.Zero || handle == GetShellWindow() || handle == GetDesktopWindow() || !IsWindow(handle))
+            {
+                return false;
+            }
+            GetWindowThreadProcessId(handle, out int owner);
+            var cls = new System.Text.StringBuilder(100);
+            GetClassName(handle, cls, cls.Capacity);
+            return owner == pid && owner != Environment.ProcessId && cls.ToString() is not ("Shell_TrayWnd" or "Shell_SecondaryTrayWnd" or "Progman" or "WorkerW");
+        }
+    }
+    public void Set(bool hide)
+    {
+        if (!Available || hide == hidden)
+        {
+            return;
+        }
+        if (hide)
+        {
+            if (IsIconic(handle))
+            {
+                return;
+            }
+            wasMaximized = IsZoomed(handle);
+            hidden = ShowWindowAsync(handle, 6);
+        }
+        // 最小化可能还在目标线程的队列中，恢复同样排队，避免取消截图后原窗口才最小化。
+        else
+        {
+            ShowWindowAsync(handle, wasMaximized ? 3 : 4);
+            hidden = false;
+        }
+    }
+    public void Dispose() => Set(false);
+    [DllImport("user32.dll")] internal static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] private static extern IntPtr GetShellWindow();
+    [DllImport("user32.dll")] private static extern IntPtr GetDesktopWindow();
+    [DllImport("user32.dll")] private static extern bool IsWindow(IntPtr h);
+    [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr h);
+    [DllImport("user32.dll")] private static extern bool IsZoomed(IntPtr h);
+    [DllImport("user32.dll")] private static extern bool ShowWindowAsync(IntPtr h, int cmd);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr h, System.Text.StringBuilder s, int len);
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr h, out int id);
+}
