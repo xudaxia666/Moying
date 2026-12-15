@@ -15,10 +15,10 @@ internal sealed partial class RecordingAreaForm
     private readonly RadioButton numberDecimal = new(), numberAlphabetic = new();
     private readonly WatermarkField watermarkField = new();
     private readonly Button watermarkReset = new();
-    private readonly WatermarkAdjustment watermarkSize = new("字号", WatermarkStyle.MinFontSize, WatermarkStyle.MaxFontSize);
-    private readonly WatermarkAdjustment watermarkDensity = new("密度", (int)WatermarkDensity.Sparse, (int)WatermarkDensity.Dense);
-    private readonly WatermarkAdjustment watermarkAngle = new("方向", WatermarkStyle.MinAngle, WatermarkStyle.MaxAngle);
-    private readonly WatermarkAdjustment watermarkTransparency = new("透明度", 0, 100);
+    private readonly WatermarkAdjustment watermarkSize = new("字号", WatermarkStyle.MinFontSize, WatermarkStyle.MaxFontSize, "自动 52");
+    private readonly WatermarkAdjustment watermarkDensity = new("密度", (int)WatermarkDensity.Sparse, (int)WatermarkDensity.Dense, "标准");
+    private readonly WatermarkAdjustment watermarkAngle = new("方向", WatermarkStyle.MinAngle, WatermarkStyle.MaxAngle, "-90°");
+    private readonly WatermarkAdjustment watermarkTransparency = new("透明度", 0, 100, "100%");
     private ScreenshotTool lastMark = ScreenshotTool.Number;
     private ScreenshotTool lastEffect = ScreenshotTool.Mosaic;
     private ScreenshotTool lastShape = ScreenshotTool.Rectangle;
@@ -246,7 +246,9 @@ internal sealed partial class RecordingAreaForm
             strokeCaption.Text = rectangle ? "拖动框选要遮盖的区域" : mosaic ? "直径" : text ? "字号" : "粗细";
             strokeSlider.AccessibleName = mosaic ? "马赛克笔刷直径" : strokeCaption.Text;
             strokeSlider.Width = ScalePx(mosaic ? 142 : 90);
-            strokeValue.Width = ScalePx(mosaic ? 50 : 25);
+            // 按可能显示的最长值预留宽度，避免大字号下单位换行或拖动时工具条抖动。
+            strokeValue.Width = Math.Max(ScalePx(mosaic ? 50 : 25),
+                TextRenderer.MeasureText(mosaic ? $"{ScreenshotSettings.MaxMosaicBrushSize} px" : "96", strokeValue.Font).Width);
             hoverTips.SetToolTip(strokeSlider, mosaic ? "拖动调整直径，左右方向键可微调 1 像素" : null);
             strokeSlider.SetRange(text ? 12 : 1, mosaic ? ScreenshotSettings.MaxMosaicBrushSize : text ? 96 : 32);
             strokeSlider.Value = mosaic ? editing.MosaicBrushSize : text ? editing.TextSize : editing.StrokeWidth;
@@ -285,6 +287,8 @@ internal sealed partial class RecordingAreaForm
             _ => CaptureIcon.Mosaic
         };
         var owner = iconButtons[group];
+        // 编辑器收窄时允许较宽的水印参数另起一行，保证最后一项也可拖动。
+        annotationBar.MaximumSize = new Size(monitor.Width, 0);
         var size = annotationBar.GetPreferredSize(Size.Empty);
         int gap = ScalePx(8);
         int center = editBar.Left + owner.Left + owner.Width / 2;

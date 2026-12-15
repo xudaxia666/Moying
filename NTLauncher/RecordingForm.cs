@@ -49,7 +49,7 @@ internal sealed class RecordingForm : Form
         StartPosition = FormStartPosition.Manual;
         AutoScaleMode = AutoScaleMode.Dpi;
         AutoScaleDimensions = new SizeF(96, 96);
-        Font = new Font("Microsoft YaHei UI", 9F);
+        Font = UiFonts.For(read().UiFontSize).Compact;
         BackColor = CaptureStyle.Hud;
         TopMost = true;
         ShowInTaskbar = false;
@@ -209,6 +209,7 @@ internal sealed class RecordingForm : Form
         bool ready = phase == Phase.Ready && !finished;
         bool running = phase is Phase.Recording or Phase.Paused;
         bar.SuspendLayout();
+        Font = UiFonts.For(p.UiFontSize).Compact;
         range.Visible = sound.Visible = mic.Visible = more.Visible = ready;
         range.Text = (target.Kind == TargetKind.Window ? "窗口" : target.Kind == TargetKind.Display ? "整屏" : "区域") + "  " + target.SizeText + " ▾";
         tips.SetToolTip(range, target.Kind == TargetKind.Window ? target.Title : "更换录制范围");

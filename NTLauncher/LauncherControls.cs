@@ -42,8 +42,9 @@ internal static class LauncherStyle
 
     public const TextFormatFlags Line = TextFormatFlags.SingleLine | TextFormatFlags.NoPadding |
         TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix;
-    public static Font Typeface(float pixels, bool bold = false, string family = "Microsoft YaHei UI") =>
-        new(family, pixels, bold ? FontStyle.Bold : FontStyle.Regular, GraphicsUnit.Pixel);
+    // 自绘标题和键帽跟随窗口继承的正文字号，图标和控件尺寸仍按原有 DPI 计算。
+    public static Font Typeface(this Control owner, int offset, bool bold = false, string family = "Microsoft YaHei UI") =>
+        new(family, owner.Font.SizeInPoints + offset * UiFonts.PointsPerPixel, bold ? FontStyle.Bold : FontStyle.Regular);
 
     public static void Box(Graphics g, RectangleF rect, float radius, Color fill, Color edge, float stroke)
     {
@@ -62,15 +63,15 @@ internal static class LauncherStyle
     }
 
     // 键帽只改变显示，不把省略号、未注册提示或占位文字带回配置。
-    public static void DrawKeys(Graphics g, string value, Rectangle area, float d, bool right, bool focused, bool enabled)
+    public static void DrawKeys(this Control owner, Graphics g, string value, Rectangle area, float d, bool right, bool focused, bool enabled)
     {
         if (area.Width <= 0)
         {
             return;
         }
         string[] parts = value.Split('+');
-        using var font = Typeface(15 * d, family: "Segoe UI");
-        int gap = (int)(9 * d), height = (int)(24 * d);
+        using var font = owner.Typeface(0, family: "Segoe UI");
+        int gap = (int)(9 * d), height = Math.Min(area.Height, Math.Max((int)(24 * d), font.Height + (int)(3 * d)));
         int[] widths = parts.Select((p, i) => Math.Max((int)((i == 0 ? 48 : i == 1 ? 44 : 32) * d),
             TextRenderer.MeasureText(g, p, font, Size.Empty, Line).Width + (int)(18 * d))).ToArray();
         int total = widths.Sum() + gap * (parts.Length - 1);
@@ -78,7 +79,7 @@ internal static class LauncherStyle
         // 带多个修饰键或长键名时优先显示完整组合，超出可用宽度时可悬停查看原值。
         if (value.Length == 0 || total > area.Width || !Shortcut.TryParse(value, out _, forSelection: true) && !Shortcut.TryParse(value, out _))
         {
-            using var plain = Typeface(13 * d);
+            using var plain = owner.Typeface(-1);
             TextRenderer.DrawText(g, value.Length == 0 ? "按下快捷键" : value, plain, area, focused ? Red : Muted,
                 Line | TextFormatFlags.EndEllipsis | (right ? TextFormatFlags.Right : 0));
             return;
@@ -134,14 +135,13 @@ internal class LauncherButton : Button
             Hot ? LauncherStyle.Hover : LauncherStyle.Paper;
         LauncherStyle.Box(g, new RectangleF(d, d, Width - 2 * d, Height - 2 * d), 5 * d,
             fill, Primary ? Color.Empty : LauncherStyle.Edge, d * .85f);
-        using var font = LauncherStyle.Typeface((DropDown ? 14 : 15) * d);
         var area = ClientRectangle;
         if (DropDown)
         {
             LauncherStyle.Icon(g, LauncherStyle.Glyph.Down, Width - Px(16), Height / 2f, Px(11), ink);
             area = new Rectangle(Px(11), 0, Width - Px(39), Height);
         }
-        TextRenderer.DrawText(g, Text, font, area, ink, LauncherStyle.Line | TextFormatFlags.EndEllipsis |
+        TextRenderer.DrawText(g, Text, Font, area, ink, LauncherStyle.Line | TextFormatFlags.EndEllipsis |
             (DropDown ? TextFormatFlags.Left : TextFormatFlags.HorizontalCenter));
     }
 }
@@ -171,8 +171,7 @@ internal sealed class LauncherSwitch : CheckBox
         LauncherStyle.Box(g, track, 11 * d, tone, Color.Empty, 0);
         float knob = CheckState == CheckState.Indeterminate ? 13 : Checked ? 24 : 2;
         g.FillEllipse(Brushes.White, track.Left + knob * d, track.Top + 2 * d, 18 * d, 18 * d);
-        using var font = LauncherStyle.Typeface(15 * d);
-        TextRenderer.DrawText(g, Text, font, new Rectangle(0, 0, (int)(track.Left - 5 * d), Height),
+        TextRenderer.DrawText(g, Text, Font, new Rectangle(0, 0, (int)(track.Left - 5 * d), Height),
             Enabled ? LauncherStyle.Ink : LauncherStyle.Muted, LauncherStyle.Line | TextFormatFlags.EndEllipsis);
         if (Focused && ShowFocusCues)
         {

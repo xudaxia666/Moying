@@ -11,7 +11,7 @@ internal sealed class AboutButton() : LauncherButton("关于墨影")
         g.Clear(Paper);
         var color = Hot ? Red : Muted;
         LauncherStyle.Icon(g, Glyph.Info, Px(10), Height / 2f, Px(15), color);
-        using var font = Typeface(14 * d);
+        using var font = this.Typeface(-1);
         TextRenderer.DrawText(g, Text, font, new Rectangle(Px(24), 0, Width - Px(24), Height), color, Line);
     }
 }
@@ -51,14 +51,13 @@ internal sealed class AboutPage : Panel
         var g = e.Graphics;
         g.InterpolationMode = InterpolationMode.HighQualityBicubic;
         int P(int value) => LogicalToDeviceUnits(value);
-        float d = DeviceDpi / 96f;
         int x = author.Left + P(12), y = author.Top - P(110);
         g.DrawImage(logo, new Rectangle(x, y + P(26), P(58), P(58)));
-        using var heading = Typeface(24 * d, true);
-        using var body = Typeface(14 * d);
-        using var version = Typeface(16 * d, family: "Segoe UI");
-        TextRenderer.DrawText(g, AppIdentity.Name, heading, new Rectangle(x + P(72), y + P(24), P(126), P(35)), Ink, Line);
-        TextRenderer.DrawText(g, "截图与录屏", body, new Rectangle(x + P(72), y + P(60), P(126), P(24)), Muted, Line);
+        using var heading = this.Typeface(8, true);
+        using var body = this.Typeface(-1);
+        using var version = this.Typeface(1, family: "Segoe UI");
+        TextRenderer.DrawText(g, AppIdentity.Name, heading, new Rectangle(x + P(72), y + P(20), P(126), P(39)), Ink, Line);
+        TextRenderer.DrawText(g, "截图与录屏", body, new Rectangle(x + P(72), y + P(60), P(126), P(26)), Muted, Line);
         TextRenderer.DrawText(g, "v" + AppIdentity.Version, version,
             new Rectangle(author.Right - P(128), y, P(116), P(110)), Muted, Line | TextFormatFlags.Right);
     }
@@ -97,10 +96,9 @@ internal sealed class AboutPage : Panel
             g.Clear(Hot ? Hover : Paper);
             using var rule = new Pen(Divider);
             g.DrawLine(rule, 0, 0, Width, 0);
-            using var label = Typeface(15 * d);
-            using var link = Typeface(15 * d, family: "Segoe UI");
-            TextRenderer.DrawText(g, caption, label, new Rectangle(Px(12), 0, Px(70), Height), Ink, Line);
-            var area = new Rectangle(Px(84), 0, Width - Px(122), Height);
+            using var link = this.Typeface(-1, family: "Segoe UI");
+            TextRenderer.DrawText(g, caption, Font, new Rectangle(Px(12), 0, Px(80), Height), Ink, Line);
+            var area = new Rectangle(Px(96), 0, Width - Px(134), Height);
             TextRenderer.DrawText(g, Text, link, area, Hot ? Red : Ink, Line | TextFormatFlags.Right | TextFormatFlags.EndEllipsis);
             LauncherStyle.Icon(g, Glyph.Forward, Width - Px(19), Height / 2f, Px(14), Hot ? Red : Muted);
         }

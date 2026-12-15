@@ -17,8 +17,7 @@ internal sealed partial class CaptureTextForm : Form
     private readonly TextAction export = new("导出", "\uE896") { AccessibleName = "导出原文 TXT" };
     private readonly TextAction exportResult = new("导出", "\uE896") { AccessibleName = "导出译文 TXT" };
     private readonly TextEditor original = new("识别文字", false), result = new("译文", true);
-    private readonly Label hint = new() { TextAlign = ContentAlignment.MiddleCenter, ForeColor = CaptureStyle.Muted,
-        Font = new Font("Microsoft YaHei UI", 11), BackColor = Color.White };
+    private readonly Label hint = new() { TextAlign = ContentAlignment.MiddleCenter, ForeColor = CaptureStyle.Muted, BackColor = Color.White };
     private readonly Label status = new() { AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft, UseMnemonic = false };
     private readonly Label ocrLabel = new() { Text = "Windows OCR  ·  本地识别", ForeColor = CaptureStyle.Teal, TextAlign = ContentAlignment.MiddleRight };
     private readonly TextAction engine = new("") { AccessibleName = "切换翻译引擎", Selected = true };
@@ -34,26 +33,31 @@ internal sealed partial class CaptureTextForm : Form
     private LocalTranslation? route;
     private long missing;
 
-    public CaptureTextForm(Bitmap image, bool translateOnOpen)
+    public CaptureTextForm(Bitmap image, bool translateOnOpen, UiFontSize uiFontSize = UiFontSize.Standard)
     {
         selection = new Bitmap(image);
         translationView = translateOnOpen;
         AutoScaleMode = AutoScaleMode.None;
         DoubleBuffered = true;
         BackColor = Color.FromArgb(244, 247, 251);
-        Font = new Font("Microsoft YaHei UI", 10);
+        var fonts = UiFonts.For(uiFontSize);
+        Font = fonts.Secondary;
+        hint.Font = fonts.Body;
+        original.Font = result.Font = fonts.Reading;
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath) ?? SystemIcons.Application;
         StartPosition = FormStartPosition.CenterScreen;
         var area = Screen.FromPoint(MousePosition).WorkingArea;
-        MinimumSize = new Size(Math.Min(area.Width, LogicalToDeviceUnits(690)), Math.Min(area.Height, LogicalToDeviceUnits(445)));
+        // 大字号下给双栏标题、语言选择和复制/导出按钮留出空间。
+        int minWidth = 690 + Math.Max(0, (int)uiFontSize - (int)UiFontSize.Standard) * 16;
+        MinimumSize = new Size(Math.Min(area.Width, LogicalToDeviceUnits(minWidth)), Math.Min(area.Height, LogicalToDeviceUnits(445)));
         Size = translateOnOpen ? MinimumSize :
             new Size(Math.Min(LogicalToDeviceUnits(1120), area.Width - 16), Math.Min(LogicalToDeviceUnits(730), area.Height - 16));
 
         preview = new CapturePreview(selection) { AccessibleName = "选区预览" };
-        imagePane = new TextPane("选区预览", preview, zoom);
+        imagePane = new TextPane(fonts, "选区预览", preview, zoom);
         imagePane.Detail.Text = $"{selection.Width} × {selection.Height}";
-        originalPane = new TextPane("识别结果", original, from, copy, export);
-        resultPane = new TextPane("译文", result, to, exportResult, hint);
+        originalPane = new TextPane(fonts, "识别结果", original, from, copy, export);
+        resultPane = new TextPane(fonts, "译文", result, to, exportResult, hint);
         header.Controls.AddRange([extract, translate, recognize, primary]);
         Controls.AddRange([header, imagePane, originalPane, resultPane, status, ocrLabel, engine, settings]);
 
@@ -122,7 +126,7 @@ internal sealed partial class CaptureTextForm : Form
         hint.Bounds = result.Bounds;
         ocrLabel.SetBounds(width - pad - Px(205), bottom, Px(205), height - bottom);
         settings.SetBounds(width - pad - Px(82), bottom + Px(9), Px(82), Px(38));
-        int engineWidth = Px(selected == TranslationEngine.LibreTranslate ? 222 : 182);
+        int engineWidth = Math.Max(Px(182), TextRenderer.MeasureText(engine.Text, engine.Font).Width + Px(12));
         engine.SetBounds((Offline ? width - pad : settings.Left - Px(6)) - engineWidth, settings.Top, engineWidth, settings.Height);
         status.SetBounds(pad + Px(2), bottom, (translationView ? engine.Left : ocrLabel.Left) - 2 * pad, height - bottom);
     }
@@ -207,7 +211,7 @@ internal sealed partial class CaptureTextForm : Form
 
     private void ConfigureEngine()
     {
-        using var dialog = new TranslationSettingsForm(selected, profile);
+        using var dialog = new TranslationSettingsForm(selected, profile, Font);
         if (dialog.ShowDialog(this) != DialogResult.OK) { return; }
         profile = dialog.Saved;
         result.Clear();

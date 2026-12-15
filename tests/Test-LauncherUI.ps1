@@ -55,6 +55,8 @@ AutoRun=false
 Folder=$work
 [Screenshot]
 ShapeWidth=7
+TextSize=26
+WatermarkFontSize=42
 [Other]
 Preserve=hello
 "@ -Encoding utf8BOM
@@ -88,6 +90,19 @@ Preserve=hello
     $fps = Get-LauncherField $settings 'fps'
     $path = (Get-LauncherField $settings 'folderField').Editor
     Assert-LauncherUI ($keys.Expanded -and $shot.Visible -and !$record.Expanded -and $save.Visible) '通用设置展开快捷键'
+    Assert-LauncherUI ([int]$file.Read().UiFontSize -eq 14) '旧配置默认使用标准字号'
+    $sizes = Get-LauncherField $settings 'fontSize'
+    $small, $standard, $large, $extra = $sizes.Controls
+    Assert-LauncherUI ($sizes.Visible -and $standard.Checked -and ($sizes.Controls.Text -join ',') -eq '小号,标准,大号,特大') '设置页提供四档界面字号'
+    $normal = $shot.Font.SizeInPoints
+    $menu = Get-LauncherField $window 'menu'
+    $small.PerformClick()
+    Assert-LauncherUI ($small.Checked -and $shot.Font.SizeInPoints -lt $normal -and $header.Font.Equals($shot.Font) -and
+        $menu.Font.SizeInPoints -eq $normal -and (Get-FileHash $ini).Hash -eq $before) '小号即时预览，未保存时托盘和文件不变'
+    $large.PerformClick()
+    $larger = $shot.Font.SizeInPoints
+    $extra.PerformClick()
+    Assert-LauncherUI ($larger -gt $normal -and $shot.Font.SizeInPoints -gt $larger -and $extra.Right -le $sizes.Width) '大号和特大逐档放大'
     [void]$shot.Focus()
     Set-LauncherKey $shot 'Back'
     Assert-LauncherUI ($settings.ActiveEditor -eq $shot -and $shot.Text -eq '') '键帽焦点与清除'
@@ -102,7 +117,8 @@ Preserve=hello
         $about.AccessibleName.Contains($assembly.GetName().Version.ToString(3))) '关于页显示版本、作者主页与公开仓库链接'
     Assert-TitleBarPaint $header '关于墨影'
     (Get-LauncherField $header 'back').PerformClick()
-    Assert-LauncherUI ($keys.Expanded -and $shot.Text -eq 'Ctrl+Alt+S' -and $status.Text -like '*相同*') '返回设置后保留校验反馈'
+    Assert-LauncherUI ($keys.Expanded -and $shot.Text -eq 'Ctrl+Alt+S' -and $status.Text -like '*相同*' -and
+        $extra.Checked -and $about.Font.Equals($shot.Font)) '返回设置后保留校验反馈和字号草稿'
     Set-LauncherKey $shot 'Control, Shift, Q'
     $record.PerformClick()
     Set-LauncherKey $fps 'Down'
@@ -119,7 +135,10 @@ Preserve=hello
     $tray.PerformClick()
     Assert-LauncherUI ($tray.Expanded -and !$record.Expanded -and !$shot.Visible -and $fps.Value -eq 60 -and $shot.Text -eq 'Ctrl+Shift+Q') '跨组切换保留编辑值'
     (Get-LauncherField $settings 'cancelButton').PerformClick()
+    Assert-LauncherUI ($open.Font.SizeInPoints -eq $normal -and (Get-FileHash $ini).Hash -eq $before) '取消还原字号且不写入'
     $open.PerformClick()
+    Assert-LauncherUI ($standard.Checked -and $shot.Font.SizeInPoints -eq $normal) '重开设置恢复已保存字号'
+    $small.PerformClick()
     Assert-LauncherUI ($keys.Expanded -and $shot.Text -eq 'Ctrl+Alt+A' -and $fps.Value -eq 30 -and $path.Text -eq $work) '取消后重新读入'
     $record.PerformClick()
     $path.Text = Join-Path $work '新目录'
@@ -135,12 +154,54 @@ Preserve=hello
     Assert-LauncherUI ($status.Text -eq '设置已保存' -and $after.Fps -eq 60 -and $after.WindowFrameRate -eq 'Fixed' -and
         $after.ScreenshotKey -eq 'Ctrl+Shift+Q' -and $after.AutoCopyVideo -and !$after.RunTip -and
         $after.Screenshot.ShapeWidth -eq 7 -and $after.Folder -eq $path.Text -and (Select-String -Path $ini -Pattern 'Preserve=hello' -Quiet)) '跨组提交与其它配置保留'
+    Assert-LauncherUI ([int]$after.UiFontSize -eq 13 -and $after.Screenshot.TextSize -eq 26 -and $after.Screenshot.Watermark.FontSize -eq 42 -and
+        (Get-FileHash "$ini.bak").Hash -eq $before) '保存小号并备份，保留标注和水印字号'
     (Get-LauncherField $header 'back').PerformClick()
+    Assert-LauncherUI ($open.Font.SizeInPoints -lt $normal -and $open.Font.Equals($menu.Font)) '首页与托盘跟随已保存字号'
     Assert-LauncherUI (!$author.Visible) '返回主界面后隐藏署名'
     Assert-LauncherUI ($open.Visible -and (Get-LauncherField $window 'files').Detail -eq $after.Folder) '返回后更新录屏目录'
     $traySettings = (Get-LauncherField $window 'menu').Items | Where-Object { $_.Text -eq '通用设置…' }
     $traySettings.PerformClick()
-    Assert-LauncherUI ($settings.Visible -and $shot.Text -eq $after.ScreenshotKey -and $fps.Value -eq 60) '托盘进入设置回显'
+    Assert-LauncherUI ($settings.Visible -and $shot.Text -eq $after.ScreenshotKey -and $fps.Value -eq 60 -and $small.Checked) '托盘进入设置回显'
+    $saved = [IO.File]::ReadAllText($ini)
+    $extra.PerformClick()
+    $save.PerformClick()
+    Assert-LauncherUI ($status.Text -eq '设置已保存' -and
+        [IO.File]::ReadAllText($ini) -ceq $saved.Replace('UiFontSize=13', 'UiFontSize=18') -and
+        [int]$file.Read().UiFontSize -eq 18) '只调字号时只修改对应的配置项'
+
+    # 用合成长图检查最宽的数值和单位，不读取桌面也不写出标注图片。
+    $blank = [Drawing.Bitmap]::new(800, 1200)
+    $document = $null
+    try {
+        $editorType = $assembly.GetType('NTLauncher.RecordingAreaForm')
+        $toolType = $assembly.GetType('NTLauncher.ScreenshotTool')
+        $document = [Activator]::CreateInstance($editorType, $flags, $null, @($blank, $after.Screenshot, $sizes.Value), $null)
+        $document.Opacity = 0
+        $document.ShowInTaskbar = $false
+        $document.Show()
+        $document.Size = $document.MinimumSize
+        $use = $editorType.GetMethod('Use', $flags)
+        $use.Invoke($document, @([Enum]::Parse($toolType, 'Watermark'), $false))
+        $opacity = Get-LauncherField $document 'watermarkTransparency'
+        $opacity.SetValue(100, '100%')
+        $percent = Get-LauncherField $opacity 'value'
+        $bar = Get-LauncherField $document 'annotationBar'
+        Assert-LauncherUI ($bar.Right -le $document.ClientSize.Width -and $opacity.Right -le $bar.Width -and
+            $percent.Width -ge $percent.PreferredWidth -and $percent.Height -ge $percent.PreferredHeight) '特大字号下窄窗口完整显示水印透明度'
+        $use.Invoke($document, @([Enum]::Parse($toolType, 'Mosaic'), $false))
+        (Get-LauncherField $document 'strokeSlider').Value = 128
+        $diameter = Get-LauncherField $document 'strokeValue'
+        Assert-LauncherUI ($diameter.Text -eq '128 px' -and $diameter.Width -ge $diameter.PreferredWidth) '马赛克最大直径和单位保持单行'
+    }
+    finally {
+        if ($document) { $document.Dispose() }
+        $blank.Dispose()
+    }
+    $large.PerformClick()
+    (Get-LauncherField $header 'back').PerformClick()
+    Assert-LauncherUI ($open.Font.SizeInPoints -gt $larger) '返回首页放弃后续未保存的调整'
+    $open.PerformClick()
     $tray.PerformClick()
     $tray.PerformClick()
     Assert-LauncherUI (!$tray.Expanded -and $save.Bottom -le $settings.Height -and $aboutButton.Visible -and
@@ -160,6 +221,8 @@ Preserve=hello
             (Get-LauncherField $window $pair[0]).PerformClick()
             $picker = Get-LauncherField $window 'picker'
             Assert-LauncherUI ($picker.Visible -and $picker.GetType().GetProperty('Mode', $flags).GetValue($picker).ToString() -eq $pair[1]) "进入 $($pair[1])"
+            Assert-LauncherUI ((Get-LauncherField $picker 'modeBar').Font.Equals($status.Font) -and
+                (Get-LauncherField $picker 'screenshotSettings').TextSize -eq 26) '选区工具条跟随字体，截图标注字号不变'
             $picker.Close()
             [Windows.Forms.Application]::DoEvents()
             Assert-LauncherUI ($open.Visible) '取消选区返回首页'
@@ -167,6 +230,28 @@ Preserve=hello
     }
     (Get-LauncherField $header 'close').PerformClick()
     Assert-LauncherUI (!$window.Visible -and !$window.IsDisposed) '关闭收至托盘'
+    $window.Dispose()
+    $window = [Activator]::CreateInstance($type, $flags, $null, @($false), $null)
+    $settings = Get-LauncherField $window 'settings'
+    $settings.GetType().GetField('startup', $flags).SetValue($settings, $registry)
+    $window.Opacity = 0
+    $window.ShowInTaskbar = $false
+    $window.Show()
+    (Get-LauncherField $window 'settingsTab').PerformClick()
+    Assert-LauncherUI ([int]$settings.PreviewFontSize -eq 18 -and $window.Font.SizeInPoints -gt $larger) '重建窗口后读回特大字号'
+
+    # 模拟打开设置后外部程序修改同一项，失败时保留预览并避免覆盖磁盘版本。
+    $edited = [IO.File]::ReadAllText($ini).Replace('UiFontSize=18', 'UiFontSize=16')
+    [IO.File]::WriteAllText($ini, $edited)
+    (Get-LauncherField $settings 'fontSize').Controls[0].PerformClick()
+    (Get-LauncherField $settings 'commit').PerformClick()
+    Assert-LauncherUI ((Get-LauncherField $settings 'feedback').Text -like '*刚被修改*' -and
+        [int]$settings.PreviewFontSize -eq 13 -and [int]$file.Read().UiFontSize -eq 16 -and
+        [int](Get-LauncherField $window 'prefs').UiFontSize -eq 18) '字号冲突不覆盖外部修改或提交未保存的预览'
+    foreach ($bad in @('15', '0', '18px', 'Small', '999999999999', '')) {
+        [IO.File]::WriteAllText($ini, $edited.Replace('UiFontSize=16', "UiFontSize=$bad"))
+        Assert-LauncherUI ([int]$file.Read().UiFontSize -eq 14) "无效字号 [$bad] 回退到标准"
+    }
 }
 finally {
     if ($window) { $window.Dispose() }

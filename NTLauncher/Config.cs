@@ -4,6 +4,12 @@ using System.Text;
 
 namespace NTLauncher;
 
+// 界面基准字号，按 96 DPI 逻辑像素保存，与原图中的标注和水印字号独立。
+internal enum UiFontSize
+{
+    Small = 13, Standard = 14, Large = 16, ExtraLarge = 18
+}
+
 internal enum WindowFrameRateMode
 {
     Auto = 0, Fixed = 1, Variable = 2
@@ -53,6 +59,7 @@ internal sealed record ScreenshotSettings
 internal sealed record LauncherSettings
 {
     public ScreenshotSettings Screenshot { get; init; } = new();
+    public UiFontSize UiFontSize { get; init; } = UiFontSize.Standard;
     public bool HotkeysEnabled { get; init; } = true;
     public bool ScreenshotEnabled { get; init; } = true;
     public string ScreenshotKey { get; init; } = "Ctrl+Alt+A";
@@ -85,6 +92,7 @@ internal sealed record LauncherSettings
 
     internal Dictionary<(string Section, string Key), string> Values() => new()
     {
+        [("General", "UiFontSize")] = ((int)UiFontSize).ToString(CultureInfo.InvariantCulture),
         [("General", "EnableHotKey")] = Flag(HotkeysEnabled),
         [("General", "EnableScreenShot")] = Flag(ScreenshotEnabled),
         [("General", "HotKey")] = ScreenshotKey,
@@ -291,6 +299,8 @@ internal sealed class SettingsFile
                     CornerRadius = screenshotNumber("CornerRadius", d.Screenshot.CornerRadius, 0, 48),
                     Shadow = Bool("Screenshot", "Shadow", d.Screenshot.Shadow)
                 },
+                UiFontSize = int.TryParse(Get("General", "UiFontSize", ""), NumberStyles.None, CultureInfo.InvariantCulture, out int size)
+                    && Enum.IsDefined((UiFontSize)size) ? (UiFontSize)size : d.UiFontSize,
                 HotkeysEnabled = Bool("General", "EnableHotKey", d.HotkeysEnabled),
                 ScreenshotEnabled = Bool("General", "EnableScreenShot", d.ScreenshotEnabled),
                 ScreenshotKey = hotkey("General", "HotKey", d.ScreenshotKey),

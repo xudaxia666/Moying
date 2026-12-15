@@ -36,7 +36,7 @@ internal sealed partial class Form1 : Form
         startInTray = silent;
         Text = AppIdentity.Title;
         AccessibleName = Text;
-        Font = new Font("Microsoft YaHei UI", 9f);
+        Font = menu.Font = UiFonts.For(prefs.UiFontSize).Body;
         AutoScaleDimensions = new SizeF(96, 96);
         AutoScaleMode = AutoScaleMode.Dpi;
         BackColor = LauncherStyle.Paper;
@@ -176,6 +176,8 @@ internal sealed partial class Form1 : Form
         int x = Left + (switching ? (Width - width) / 2 : 0);
         int y = Top + (switching ? (Height - height) / 2 : 0);
         SuspendLayout();
+        // 预览只作用于当前设置会话（含关于页），返回首页或取消时一律恢复已提交的字号。
+        Font = UiFonts.For(general ? settings.PreviewFontSize : prefs.UiFontSize).Body;
         Bounds = new Rectangle(Math.Clamp(x, work.Left, work.Right - width), Math.Clamp(y, work.Top, work.Bottom - height), width, height);
         int top = general ? P(62) : Math.Clamp(height - P(242) - warning, P(65), P(152));
         header.SetBounds(0, 0, width, top);
@@ -226,6 +228,13 @@ internal sealed partial class Form1 : Form
     }
     private void RefreshHome()
     {
+        var fonts = UiFonts.For(prefs.UiFontSize);
+        menu.Font = fonts.Body;
+        notice.Font = fonts.Compact;
+        if (currentPage == LauncherPage.Home)
+        {
+            Font = fonts.Body;
+        }
         string key(CaptureAction a, string configured) => shortcuts?.Active(a) == true ? configured : string.IsNullOrEmpty(configured) || !prefs.HotkeysEnabled ? "未设快捷键" : "快捷键未启用";
         shotTile.Detail = key(CaptureAction.Screenshot, prefs.ScreenshotKey);
         recordTile.Detail = key(CaptureAction.Record, prefs.RecordKey);
@@ -316,7 +325,8 @@ internal sealed partial class Form1 : Form
         try
         {
             var before = prefs;
-            var surface = new RecordingAreaForm(mode, foreground, before.ScreenshotEnabled, toolbar?.Busy != true, before.Screenshot);
+            var surface = new RecordingAreaForm(mode, foreground, before.ScreenshotEnabled, toolbar?.Busy != true,
+                before.Screenshot, before.UiFontSize);
             picker = surface;
             surface.FormClosed += (_, _) =>
             {

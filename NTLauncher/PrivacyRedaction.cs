@@ -68,7 +68,7 @@ internal static class PrivacyRedaction
         using var image = canvas.RenderImage();
         long revision = canvas.ContentVersion;
         using var work = CancellationTokenSource.CreateLinkedTokenSource(token);
-        using var dialog = new ReviewForm(image);
+        using var dialog = new ReviewForm(image, canvas.Font);
         Task recognition = Task.CompletedTask;
         dialog.Shown += (_, _) => recognition = ReadAsync();
         dialog.FormClosing += (_, _) => work.Cancel();
@@ -127,10 +127,10 @@ internal static class PrivacyRedaction
         private readonly Button apply;
         public IReadOnlyList<Candidate> Candidates { get; private set; } = Array.Empty<Candidate>();
 
-        public ReviewForm(Bitmap image)
+        public ReviewForm(Bitmap image, Font font)
         {
             Text = AppIdentity.Caption("隐私遮盖预览");
-            Font = new Font("Microsoft YaHei UI", 9f);
+            Font = font;
             StartPosition = FormStartPosition.CenterParent;
             ClientSize = new Size(710, 465);
             MinimumSize = new Size(490, 290);
@@ -142,7 +142,7 @@ internal static class PrivacyRedaction
             var cancel = new Button { Text = "取消", AutoSize = true, DialogResult = DialogResult.Cancel };
             var buttons = new FlowLayoutPanel { Dock = DockStyle.Right, AutoSize = true, WrapContents = false };
             buttons.Controls.AddRange(new Control[] { apply, cancel });
-            var footer = new Panel { Dock = DockStyle.Bottom, Height = 61, Padding = new Padding(10, 10, 8, 5) };
+            var footer = new Panel { Dock = DockStyle.Bottom, Height = Math.Max(61, Font.Height * 2 + 15), Padding = new Padding(10, 10, 8, 5) };
             footer.Controls.Add(status);
             footer.Controls.Add(buttons);
             Controls.Add(preview);

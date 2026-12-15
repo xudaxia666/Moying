@@ -3,6 +3,8 @@ namespace NTLauncher;
 internal sealed class GeneralSettingsPage : UserControl
 {
     private LauncherSettings original = new();
+    private readonly FontSizePicker fontSize = new();
+    public UiFontSize PreviewFontSize => fontSize.Value;
     private readonly StartupRegistration startup = new(AppIdentity.ExecutablePath);
     private readonly Label startupHint = Caption("");
     private readonly LauncherSwitch autoCopyVideo = new("录制完成后自动复制视频"), hideToolbarAfterCopy = new("复制成功后自动收起工具条");
@@ -38,11 +40,13 @@ internal sealed class GeneralSettingsPage : UserControl
 
     // 只展开一组，保留其它分组的编辑控件及草稿。小屏时只滚动中间区域，操作栏始终固定。
     private int BodyHeight => keysHeader.Expanded ? 204 : recordHeader.Expanded ? 286 : trayHeader.Expanded ? 204 : 0;
-    public int LogicalHeight => 150 + BodyHeight + 82;
+    private int ContentHeight => FontSizePicker.LogicalHeight + 150 + BodyHeight;
+    public int LogicalHeight => ContentHeight + 82;
 
     public GeneralSettingsPage(Action<LauncherSettings, LauncherSettings, StartupRegistration> persist, Action cancel)
     {
         BackColor = LauncherStyle.Paper;
+        AutoScaleMode = AutoScaleMode.None;
         DoubleBuffered = true;
         ResizeRedraw = true;
         shortcuts = [(Caption("截图"), shot), (Caption("录屏 / 停止"), record),
@@ -76,18 +80,24 @@ internal sealed class GeneralSettingsPage : UserControl
             recordHeader.Invalidate();
         };
         tray.Controls.AddRange([auto, startupHint, trayShot, tip, captureEnabled]);
-        startupHint.Font = new Font("Microsoft YaHei UI", 9);
         startupHint.ForeColor = LauncherStyle.Muted;
 
+        fontSize.ValueChanged += () =>
+        {
+            if (feedback.Text == "设置已保存")
+            {
+                feedback.Text = "";
+            }
+            SectionChanged?.Invoke();
+        };
         foreach (var header in new[] { keysHeader, recordHeader, trayHeader })
         {
             header.Click += (_, _) => Expand(header.Expanded ? null : header);
         }
-        page.Controls.AddRange([keysHeader, keyboard, recordHeader, recording, trayHeader, tray]);
+        page.Controls.AddRange([fontSize, keysHeader, keyboard, recordHeader, recording, trayHeader, tray]);
         scrolling.Controls.Add(page);
         aboutButton.Click += (_, _) => AboutRequested?.Invoke();
         feedback.AccessibleName = "保存反馈";
-        feedback.Font = new Font("Microsoft YaHei UI", 9.5f);
         feedback.TextChanged += (_, _) =>
         {
             tips.SetToolTip(feedback, feedback.Text);
@@ -122,7 +132,7 @@ internal sealed class GeneralSettingsPage : UserControl
 
     private static Label Caption(string title) => new()
     {
-        Text = title, Font = new Font("Microsoft YaHei UI", 11.25f), TextAlign = ContentAlignment.MiddleLeft,
+        Text = title, TextAlign = ContentAlignment.MiddleLeft,
         AutoEllipsis = true, ForeColor = LauncherStyle.Ink, UseMnemonic = false
     };
 
@@ -146,12 +156,16 @@ internal sealed class GeneralSettingsPage : UserControl
     public void UpdateMetrics()
     {
         int P(int value) => LogicalToDeviceUnits(value);
+        var fonts = UiFonts.For(PreviewFontSize);
+        startupHint.Font = feedback.Font = fonts.Compact;
+        folder.Font = fps.Font = windowFrameRate.Font = fonts.Secondary;
         int footer = P(82), margin = P(20), gap = P(10);
         scrolling.SetBounds(0, 0, Width, Math.Max(1, Height - footer));
-        int bar = scrolling.Height < P(150 + BodyHeight) ? SystemInformation.VerticalScrollBarWidth : 0;
+        int bar = scrolling.Height < P(ContentHeight) ? SystemInformation.VerticalScrollBarWidth : 0;
         int w = Math.Max(P(340), Width - bar - margin * 2);
-        int top = 0;
-        page.SetBounds(scrolling.AutoScrollPosition.X, scrolling.AutoScrollPosition.Y, w + margin * 2, P(150 + BodyHeight));
+        int top = FontSizePicker.LogicalHeight;
+        page.SetBounds(scrolling.AutoScrollPosition.X, scrolling.AutoScrollPosition.Y, w + margin * 2, P(ContentHeight));
+        fontSize.SetBounds(margin, 0, w, P(top));
         foreach (var (header, body) in new[] { (keysHeader, keyboard), (recordHeader, recording), (trayHeader, tray) })
         {
             header.SetBounds(margin, P(top), w, P(top + 50) - P(top));
@@ -177,14 +191,15 @@ internal sealed class GeneralSettingsPage : UserControl
         }
         if (recordHeader.Expanded)
         {
-            int label = P(105), half = (w - P(32)) / 2;
-            pathLabel.SetBounds(0, 0, P(74), P(34));
-            folderField.SetBounds(P(78), 0, w - P(156), P(34));
+            int label = P(120), half = (w - P(32)) / 2;
+            int pathWidth = Math.Max(P(78), pathLabel.PreferredWidth + P(4));
+            pathLabel.SetBounds(0, 0, pathWidth, P(34));
+            folderField.SetBounds(pathWidth, 0, w - pathWidth - P(78), P(34));
             browse.SetBounds(w - P(71), 0, P(71), P(34));
             fpsLabel.SetBounds(0, P(40), label, P(34));
             fps.SetBounds(w - P(120), P(40), P(120), P(34));
             modeLabel.SetBounds(0, P(80), label, P(34));
-            int modeWidth = Math.Min(w - label, P(205));
+            int modeWidth = Math.Min(w - label, P(218));
             windowFrameRate.SetBounds(w - modeWidth, P(80), modeWidth, P(34));
             speaker.SetBounds(0, P(120), half, P(38));
             mic.SetBounds(w - half, P(120), half, P(38));
@@ -216,7 +231,7 @@ internal sealed class GeneralSettingsPage : UserControl
         // 提示按实际行数紧随关于入口，避免遮挡可点击区域或保存按钮。
         int message = feedback.Text.Length == 0 ? 0 : Math.Min(P(50), feedback.GetPreferredSize(new Size(width, 0)).Height);
         int top = commit.Top + (commit.Height - P(30) - message) / 2;
-        aboutButton.SetBounds(left, top, Math.Min(P(94), width), P(30));
+        aboutButton.SetBounds(left, top, Math.Min(P(100), width), P(30));
         feedback.SetBounds(left, aboutButton.Bottom, width, message);
     }
 
@@ -240,6 +255,7 @@ internal sealed class GeneralSettingsPage : UserControl
     public void LoadSettings(LauncherSettings p)
     {
         original = p;
+        fontSize.Value = p.UiFontSize;
         shot.Text = p.ScreenshotKey;
         record.Text = p.RecordKey;
         pause.Text = p.PauseKey;
@@ -321,6 +337,7 @@ internal sealed class GeneralSettingsPage : UserControl
         }
         return original with
         {
+            UiFontSize = fontSize.Value,
             Screenshot = original.Screenshot with { CopyColorKey = colorKey },
             ScreenshotKey = shot.Text,
             RecordKey = record.Text,

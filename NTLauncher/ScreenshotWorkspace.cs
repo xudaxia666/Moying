@@ -74,7 +74,6 @@ internal sealed partial class RecordingAreaForm
         foreach (var bar in new[] { modeBar, sizeBar, editBar })
         {
             bar.Padding = new Padding(ScalePx(4));
-            bar.Font = new Font("Microsoft YaHei UI", 9f);
             Controls.Add(bar);
             bar.SizeChanged += (_, _) => RoundControl(bar, ScalePx(8));
         }

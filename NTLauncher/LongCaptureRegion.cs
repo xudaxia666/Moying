@@ -123,7 +123,6 @@ internal static partial class LongScreenshot
     {
         internal CaptionLayer()
         {
-            Font = new Font("Microsoft YaHei UI", 10f);
             BackColor = Color.Black;
             ForeColor = Color.White;
         }

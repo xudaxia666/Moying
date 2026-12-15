@@ -49,7 +49,7 @@ internal sealed partial class Form1
                     break;
                 case ImageAction.Extract:
                 case ImageAction.Translate:
-                    new CaptureTextForm(result, action == ImageAction.Translate).Show();
+                    new CaptureTextForm(result, action == ImageAction.Translate, prefs.UiFontSize).Show();
                     break;
                 case ImageAction.Long:
                     if (longEditor is { IsDisposed: false })
@@ -67,7 +67,8 @@ internal sealed partial class Form1
                     longActive = true;
                     longHidden = lease;
                     LongScreenshot.Start(selected.Bounds, result, image => image.Dispose(),
-                        () => { longActive = false; longHidden?.Dispose(); longHidden = null; restorePending(); }, EditLongScreenshot);
+                        () => { longActive = false; longHidden?.Dispose(); longHidden = null; restorePending(); },
+                        EditLongScreenshot, prefs.UiFontSize);
                     break;
             }
         }
@@ -96,7 +97,7 @@ internal sealed partial class Form1
                 return;
             }
             var before = prefs;
-            var form = new RecordingAreaForm(image, before.Screenshot);
+            var form = new RecordingAreaForm(image, before.Screenshot, before.UiFontSize);
             longEditor = form;
             form.FormClosed += (_, _) =>
             {

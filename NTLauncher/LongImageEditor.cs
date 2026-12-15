@@ -14,7 +14,7 @@ internal sealed partial class RecordingAreaForm
     private bool arrangingDocument;
 
     // 滚动长图已经是像素文档，直接复用标注画布和工具条，避免在此处再次截取桌面。
-    internal RecordingAreaForm(Bitmap image, ScreenshotSettings? settings = null)
+    internal RecordingAreaForm(Bitmap image, ScreenshotSettings? settings = null, UiFontSize uiFontSize = UiFontSize.Standard)
     {
         ArgumentNullException.ThrowIfNull(image);
         screenshotSettings = settings ?? new();
@@ -28,7 +28,7 @@ internal sealed partial class RecordingAreaForm
         KeyPreview = true;
         DoubleBuffered = true;
         BackColor = Color.FromArgb(42, 42, 42);
-        Font = new Font("Microsoft YaHei UI", 9f);
+        Font = UiFonts.For(uiFontSize).Compact;
         var work = Screen.FromPoint(MousePosition).WorkingArea;
         ClientSize = new Size(Math.Min(ScalePx(830), work.Width - 20), Math.Min(ScalePx(620), work.Height - 60));
         MinimumSize = new Size(Math.Min(ScalePx(410), work.Width), Math.Min(ScalePx(300), work.Height));

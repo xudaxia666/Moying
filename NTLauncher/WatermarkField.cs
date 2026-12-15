@@ -5,22 +5,31 @@ namespace NTLauncher;
 internal sealed class WatermarkAdjustment : Panel
 {
     private readonly Label value = new() { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleRight, ForeColor = Color.FromArgb(177, 211, 249) };
+    private readonly Label caption = new() { Dock = DockStyle.Left, TextAlign = ContentAlignment.MiddleLeft };
+    private readonly string widestValue;
     public CaptureValueSlider Slider { get; }
 
-    public WatermarkAdjustment(string title, int min, int max)
+    public WatermarkAdjustment(string title, int min, int max, string widestValue)
     {
-        Size = LogicalToDeviceUnits(new Size(86, 46));
+        this.widestValue = widestValue;
+        caption.Text = title;
         Padding = new Padding(0, LogicalToDeviceUnits(5), 0, 0);
-        var caption = new Label
-        {
-            Text = title, Dock = DockStyle.Left, TextAlign = ContentAlignment.MiddleLeft,
-            Width = LogicalToDeviceUnits(12 * title.Length + 8)
-        };
         Slider = new CaptureValueSlider(min, max)
         {
             AccessibleName = "水印" + title, Dock = DockStyle.Bottom, Height = LogicalToDeviceUnits(22)
         };
         Controls.AddRange([value, caption, Slider]);
+        FitLabels();
+        FontChanged += (_, _) => FitLabels();
+    }
+
+    private void FitLabels()
+    {
+        // 只调整工具条的文字留白，滑杆的数值仍是原图参数。
+        caption.Width = caption.PreferredWidth;
+        int width = caption.Width + TextRenderer.MeasureText(widestValue, Font).Width;
+        Size = new Size(Math.Max(LogicalToDeviceUnits(84), width),
+            Padding.Top + Math.Max(LogicalToDeviceUnits(19), caption.PreferredHeight) + Slider.Height);
     }
 
     public void SetValue(int number, string text)

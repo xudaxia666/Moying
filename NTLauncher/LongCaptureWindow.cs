@@ -36,7 +36,7 @@ internal static partial class LongScreenshot
         [DllImport("dwmapi.dll")] private static extern int DwmFlush();
         [DllImport("user32.dll")] private static extern bool SetWindowDisplayAffinity(IntPtr h, uint affinity);
 
-        internal ScrollWindow(Rectangle bounds, Bitmap first, Action<Bitmap> finished, Action? onClosed, Action<Bitmap>? editor)
+        internal ScrollWindow(Rectangle bounds, Bitmap first, Action<Bitmap> finished, Action? onClosed, Action<Bitmap>? editor, UiFonts fonts)
         {
             region = bounds;
             completed = finished;
@@ -52,7 +52,8 @@ internal static partial class LongScreenshot
             ShowInTaskbar = false;
             TopMost = true;
             KeyPreview = true;
-            Font = new Font("Microsoft YaHei UI", 9f);
+            Font = fonts.Compact;
+            dimensions.Font = hint.Font = fonts.Secondary;
             BackColor = Color.FromArgb(48, 48, 48);
             ForeColor = Color.White;
             bar.BackColor = BackColor;

@@ -36,7 +36,6 @@ internal sealed partial class CaptureTextForm
             BackColor = Color.White;
             ForeColor = CaptureStyle.Ink;
             ScrollBars = RichTextBoxScrollBars.Vertical;
-            Font = new Font("Microsoft YaHei UI", 12);
             MaxLength = int.MaxValue;
         }
 
@@ -115,18 +114,19 @@ internal sealed partial class CaptureTextForm
     private sealed class TextPane : Panel
     {
         private readonly Control content;
-        private readonly Label title = new() { TextAlign = ContentAlignment.MiddleLeft, ForeColor = CaptureStyle.Ink,
-            Font = new Font("Microsoft YaHei UI", 11, FontStyle.Bold) };
+        private readonly Label title = new() { TextAlign = ContentAlignment.MiddleLeft, ForeColor = CaptureStyle.Ink };
         internal Label Detail { get; } = new() { TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true,
-            ForeColor = CaptureStyle.Muted, Font = new Font("Microsoft YaHei UI", 9) };
+            ForeColor = CaptureStyle.Muted };
 
-        internal TextPane(string heading, Control body, params Control[] actions)
+        internal TextPane(UiFonts fonts, string heading, Control body, params Control[] actions)
         {
             DoubleBuffered = true;
             ResizeRedraw = true;
             BackColor = Color.White;
             content = body;
             title.Text = heading;
+            title.Font = fonts.Heading;
+            Detail.Font = fonts.Compact;
             Controls.AddRange([title, Detail, body]);
             Controls.AddRange(actions);
         }
@@ -136,7 +136,7 @@ internal sealed partial class CaptureTextForm
             int Px(int value) => LogicalToDeviceUnits(value);
             int header = Px(56), pad = Px(18), y = Px(10), h = Px(36);
             title.Text = heading;
-            title.SetBounds(pad, y, Px(heading.Length * 16 + 6), h);
+            title.SetBounds(pad, y, title.PreferredWidth + Px(4), h);
             int width = Px(content is CapturePreview ? 125 : 83);
             trailing.SetBounds(Width - Px(10) - width, y, width, h);
             int right = trailing.Left;

@@ -70,7 +70,6 @@ internal sealed class LauncherHeader : Panel
     {
         var g = e.Graphics;
         g.Clear(Color.White);
-        float d = DeviceDpi / 96f;
         bool general = page != LauncherPage.Home;
         var image = general ? settings : home;
         // 画稿按原比例从底边对齐。设置页画稿上部留白被裁去，山脊不与返回按钮重叠。
@@ -87,7 +86,7 @@ internal sealed class LauncherHeader : Panel
             g.DrawImage(Logo, new Rectangle(LogicalToDeviceUnits(20), (Height - side) / 2, side, side));
         }
         int left = LogicalToDeviceUnits(general ? 60 : 81);
-        using var font = Typeface((general ? 20 : 32) * d, true);
+        using var font = this.Typeface(general ? 4 : 12, true);
         string title = page switch
         {
             LauncherPage.About => "关于墨影",
@@ -145,7 +144,7 @@ internal sealed class LaunchTile(string title, LaunchAction action) : LauncherBu
         bool settings = action == LaunchAction.Settings, folder = action == LaunchAction.Folder;
         var ink = settings ? Color.White : Enabled ? Ink : Muted;
         g.Clear(settings ? Hot ? Color.FromArgb(55, 53, 53) : Dark : Hot ? Hover : Paper);
-        using var font = Typeface((settings || folder ? 15 : 20) * d, !settings && !folder);
+        using var font = this.Typeface(settings || folder ? 0 : 3, !settings && !folder);
         float cy = Height / 2f;
         if (settings || folder)
         {
@@ -166,13 +165,17 @@ internal sealed class LaunchTile(string title, LaunchAction action) : LauncherBu
         g.DrawLine(divider, 0, Height - 1, Width, Height - 1);
         if (folder)
         {
-            TextRenderer.DrawText(g, Detail, font, new Rectangle(Px(145), 0, Width - Px(225), Height),
+            int start = x + TextRenderer.MeasureText(g, Text, font, Size.Empty, Line).Width + Px(16);
+            int open = Width - Px(38) - TextRenderer.MeasureText(g, "打开", font, Size.Empty, Line).Width;
+            using var path = this.Typeface(-1);
+            TextRenderer.DrawText(g, Detail, path, new Rectangle(start, 0, Math.Max(1, open - Px(10) - start), Height),
                 Muted, Line | TextFormatFlags.PathEllipsis);
-            TextRenderer.DrawText(g, "打开", font, new Rectangle(Width - Px(70), 0, Px(36), Height), ink, Line);
+            TextRenderer.DrawText(g, "打开", font, new Rectangle(open, 0, Width - open, Height), ink, Line);
             LauncherStyle.Icon(g, Glyph.Forward, Width - Px(26), cy, Px(16), ink);
             return;
         }
-        LauncherStyle.DrawKeys(g, Detail, new Rectangle(Px(162), 0, Width - Px(181), Height), d, true, false, Enabled);
+        int keys = x + TextRenderer.MeasureText(g, Text, font, Size.Empty, Line).Width + Px(12);
+        this.DrawKeys(g, Detail, new Rectangle(keys, 0, Width - keys - Px(19), Height), d, true, false, Enabled);
     }
 
     private void PaintCaptureIcon(Graphics g, float x, float y, float d, Color ink)

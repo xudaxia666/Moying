@@ -83,11 +83,12 @@ internal sealed partial class RecordingAreaForm : Form, IMessageFilter
     }
 
     public RecordingAreaForm(CaptureMode mode = CaptureMode.Recording, IntPtr foreground = default, bool allowScreenshots = true,
-        bool allowRecording = true, ScreenshotSettings? settings = null)
+        bool allowRecording = true, ScreenshotSettings? settings = null, UiFontSize uiFontSize = UiFontSize.Standard)
     {
         screenshotSettings = settings ?? new();
         Text = AppIdentity.Caption("选择录制范围");
         AutoScaleMode = AutoScaleMode.None;
+        Font = UiFonts.For(uiFontSize).Compact;
         FormBorderStyle = FormBorderStyle.None;
         StartPosition = FormStartPosition.Manual;
         Bounds = desktop;

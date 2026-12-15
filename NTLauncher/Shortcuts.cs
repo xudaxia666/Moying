@@ -171,7 +171,7 @@ internal sealed class ShortcutEditor : Control
                 Color.FromArgb(255, 245, 242), LauncherStyle.Red, d);
         }
         area.Inflate(-LogicalToDeviceUnits(7), 0);
-        LauncherStyle.DrawKeys(g, Text, area, d, false, Focused, Enabled);
+        this.DrawKeys(g, Text, area, d, false, Focused, Enabled);
     }
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)

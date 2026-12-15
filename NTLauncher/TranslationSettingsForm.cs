@@ -6,7 +6,7 @@ internal sealed partial class CaptureTextForm
     {
         internal TranslationProfile? Saved { get; private set; }
 
-        internal TranslationSettingsForm(TranslationEngine engine, TranslationProfile? saved)
+        internal TranslationSettingsForm(TranslationEngine engine, TranslationProfile? saved, Font font)
         {
             Text = AppIdentity.Caption(TranslationProfile.Name(engine) + "设置");
             StartPosition = FormStartPosition.CenterParent;
@@ -15,7 +15,7 @@ internal sealed partial class CaptureTextForm
             MinimizeBox = MaximizeBox = false;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             BackColor = Color.White;
-            Font = new Font("Microsoft YaHei UI", 10);
+            Font = font;
             AutoScaleMode = AutoScaleMode.None;
             int Px(int n) => LogicalToDeviceUnits(n);
             int y = 18;
@@ -38,10 +38,10 @@ internal sealed partial class CaptureTextForm
                     AccessibleName = name, PlaceholderText = hint, Text = value ?? "", BorderStyle = BorderStyle.None,
                     UseSystemPasswordChar = password, BackColor = panel.BackColor, ForeColor = CaptureStyle.Ink
                 };
-                box.SetBounds(Px(10), (panel.Height - box.PreferredHeight) / 2, Px(420), box.PreferredHeight);
                 panel.Controls.Add(box);
                 panel.Click += (_, _) => box.Focus();
                 Controls.Add(panel);
+                box.SetBounds(Px(10), (panel.Height - box.PreferredHeight) / 2, Px(420), box.PreferredHeight);
                 y += 54;
                 return box;
             }
