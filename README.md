@@ -4,7 +4,7 @@
 
 墨影（Moying）是 Windows x64 独立截图和录屏工具，支持截图、标注、滚动长截图、文字识别、翻译和录屏。构建与运行均无需安装 QQ 或携带 QQ 截图组件。录屏使用 ScreenRecorderLib 7.0.1 和 Windows Media Foundation 生成 H.264 MP4。[上游启动器](https://github.com/acomma/QQScreenShotLauncher/tree/1.0.3) · [录制交互参考](https://github.com/webadderallorg/Recordly/blob/main/README.zh-CN.md)
 
-**[下载墨影 1.0 安装包](https://github.com/xudaxia666/Moying/releases/download/v1.0/Moying-1.0.0-win-x64-Setup.exe)** · [版本说明及 SHA-256](https://github.com/xudaxia666/Moying/releases/tag/v1.0) · [界面署名许可](LICENSE)
+**[下载墨影 1.0.1 安装包](https://github.com/xudaxia666/Moying/releases/download/v1.0.1/Moying-1.0.1-win-x64-Setup.exe)** · [版本说明及 SHA-256](https://github.com/xudaxia666/Moying/releases/tag/v1.0.1) · [界面署名许可](LICENSE)
 
 <p>
   <img src="docs/images/launcher-home.png" width="43%" alt="墨影主窗口，屏幕截图、屏幕录制与录屏目录" />
@@ -15,7 +15,7 @@
 
 安装包适用于 Windows 10 / 11 x64，已包含 .NET 10 桌面运行时。安装程序会检查 [Microsoft Visual C++ x64 运行库](https://aka.ms/vs/17/release/vc_redist.x64.exe)。Windows N/KN 版还需安装媒体功能包才能录屏。安装后从开始菜单打开「墨影」。
 
-升级前从系统托盘退出旧版本，再安装到原目录。安装程序会保留已有配置和离线模型。卸载时会保留配置、备份、模型和录制文件。1.0 安装包未签名，可在 PowerShell 中用 `Get-FileHash .\Moying-1.0.0-win-x64-Setup.exe -Algorithm SHA256` 与发布页附带的校验文件核对。
+升级前从系统托盘退出旧版本，再安装到原目录。安装程序会保留已有配置和离线模型。卸载时会保留配置、备份、模型和录制文件。安装包未签名，可在 PowerShell 中用 `Get-FileHash .\Moying-1.0.1-win-x64-Setup.exe -Algorithm SHA256` 与发布页附带的校验文件核对。
 
 双击 `Moying.exe` 或单击托盘图标打开墨影。同一 Windows 用户在同一登录会话中共享一个托盘实例。再次双击其他目录里的墨影会调出已运行的实例，重复以 `--tray` 启动会静默退出。通用设置中可以选择让托盘单击直接截图。
 
@@ -38,6 +38,17 @@
 | Ctrl+Alt+P | 暂停或继续当前录制 |
 
 上表是默认值，实际组合键以墨影「通用设置」为准。拖动可选区域，单击可选窗口，按 Enter 可选鼠标所在的整屏。顶部可以切换截图、录屏和长截图。「隐藏当前窗口」可临时最小化唤起时的外部前台窗口。录屏与长截图的每个区域位于单个显示器内。
+
+### 在管理员 PowerShell 等窗口截图
+
+如果切到以管理员身份运行的 PowerShell 等窗口后按 F1 等截图键没有反应，可以按需开启以下选项。请先启用截图和全局快捷键，并设置可用的截图键。
+
+- **每次启动自动申请**　进入「通用设置 → 快捷键」，打开「自动启用管理员窗口截图快捷键」并保存。确认 Windows 授权后，继续使用原来的截图键。下次启动墨影时会再次请求授权。新安装默认关闭。
+- **仅本次使用**　右键单击系统托盘中的墨影，选择「管理员窗口截图快捷键」。勾选表示本次已开启，再次点击即可关闭，已保存的启动偏好保持不变。
+
+只有注册截图键的辅助进程请求管理员权限，截图、录屏和翻译仍由原进程处理。取消授权后仍可在普通窗口使用快捷键，也可从托盘重试。更换截图键并保存时，已开启自动申请的用户需重新确认授权。禁用截图或退出墨影会结束辅助进程。此功能不适用于 Windows 安全桌面上的授权提示。
+
+### 截图和标注
 
 打开截图工作区即可取色。鼠标右侧的放大镜常驻显示选区尺寸、屏幕坐标、十六进制和 RGB 色值，靠近屏幕边缘时会自动换位。黑白框标出鼠标所指的原始像素。按 C 将该点的 `#RRGGBB` 和 `rgb(r, g, b)` 分两行复制，可以连续取色、继续拖框或按 Esc 退出。在「通用设置 → 快捷键 → 选区复制色值」中可更换按键。
 
@@ -134,6 +145,12 @@ pwsh -File .\scripts\Build-Installer.ps1
 
 ~~~powershell
 pwsh -NoProfile -STA -File .\tests\Test-LauncherUI.ps1 -ProgramDirectory .\NTLauncher\bin\x64\Release\net10.0-windows\win-x64 -CheckCapture
+~~~
+
+截图快捷键回归使用两个普通权限进程临时注册 F20–F23，检查热键交接、断线恢复、改键和退出。加上 `-CheckCapture` 会在测试窗口发送 F23 并取消选区。此测试不弹出管理员授权提示，跨权限场景需另行在管理员窗口实测。
+
+~~~powershell
+pwsh -NoProfile -STA -File .\tests\Test-ScreenshotHotKey.ps1 -ProgramDirectory .\NTLauncher\bin\x64\Release\net10.0-windows\win-x64 -CheckCapture
 ~~~
 
 英文识别回归默认使用固定词框。加上 `-CheckWindowsOcr` 会用合成图片调用本机 Windows OCR，检查高缩放英文、中英混排和隐私遮盖位置。实际识别结果受系统字体和 OCR 语言包影响，中文样例需要简体中文 OCR。

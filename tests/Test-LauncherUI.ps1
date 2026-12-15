@@ -96,12 +96,26 @@ Preserve=hello
     Assert-LauncherUI ($sizes.Visible -and $standard.Checked -and ($sizes.Controls.Text -join ',') -eq '小号,标准,大号,特大') '设置页提供四档界面字号'
     $normal = $shot.Font.SizeInPoints
     $menu = Get-LauncherField $window 'menu'
+    $adminShot = $menu.Items | Where-Object { $_.Text -eq '管理员窗口截图快捷键' }
+    Assert-LauncherUI ($adminShot -and !$adminShot.Checked -and !$adminShot.Enabled) '管理员窗口截图快捷键默认关闭，未启用全局键时不可用'
+    $autoAdmin = $settings.Controls.Find('autoAdminShot', $true) | Select-Object -First 1
+    Assert-LauncherUI ($autoAdmin -and $autoAdmin.Visible -and !$autoAdmin.Checked -and !$autoAdmin.Enabled) '旧配置在快捷键分组显示自动授权选项，默认关闭'
+    $enable = Get-LauncherField $settings 'enable'
+    $adminHint = Get-LauncherField $settings 'adminShotHint'
+    $enable.Checked = $true
+    Assert-LauncherUI ($autoAdmin.Enabled -and $adminHint.Text.Contains('Windows') -and $autoAdmin.Top -ge $enable.Bottom -and
+        $adminHint.Top -ge $autoAdmin.Bottom -and $shot.Top -ge $adminHint.Bottom) '启用全局快捷键后显示授权说明，不遮挡截图键'
+    $autoAdmin.Checked = $true
     $small.PerformClick()
     Assert-LauncherUI ($small.Checked -and $shot.Font.SizeInPoints -lt $normal -and $header.Font.Equals($shot.Font) -and
         $menu.Font.SizeInPoints -eq $normal -and (Get-FileHash $ini).Hash -eq $before) '小号即时预览，未保存时托盘和文件不变'
     $large.PerformClick()
     $larger = $shot.Font.SizeInPoints
     $extra.PerformClick()
+    Assert-LauncherUI (([Windows.Forms.TextRenderer]::MeasureText($autoAdmin.Text, $autoAdmin.Font).Width -lt
+        $autoAdmin.Width - 51 * $autoAdmin.DeviceDpi / 96) -and $adminHint.PreferredWidth -le $adminHint.Width) '特大字号下授权开关与提示均可完整显示'
+    $enable.Checked = $false
+    Assert-LauncherUI (!$autoAdmin.Enabled -and $autoAdmin.Checked -and !$file.Read().AutoElevateScreenshotHotKey) '暂停全局快捷键保留授权草稿，不提前落盘'
     Assert-LauncherUI ($larger -gt $normal -and $shot.Font.SizeInPoints -gt $larger -and $extra.Right -le $sizes.Width) '大号和特大逐档放大'
     [void]$shot.Focus()
     Set-LauncherKey $shot 'Back'
@@ -139,7 +153,8 @@ Preserve=hello
     $open.PerformClick()
     Assert-LauncherUI ($standard.Checked -and $shot.Font.SizeInPoints -eq $normal) '重开设置恢复已保存字号'
     $small.PerformClick()
-    Assert-LauncherUI ($keys.Expanded -and $shot.Text -eq 'Ctrl+Alt+A' -and $fps.Value -eq 30 -and $path.Text -eq $work) '取消后重新读入'
+    Assert-LauncherUI ($keys.Expanded -and $shot.Text -eq 'Ctrl+Alt+A' -and $fps.Value -eq 30 -and $path.Text -eq $work -and
+        !$autoAdmin.Checked) '取消后重新读入，未保存的授权偏好不生效'
     $record.PerformClick()
     $path.Text = Join-Path $work '新目录'
     Set-LauncherKey $fps 'Down'

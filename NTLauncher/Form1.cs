@@ -11,6 +11,13 @@ internal sealed partial class Form1 : Form
     private readonly NotifyIcon tray = new();
     private readonly ContextMenuStrip menu = new();
     private readonly ToolStripMenuItem trayShot = new("截图"), trayRecord = new("屏幕录制"), trayPause = new("暂停 / 继续");
+    private readonly ToolStripMenuItem trayAdminShot = new("管理员窗口截图快捷键")
+    {
+        ToolTipText = "只切换本次运行的授权。自动启用请在「通用设置 → 快捷键」中保存。"
+    };
+    private readonly Func<Shortcut, Task<ElevatedScreenshotHotKey>> startAdminShot = ElevatedScreenshotHotKey.StartAsync;
+    private bool requestingAdminShot;
+    private Shortcut requestedAdminKey;
     private readonly LauncherHeader header;
     private readonly Panel home = new() { AccessibleName = "快捷操作" };
     private readonly LaunchTile shotTile = new("屏幕截图", LaunchAction.Screenshot);
@@ -91,6 +98,8 @@ internal sealed partial class Form1 : Form
         menu.Items.Add("长截图…", null, (_, _) => OpenWorkspace(CaptureMode.Long));
         menu.Items.Add("打开" + AppIdentity.Name, null, (_, _) => ShowPage(false));
         menu.Items.Add("通用设置…", null, (_, _) => ShowPage(true));
+        trayAdminShot.Click += (_, _) => SetAdminShot(shortcuts?.Elevated == null);
+        menu.Items.Add(trayAdminShot);
         menu.Items.Add("打开录屏目录", null, (_, _) => OpenFolder());
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("退出" + AppIdentity.Name, null, (_, _) => ExitLauncher());
@@ -119,6 +128,11 @@ internal sealed partial class Form1 : Form
         if (startInTray && prefs.RunTip)
         {
             tray.ShowBalloonTip(1800, AppIdentity.Title, hotkeyError.Length == 0 ? "已在系统托盘就绪" : hotkeyError, hotkeyError.Length == 0 ? ToolTipIcon.Info : ToolTipIcon.Warning);
+        }
+        // 普通快捷键和托盘就绪后再申请权限，拒绝授权不影响主程序启动。
+        if (prefs.AutoElevateScreenshotHotKey)
+        {
+            SetAdminShot(true);
         }
     }
     internal void ShowPage(bool general)
@@ -242,6 +256,8 @@ internal sealed partial class Form1 : Form
         shotTile.Invalidate();
         recordTile.Invalidate();
         trayShot.ShortcutKeyDisplayString = shortcuts?.Active(CaptureAction.Screenshot) == true ? prefs.ScreenshotKey : "";
+        trayAdminShot.Checked = shortcuts?.Elevated != null;
+        trayAdminShot.Enabled = !requestingAdminShot && shortcuts?.Active(CaptureAction.Screenshot) == true;
         trayRecord.ShortcutKeyDisplayString = shortcuts?.Active(CaptureAction.Record) == true ? prefs.RecordKey : "";
         trayPause.ShortcutKeyDisplayString = shortcuts?.Active(CaptureAction.Pause) == true ? prefs.PauseKey : "";
         trayPause.Visible = toolbar?.Busy == true;
@@ -259,6 +275,8 @@ internal sealed partial class Form1 : Form
     private void Apply(LauncherSettings before, LauncherSettings edited, StartupRegistration? startup = null)
     {
         var (next, write) = settingsFile.Prepare(before, edited);
+        var previousShot = shortcuts?.ScreenshotKey;
+        bool autoChanged = next.AutoElevateScreenshotHotKey != prefs.AutoElevateScreenshotHotKey;
         bool changedKeys = next.HotkeysEnabled != prefs.HotkeysEnabled || next.ScreenshotEnabled != prefs.ScreenshotEnabled ||
             next.ScreenshotKey != prefs.ScreenshotKey || next.RecordKey != prefs.RecordKey || next.PauseKey != prefs.PauseKey;
         void Commit()
@@ -278,8 +296,7 @@ internal sealed partial class Form1 : Form
         }
         if ((changedKeys || startup != null) && shortcuts != null)
         {
-            shortcuts.Apply(next, Commit);
-            hotkeyError = "";
+            hotkeyError = string.Join("；", shortcuts.Apply(next, Commit));
         }
         else
         {
@@ -288,6 +305,11 @@ internal sealed partial class Form1 : Form
         prefs = next;
         RefreshHome();
         toolbar?.RefreshTools();
+        // 仅在设置保存成功且偏好或实际截图键变化时更新授权。保存字号、截图参数等不重复弹窗。
+        if (startup != null && (autoChanged || (next.AutoElevateScreenshotHotKey && previousShot != shortcuts?.ScreenshotKey)))
+        {
+            SetAdminShot(next.AutoElevateScreenshotHotKey);
+        }
     }
     private void TakeScreenshot() => OpenWorkspace(CaptureMode.Screenshot);
     private void BeginSelection() => OpenWorkspace(CaptureMode.Recording);
@@ -414,45 +436,171 @@ internal sealed partial class Form1 : Form
     {
         if (m.Msg == HotKey.WM_HOTKEY && shortcuts != null && shortcuts.Resolve(m.WParam.ToInt32(), out var command))
         {
-            if (currentPage == LauncherPage.Settings && Visible && settings.ActiveEditor is { } editor)
-            {
-                editor.CaptureShortcut(command.Key);
-                return;
-            }
-            if (Form.ActiveForm?.Modal == true)
-            {
-                return;
-            }
-            switch (command.Action)
-            {
-                case CaptureAction.Screenshot:
-                    TakeScreenshot();
-                    break;
-                case CaptureAction.Record:
-                    if (toolbar?.Busy == true)
-                    {
-                        toolbar.RecordShortcut();
-                    }
-                    else if (picker != null)
-                    {
-                        picker.Activate();
-                    }
-                    else if (toolbar is { Visible: true })
-                    {
-                        toolbar.RecordShortcut();
-                    }
-                    else
-                    {
-                        BeginSelection();
-                    }
-                    break;
-                case CaptureAction.Pause:
-                    toolbar?.PauseOrResume();
-                    break;
-            }
+            HandleShortcut(command.Action, command.Key);
             return;
         }
         base.WndProc(ref m);
+    }
+    private void HandleShortcut(CaptureAction action, Shortcut key)
+    {
+        if (currentPage == LauncherPage.Settings && Visible && settings.ActiveEditor is { } editor)
+        {
+            editor.CaptureShortcut(key);
+            return;
+        }
+        if (Form.ActiveForm?.Modal == true)
+        {
+            return;
+        }
+        switch (action)
+        {
+            case CaptureAction.Screenshot:
+                TakeScreenshot();
+                break;
+            case CaptureAction.Record:
+                if (toolbar?.Busy == true)
+                {
+                    toolbar.RecordShortcut();
+                }
+                else if (picker != null)
+                {
+                    picker.Activate();
+                }
+                else if (toolbar is { Visible: true })
+                {
+                    toolbar.RecordShortcut();
+                }
+                else
+                {
+                    BeginSelection();
+                }
+                break;
+            case CaptureAction.Pause:
+                toolbar?.PauseOrResume();
+                break;
+        }
+    }
+    private void SetAdminShot(bool enable)
+    {
+        if (shortcuts == null || exiting)
+        {
+            return;
+        }
+        // 设置页和托盘共用一个授权请求。等待期间取消或改键，只按最后一次选择接手。
+        requestedAdminKey = enable ? shortcuts.ScreenshotKey : default;
+        if (requestingAdminShot || requestedAdminKey == (shortcuts.Elevated?.Key ?? default))
+        {
+            return;
+        }
+        if (requestedAdminKey.Empty)
+        {
+            try { shortcuts.DisableElevated(); }
+            catch (InvalidOperationException ex) { ShowAdminShotError(ex.Message); }
+            RefreshHome();
+            return;
+        }
+        requestingAdminShot = true;
+        trayAdminShot.Enabled = false;
+        _ = RequestAdminShotAsync(requestedAdminKey);
+    }
+    private async Task RequestAdminShotAsync(Shortcut key)
+    {
+        ElevatedScreenshotHotKey? worker = null;
+        Exception? failure = null;
+        try { worker = await startAdminShot(key).ConfigureAwait(false); }
+        catch (Exception ex) { failure = ex; }
+        // 启动和托盘入口的同步上下文可能不同，注册与控件变更统一交还窗口线程。
+        try { BeginInvoke(new Action(() => CompleteAdminShotRequest(key, worker, failure))); }
+        catch (InvalidOperationException) { worker?.Dispose(); }
+    }
+    private void CompleteAdminShotRequest(Shortcut key, ElevatedScreenshotHotKey? worker, Exception? failure)
+    {
+        requestingAdminShot = false;
+        if (exiting || shortcuts == null || requestedAdminKey != key || shortcuts.ScreenshotKey != key)
+        {
+            worker?.Dispose();
+            if (!exiting)
+            {
+                RefreshHome();
+                if (!requestedAdminKey.Empty && requestedAdminKey == shortcuts?.ScreenshotKey)
+                {
+                    SetAdminShot(true);
+                }
+            }
+            return;
+        }
+        try
+        {
+            if (worker == null)
+            {
+                // 取消只影响本次运行，保留已保存的启动偏好，托盘允许手动重试。
+                ShowAdminShotError(failure switch
+                {
+                    System.ComponentModel.Win32Exception { NativeErrorCode: 1223 } => "已取消授权，仍可在普通窗口使用截图快捷键。",
+                    OperationCanceledException => "等待截图快捷键辅助进程超时。",
+                    _ => failure?.Message ?? "无法启动截图快捷键辅助进程。"
+                });
+                return;
+            }
+            shortcuts.EnableElevated(worker);
+            _ = ListenForAdminShotAsync(worker);
+            tray.ShowBalloonTip(1800, AppIdentity.Name, $"本次运行可在管理员窗口按 {key} 截图。", ToolTipIcon.Info);
+        }
+        catch (Exception ex)
+        {
+            ShowAdminShotError(ex is OperationCanceledException ? "等待截图快捷键辅助进程超时。" : ex.Message);
+        }
+        finally { RefreshHome(); }
+    }
+    private async Task ListenForAdminShotAsync(ElevatedScreenshotHotKey worker)
+    {
+        bool pressed;
+        do
+        {
+            pressed = await worker.WaitForPressAsync().ConfigureAwait(false);
+            try
+            {
+                // 管道回调可能在线程池中运行。注册必须回到创建窗口的线程，否则 Windows 返回 1408。
+                bool received = pressed;
+                BeginInvoke(new Action(() => OnAdminShotSignal(worker, received)));
+            }
+            catch (InvalidOperationException) { return; } // 退出时窗口句柄可能已经释放。
+        } while (pressed);
+    }
+    private void OnAdminShotSignal(ElevatedScreenshotHotKey worker, bool pressed)
+    {
+        // 设置页录键、模态窗口和已有选区沿用普通热键的判断，忽略上一轮授权已排队的通知。
+        if (exiting || shortcuts?.Elevated != worker)
+        {
+            return;
+        }
+        if (pressed)
+        {
+            HandleShortcut(CaptureAction.Screenshot, worker.Key);
+            return;
+        }
+        try
+        {
+            shortcuts.DisableElevated();
+            ShowAdminShotError("辅助进程已退出，已恢复普通窗口截图快捷键。");
+        }
+        catch (InvalidOperationException ex) { ShowAdminShotError(ex.Message); }
+        RefreshHome();
+    }
+    private void ShowAdminShotError(string message)
+    {
+        if (!exiting)
+        {
+            if (shortcuts?.Active(CaptureAction.Screenshot) != true)
+            {
+                hotkeyError = string.IsNullOrEmpty(hotkeyError) ? message : hotkeyError + "；" + message;
+                if (Visible && currentPage == LauncherPage.Home)
+                {
+                    LayoutPage(currentPage);
+                }
+            }
+            tray.ShowBalloonTip(3000, trayAdminShot.Text ?? AppIdentity.Name, message, ToolTipIcon.Warning);
+        }
     }
     private void OpenFolder()
     {

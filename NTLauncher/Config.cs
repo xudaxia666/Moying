@@ -61,6 +61,8 @@ internal sealed record LauncherSettings
     public ScreenshotSettings Screenshot { get; init; } = new();
     public UiFontSize UiFontSize { get; init; } = UiFontSize.Standard;
     public bool HotkeysEnabled { get; init; } = true;
+    // 只记录是否在启动时申请授权。当前进程是否已获授权由快捷键注册结果决定。
+    public bool AutoElevateScreenshotHotKey { get; init; }
     public bool ScreenshotEnabled { get; init; } = true;
     public string ScreenshotKey { get; init; } = "Ctrl+Alt+A";
     public string RecordKey { get; init; } = "Ctrl+Alt+S";
@@ -94,6 +96,7 @@ internal sealed record LauncherSettings
     {
         [("General", "UiFontSize")] = ((int)UiFontSize).ToString(CultureInfo.InvariantCulture),
         [("General", "EnableHotKey")] = Flag(HotkeysEnabled),
+        [("General", "AutoElevateScreenshotHotKey")] = Flag(AutoElevateScreenshotHotKey),
         [("General", "EnableScreenShot")] = Flag(ScreenshotEnabled),
         [("General", "HotKey")] = ScreenshotKey,
         [("Recording", "HotKey")] = RecordKey,
@@ -302,6 +305,7 @@ internal sealed class SettingsFile
                 UiFontSize = int.TryParse(Get("General", "UiFontSize", ""), NumberStyles.None, CultureInfo.InvariantCulture, out int size)
                     && Enum.IsDefined((UiFontSize)size) ? (UiFontSize)size : d.UiFontSize,
                 HotkeysEnabled = Bool("General", "EnableHotKey", d.HotkeysEnabled),
+                AutoElevateScreenshotHotKey = Bool("General", "AutoElevateScreenshotHotKey", d.AutoElevateScreenshotHotKey),
                 ScreenshotEnabled = Bool("General", "EnableScreenShot", d.ScreenshotEnabled),
                 ScreenshotKey = hotkey("General", "HotKey", d.ScreenshotKey),
                 RecordKey = hotkey("Recording", "HotKey", d.RecordKey),

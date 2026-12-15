@@ -200,12 +200,51 @@ internal sealed class ShortcutRegistry : IDisposable
     private readonly Dictionary<Shortcut, int> owned = new();
     private Dictionary<int, (CaptureAction Action, Shortcut Key)> dispatch = new();
     private int nextId = 0x3100;
+    public ElevatedScreenshotHotKey? Elevated { get; private set; }
+    public Shortcut ScreenshotKey => dispatch.Values.FirstOrDefault(v => v.Action == CaptureAction.Screenshot).Key;
     public ShortcutRegistry(IntPtr windowHandle)
     {
         window = windowHandle;
     }
     public bool Resolve(int id, out (CaptureAction Action, Shortcut Key) result) => dispatch.TryGetValue(id, out result);
     public bool Active(CaptureAction action) => dispatch.Values.Any(v => v.Action == action);
+
+    public void EnableElevated(ElevatedScreenshotHotKey worker)
+    {
+        var key = worker.Key;
+        if (Elevated != null || key.Empty || key != ScreenshotKey || !HotKey.UnregisterHotKey(window, owned[key]))
+        {
+            worker.Dispose();
+            throw new InvalidOperationException("截图快捷键已变化，请重新开启。");
+        }
+        // 保留动作与 ID，只有系统注册的持有者改变。接手失败时先关闭对端再恢复本地注册。
+        Elevated = worker;
+        try { worker.Register(); }
+        catch
+        {
+            DisableElevated();
+            throw;
+        }
+    }
+
+    public void DisableElevated()
+    {
+        if (Elevated is not { } worker)
+        {
+            return;
+        }
+        Elevated = null;
+        worker.Dispose();
+        var key = worker.Key;
+        int id = owned[key];
+        if (!HotKey.RegisterHotKey(window, id, key.Modifiers | KeyModifiers.NoRepeat, key.Key))
+        {
+            int error = Marshal.GetLastWin32Error();
+            owned.Remove(key);
+            dispatch.Remove(id);
+            throw new InvalidOperationException($"快捷键 {key} 恢复失败（Windows {error}），请在通用设置中重新保存。");
+        }
+    }
 
     private static IEnumerable<(CaptureAction Action, string Key)> Bindings(LauncherSettings p)
     {
@@ -271,11 +310,26 @@ internal sealed class ShortcutRegistry : IDisposable
             }
         }
         dispatch = desired;
+        if (Elevated is { } worker && worker.Key != ScreenshotKey)
+        {
+            // 截图键和录屏键互换时旧键仍在 desired 内。保存成功后把它还给普通注册，不能让辅助进程触发录屏。
+            try { DisableElevated(); }
+            catch (InvalidOperationException ex) { errors.Add(ex.Message); }
+        }
         return errors;
     }
     private void Release(Shortcut key)
     {
-        HotKey.UnregisterHotKey(window, owned[key]);
+        if (Elevated is { } worker && worker.Key == key)
+        {
+            // 截图键已停用或更换，不重新注册旧键。写入失败不会走到此处。
+            Elevated = null;
+            worker.Dispose();
+        }
+        else
+        {
+            HotKey.UnregisterHotKey(window, owned[key]);
+        }
         owned.Remove(key);
     }
     public void Dispose()

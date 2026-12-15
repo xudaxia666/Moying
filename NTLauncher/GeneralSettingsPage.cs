@@ -10,6 +10,8 @@ internal sealed class GeneralSettingsPage : UserControl
     private readonly LauncherSwitch autoCopyVideo = new("录制完成后自动复制视频"), hideToolbarAfterCopy = new("复制成功后自动收起工具条");
     private readonly ShortcutEditor shot = new(), record = new(), pause = new();
     private readonly ShortcutEditor copyColor = new() { ForSelection = true };
+    private readonly LauncherSwitch autoAdminShot = new("自动启用管理员窗口截图快捷键") { Name = "autoAdminShot" };
+    private readonly Label adminShotHint = Caption("");
     private readonly LauncherSwitch enable = new("启用全局快捷键"), speaker = new("系统声音"), mic = new("麦克风"),
         pointer = new("录入光标"), clicks = new("突出鼠标点击"), auto = new("开机时在托盘启动"),
         trayShot = new("单击托盘直接截图"), tip = new("启动时提示"), captureEnabled = new("启用截图");
@@ -39,7 +41,7 @@ internal sealed class GeneralSettingsPage : UserControl
     public event Action? AboutRequested;
 
     // 只展开一组，保留其它分组的编辑控件及草稿。小屏时只滚动中间区域，操作栏始终固定。
-    private int BodyHeight => keysHeader.Expanded ? 204 : recordHeader.Expanded ? 286 : trayHeader.Expanded ? 204 : 0;
+    private int BodyHeight => keysHeader.Expanded ? 264 : recordHeader.Expanded ? 286 : trayHeader.Expanded ? 204 : 0;
     private int ContentHeight => FontSizePicker.LogicalHeight + 150 + BodyHeight;
     public int LogicalHeight => ContentHeight + 82;
 
@@ -51,7 +53,11 @@ internal sealed class GeneralSettingsPage : UserControl
         ResizeRedraw = true;
         shortcuts = [(Caption("截图"), shot), (Caption("录屏 / 停止"), record),
             (Caption("暂停 / 继续"), pause), (Caption("选区复制色值"), copyColor)];
-        keyboard.Controls.Add(enable);
+        keyboard.Controls.AddRange([enable, autoAdminShot, adminShotHint]);
+        adminShotHint.ForeColor = LauncherStyle.Muted;
+        enable.CheckedChanged += (_, _) => UpdateAdminShotHint();
+        captureEnabled.CheckedChanged += (_, _) => UpdateAdminShotHint();
+        shot.TextChanged += (_, _) => UpdateAdminShotHint();
         foreach (var (label, editor) in shortcuts)
         {
             editor.AccessibleName = label.Text + "快捷键";
@@ -157,7 +163,7 @@ internal sealed class GeneralSettingsPage : UserControl
     {
         int P(int value) => LogicalToDeviceUnits(value);
         var fonts = UiFonts.For(PreviewFontSize);
-        startupHint.Font = feedback.Font = fonts.Compact;
+        adminShotHint.Font = startupHint.Font = feedback.Font = fonts.Compact;
         folder.Font = fps.Font = windowFrameRate.Font = fonts.Secondary;
         int footer = P(82), margin = P(20), gap = P(10);
         scrolling.SetBounds(0, 0, Width, Math.Max(1, Height - footer));
@@ -180,11 +186,13 @@ internal sealed class GeneralSettingsPage : UserControl
         if (keysHeader.Expanded)
         {
             enable.SetBounds(0, P(3), w, P(39));
+            autoAdminShot.SetBounds(0, P(42), w, P(38));
+            adminShotHint.SetBounds(0, P(80), w, P(22));
             int x = Math.Min(P(175), w - P(148));
             for (int i = 0; i < shortcuts.Length; i++)
             {
                 var (label, editor) = shortcuts[i];
-                int y = P(46 + i * 36);
+                int y = P(106 + i * 36);
                 label.SetBounds(0, y, x, P(34));
                 editor.SetBounds(x, y, w - x, P(34));
             }
@@ -261,6 +269,7 @@ internal sealed class GeneralSettingsPage : UserControl
         pause.Text = p.PauseKey;
         copyColor.Text = p.Screenshot.CopyColorKey.ToString();
         enable.Checked = p.HotkeysEnabled;
+        autoAdminShot.Checked = p.AutoElevateScreenshotHotKey;
         autoCopyVideo.Checked = p.AutoCopyVideo;
         hideToolbarAfterCopy.Checked = p.HideToolbarAfterCopy;
         folder.Text = p.Folder;
@@ -276,8 +285,20 @@ internal sealed class GeneralSettingsPage : UserControl
         tip.Checked = p.RunTip;
         trayShot.Checked = p.TrayClickScreenshot;
         captureEnabled.Checked = p.ScreenshotEnabled;
+        UpdateAdminShotHint();
         feedback.Text = "";
         Expand(keysHeader);
+    }
+    private void UpdateAdminShotHint()
+    {
+        // 暂停全局快捷键或清空截图键时保留偏好，只有实际注册成功的截图键才会请求授权。
+        string reason = !enable.Checked ? "请先启用全局快捷键。" :
+            !captureEnabled.Checked ? "请先在「启动与托盘」中启用截图。" :
+            string.IsNullOrWhiteSpace(shot.Text) ? "请先设置截图快捷键。" : "";
+        autoAdminShot.Enabled = reason.Length == 0;
+        adminShotHint.Text = reason.Length > 0 ? reason : "开启后，保存时和每次启动时需确认 Windows 授权。";
+        autoAdminShot.AccessibleDescription = adminShotHint.Text;
+        tips.SetToolTip(adminShotHint, adminShotHint.Text);
     }
     private void ShowStartup()
     {
@@ -343,6 +364,7 @@ internal sealed class GeneralSettingsPage : UserControl
             RecordKey = record.Text,
             PauseKey = pause.Text,
             HotkeysEnabled = enable.Checked,
+            AutoElevateScreenshotHotKey = autoAdminShot.Checked,
             AutoCopyVideo = autoCopyVideo.Checked,
             HideToolbarAfterCopy = hideToolbarAfterCopy.Checked,
             Folder = folder.Text.Trim(),

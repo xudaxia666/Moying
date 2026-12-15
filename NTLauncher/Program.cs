@@ -7,6 +7,12 @@ internal static class Program
     [STAThread]
     private static void Main(string[] args)
     {
+        // 只有托盘主动请求的热键进程走独立入口。即使参数无效也不能启动第二个主窗口。
+        if (args is [ElevatedScreenshotHotKey.Argument, ..])
+        {
+            Environment.ExitCode = ElevatedScreenshotHotKey.RunWorker(args);
+            return;
+        }
         // 翻译进程只读写父进程的匿名管道，不争用托盘单例或热键。
         if (args is ["--translate-local", _, ..] && Console.IsInputRedirected && Console.IsOutputRedirected)
         {
