@@ -67,29 +67,37 @@ internal static class LocalOcr
                 })
                 # 只复核英文中紧邻的断词和疑似小写 l 的大写 I。中英混排行沿用首轮结果。
                 if ($reviewEnglish -and $line.Text -cmatch '^[ -~]+$' -and $line.Text -cmatch '[a-z]{2}') {
-                    $before = $heights.Count
-                    for ($i = 0; $i -lt $words.Count; $i++) {
+                    $suspect = $line.Text -cmatch '[A-Za-z]I[a-z]'
+                    for ($i = 1; !$suspect -and $i -lt $words.Count; $i++) {
                         $b = $words[$i]
-                        if ($b.Text -cmatch '[A-Za-z]I[a-z]') { $heights.Add($b.Height) }
-                        if ($i -eq 0) { continue }
                         $a = $words[$i-1]
                         $gap = $b.X - $a.X - $a.Width
                         $size = [Math]::Max($a.Height, $b.Height)
-                        if ($gap -ge 0 -and $gap -lt $size * 0.2 -and $a.Text -match '[a-z0]$' -and $b.Text -match '^[a-z0]') {
-                            $heights.Add($size)
+                        $suspect = $gap -ge 0 -and $gap -lt $size * 0.2 -and $a.Text -match '[a-z0]$' -and $b.Text -match '^[a-z0]'
+                    }
+                    if ($suspect) {
+                        $review.Add($lineIndex)
+                        # 用整行的英文词框估算字号，落单的 m、o 等小写字母会低估实际高度。
+                        foreach ($word in $words) {
+                            if ($word.Text -match '[a-z]{2}') { $heights.Add($word.Height) }
                         }
                     }
-                    if ($heights.Count -gt $before) { $review.Add($lineIndex) }
                 }
                 $lineIndex++
                 @{ Text=$line.Text; Words=$words }
             })
-            if ($review.Count -gt 0) {
+            if ($heights.Count -gt 0) {
                 try {
-                    # 共用解码器和超时，最多复核一次。将大字缩至约 17 像素高，整图低于 40 像素时容易漏行。
+                    # 共用解码器和超时，最多复核一次。大字缩至约 17 像素高，优先整倍缩小以减少子像素边缘的干扰。
                     $heights.Sort()
                     $median = $heights[[int][Math]::Floor($heights.Count / 2)]
-                    $factor = if ($median -ge 22) { [Math]::Min(1.0, [Math]::Max(17.0 / $median, 40.0 / $height)) } else { 1.0 }
+                    $factor = 1.0
+                    if ($median -ge 22) {
+                        $divisor = $median / 17.0
+                        if ($divisor -ge 2) { $divisor = [Math]::Round($divisor) }
+                        # 整图低于 40 像素时容易漏行；小图保留原尺寸。
+                        $factor = [Math]::Min(1.0, [Math]::Max(1.0 / $divisor, 40.0 / $height))
+                    }
                     $english = $languages | Where-Object { $_.LanguageTag -like 'en-*' } | Select-Object -First 1
                     $reader = $engine
                     if ($english -and $engine.RecognizerLanguage.LanguageTag -notlike 'en-*') {

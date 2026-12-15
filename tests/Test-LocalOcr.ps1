@@ -71,6 +71,13 @@ function New-OcrSample([string]$text, [float]$pixels, [string]$family = 'Arial',
 if ($CheckWindowsOcr) {
     $read = $ocr.GetMethod('RecognizeAsync', $flags)
     $sentence = 'The meeting starts at nine tomorrow.'
+    # 真实截图保留 Windows 字体边缘的子像素差异，内存中重绘相同字号无法完全复现。
+    $image = [Drawing.Bitmap]::new((Join-Path $PSScriptRoot 'fixtures\english-200.png'))
+    try {
+        $text = $read.Invoke($null, @($image, $token)).GetAwaiter().GetResult()
+        Assert-Recognition '200% 桌面实际选区' $text $sentence
+    }
+    finally { $image.Dispose() }
     foreach ($item in @(
         @('200% 英文断词和字母 o', $sentence, 37.21, 'Arial', 2),
         @('复核漏词时保留原词', 'The train leaves at noon tomorrow.', 37.21, 'Arial', 2),
