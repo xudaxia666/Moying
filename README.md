@@ -69,6 +69,8 @@
 - **提取文字**　点击四角框中的 A，左侧预览截图，右侧校对 Windows OCR 提取的文字。双击预览可在整图与实际像素间切换，长图默认适宽滚动。原文可以编辑、复制和导出 TXT。
 - **截图翻译**　点击「中/A」，在同一窗口对照原文和译文。可切回「提取文字」核对截图。修改原文后旧译文会清空，重新翻译后可单独复制或导出译文。
 
+遇到疑似断开的英文单词或容易混淆的字母，墨影会根据字号和本机已有的 OCR 语言包尝试复核一次。复核在本机完成，不下载语言包。校对时请特别留意编号和数字。
+
 ### 选择翻译引擎
 
 在「截图翻译」右下角点击「引擎」切换。这次启动期间新窗口会沿用上次选择。重新启动后默认使用本地离线翻译。点击原文、译文旁的语言名可手动更换语言，选中另一侧的语言会对调方向。
@@ -132,6 +134,12 @@ pwsh -File .\scripts\Build-Installer.ps1
 
 ~~~powershell
 pwsh -NoProfile -STA -File .\tests\Test-LauncherUI.ps1 -ProgramDirectory .\NTLauncher\bin\x64\Release\net10.0-windows\win-x64 -CheckCapture
+~~~
+
+英文识别回归默认使用固定词框。加上 `-CheckWindowsOcr` 会用合成图片调用本机 Windows OCR，检查高缩放英文、中英混排和隐私遮盖位置。实际识别结果受系统字体和 OCR 语言包影响，中文样例需要简体中文 OCR。
+
+~~~powershell
+pwsh -NoProfile -STA -File .\tests\Test-LocalOcr.ps1 -ProgramDirectory .\NTLauncher\bin\x64\Release\net10.0-windows\win-x64 -CheckWindowsOcr
 ~~~
 
 ## 许可与署名

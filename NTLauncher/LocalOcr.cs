@@ -46,20 +46,77 @@ internal static class LocalOcr
             $decoder = Wait-Operation ($decoderType::CreateAsync($random)) $decoderType
             $limit = [double]$engineType::MaxImageDimension
             $scale = [Math]::Min(1.0, $limit / [Math]::Max($decoder.PixelWidth, $decoder.PixelHeight))
-            $transform = [Windows.Graphics.Imaging.BitmapTransform, Windows.Graphics.Imaging, ContentType=WindowsRuntime]::new()
-            $transform.ScaledWidth = [uint32][Math]::Max(1.0, [Math]::Floor($decoder.PixelWidth * $scale))
-            $transform.ScaledHeight = [uint32][Math]::Max(1.0, [Math]::Floor($decoder.PixelHeight * $scale))
-            $pixels = Wait-Operation ($decoder.GetSoftwareBitmapAsync($pixelFormat::Bgra8, $alpha::Premultiplied, $transform, $orientation::IgnoreExifOrientation, $color::DoNotColorManage)) $softwareBitmap
-            $result = Wait-Operation ($engine.RecognizeAsync($pixels)) $resultType
+            $width = [uint32][Math]::Max(1.0, [Math]::Floor($decoder.PixelWidth * $scale))
+            $height = [uint32][Math]::Max(1.0, [Math]::Floor($decoder.PixelHeight * $scale))
+            function Read-Page($reader, [uint32]$w, [uint32]$h) {
+                $transform = [Windows.Graphics.Imaging.BitmapTransform, Windows.Graphics.Imaging, ContentType=WindowsRuntime]::new()
+                $transform.ScaledWidth = $w
+                $transform.ScaledHeight = $h
+                $pixels = Wait-Operation ($decoder.GetSoftwareBitmapAsync($pixelFormat::Bgra8, $alpha::Premultiplied, $transform, $orientation::IgnoreExifOrientation, $color::DoNotColorManage)) $softwareBitmap
+                try { return Wait-Operation ($reader.RecognizeAsync($pixels)) $resultType }
+                finally { $pixels.Dispose() }
+            }
+            $result = Read-Page $engine $width $height
+            $heights = [Collections.Generic.List[double]]::new()
+            $review = [Collections.Generic.List[int]]::new()
+            $lineIndex = 0
             $lines = @(foreach ($line in $result.Lines) {
                 $words = @(foreach ($word in $line.Words) {
                     $r = $word.BoundingRect
                     @{ Text=$word.Text; X=$r.X; Y=$r.Y; Width=$r.Width; Height=$r.Height }
                 })
+                # 只复核英文中紧邻的断词和疑似小写 l 的大写 I。中英混排行沿用首轮结果。
+                if ($reviewEnglish -and $line.Text -cmatch '^[ -~]+$' -and $line.Text -cmatch '[a-z]{2}') {
+                    $before = $heights.Count
+                    for ($i = 0; $i -lt $words.Count; $i++) {
+                        $b = $words[$i]
+                        if ($b.Text -cmatch '[A-Za-z]I[a-z]') { $heights.Add($b.Height) }
+                        if ($i -eq 0) { continue }
+                        $a = $words[$i-1]
+                        $gap = $b.X - $a.X - $a.Width
+                        $size = [Math]::Max($a.Height, $b.Height)
+                        if ($gap -ge 0 -and $gap -lt $size * 0.2 -and $a.Text -match '[a-z0]$' -and $b.Text -match '^[a-z0]') {
+                            $heights.Add($size)
+                        }
+                    }
+                    if ($heights.Count -gt $before) { $review.Add($lineIndex) }
+                }
+                $lineIndex++
                 @{ Text=$line.Text; Words=$words }
             })
+            if ($review.Count -gt 0) {
+                try {
+                    # 共用解码器和超时，最多复核一次。将大字缩至约 17 像素高，整图低于 40 像素时容易漏行。
+                    $heights.Sort()
+                    $median = $heights[[int][Math]::Floor($heights.Count / 2)]
+                    $factor = if ($median -ge 22) { [Math]::Min(1.0, [Math]::Max(17.0 / $median, 40.0 / $height)) } else { 1.0 }
+                    $english = $languages | Where-Object { $_.LanguageTag -like 'en-*' } | Select-Object -First 1
+                    $reader = $engine
+                    if ($english -and $engine.RecognizerLanguage.LanguageTag -notlike 'en-*') {
+                        $candidate = $engineType::TryCreateFromLanguage($english)
+                        if ($candidate) { $reader = $candidate }
+                    }
+                    if ($factor -lt 1 -or $reader -ne $engine) {
+                        $w = [Math]::Max(1.0, [Math]::Floor($width * $factor))
+                        $h = [Math]::Floor($height * $factor)
+                        $other = Read-Page $reader $w $h
+                        if ($other.Lines.Count -eq $lines.Count) {
+                            foreach ($i in $review) {
+                                $lines[$i].Review = @(foreach ($word in $other.Lines[$i].Words) {
+                                    $r = $word.BoundingRect
+                                    @{ Text=$word.Text; Left=$r.X*$width/$w; Right=($r.X+$r.Width)*$width/$w
+                                       CenterY=($r.Y + $r.Height / 2)*$height/$h }
+                                })
+                            }
+                        }
+                    }
+                }
+                catch {
+                    # 复核失败时仍返回第一次识别的完整结果。
+                }
+            }
             [Console]::WriteLine((ConvertTo-Json -Compress -Depth 5 -InputObject @{
-                Width=$pixels.PixelWidth; Height=$pixels.PixelHeight; Angle=[double]$result.TextAngle; Lines=$lines
+                Width=$width; Height=$height; Angle=[double]$result.TextAngle; Lines=$lines
             }))
         }
         catch {
@@ -70,7 +127,7 @@ internal static class LocalOcr
 
     public static async Task<string> RecognizeAsync(Bitmap image, CancellationToken cancellationToken = default)
     {
-        var geometry = await RunAsync(image, cancellationToken).ConfigureAwait(false);
+        var geometry = await RunAsync(image, cancellationToken, reviewEnglish: true).ConfigureAwait(false);
         string text = string.Join(Environment.NewLine, geometry.Lines.Select(LineText)).Trim();
         if (text.Length == 0)
         {
@@ -83,33 +140,73 @@ internal static class LocalOcr
     private static string LineText(LineData line)
     {
         var words = line.Words;
-        if (words.Length < 2 || line.Text != string.Join(" ", words.Select(w => w.Text))) { return line.Text; }
-        var text = new StringBuilder(words[0].Text);
-        for (int i = 1; i < words.Length; i++)
+        if (words.Length == 0 || line.Text != string.Join(" ", words.Select(w => w.Text))) { return line.Text; }
+        int reviewIndex = 0;
+        var text = new StringBuilder();
+        for (int i = 0; i < words.Length; i++)
         {
-            var a = words[i - 1];
-            var b = words[i];
-            // 仅合并单个英文字母被切出的窄缝。正常词距、不同栏位和原本没有空格的行保持不变。
-            float gap = b.X - a.X - a.Width;
-            bool split = (a.Text.Length == 1 || b.Text.Length == 1) && a.Text.Length > 0 && b.Text.Length > 0 &&
-                a.Text is not ("a" or "A" or "I") && b.Text is not ("a" or "A" or "I") &&
-                char.IsAsciiLetter(a.Text[^1]) && char.IsAsciiLetter(b.Text[0]) &&
-                gap >= 0 && gap < Math.Max(a.Height, b.Height) * .23f;
-            if (!split) { text.Append(' '); }
-            text.Append(b.Text);
+            if (i > 0 && !SingleLetterSplit(words[i - 1], words[i])) { text.Append(' '); }
+            text.Append(ReviewedWord(line, ref i, ref reviewIndex));
         }
         return text.ToString();
     }
 
+    // 保留单次识别时合并落单字母的规则，正常词距、不同栏位和独立的 a / I 不合并。
+    private static bool SingleLetterSplit(WordData a, WordData b)
+    {
+        float gap = b.X - a.X - a.Width;
+        return (a.Text.Length == 1 || b.Text.Length == 1) && a.Text.Length > 0 && b.Text.Length > 0 &&
+            a.Text is not ("a" or "A" or "I") && b.Text is not ("a" or "A" or "I") &&
+            char.IsAsciiLetter(a.Text[^1]) && char.IsAsciiLetter(b.Text[0]) &&
+            gap >= 0 && gap < Math.Max(a.Height, b.Height) * .23f;
+    }
+
+    private static string ReviewedWord(LineData line, ref int index, ref int cursor)
+    {
+        var words = line.Words;
+        var first = words[index];
+        if (line.Review is not { Length: > 0 } review) { return first.Text; }
+
+        // 只采纳首尾词框都对得上的单词。复核可能漏词或多断词，不能用整行覆盖首轮结果。
+        float tolerance = first.Height * .2f;
+        while (cursor < review.Length && review[cursor].Left < first.X - tolerance) { cursor++; }
+        if (cursor == review.Length || review[cursor].Left > first.X + tolerance) { return first.Text; }
+        var candidate = review[cursor];
+        if (Math.Abs(candidate.CenterY - first.Y - first.Height / 2) > first.Height * .5f ||
+            candidate.Text == first.Text || candidate.Text.Length < first.Text.Length ||
+            !Regex.IsMatch(candidate.Text, @"\A[A-Z]?[a-z]{3,}[.,!?]?\z")) { return first.Text; }
+
+        int end = index;
+        var joined = new StringBuilder(first.Text);
+        while (joined.Length < candidate.Text.Length && end + 1 < words.Length)
+        {
+            var a = words[end];
+            var b = words[++end];
+            float gap = b.X - a.X - a.Width;
+            if (a.Text is "a" or "A" or "I" || b.Text is "a" or "A" or "I" ||
+                gap < 0 || gap >= Math.Max(a.Height, b.Height) * .2f) { return first.Text; }
+            joined.Append(b.Text);
+        }
+        if (Math.Abs(candidate.Right - words[end].X - words[end].Width) > tolerance) { return first.Text; }
+
+        // 形近字符仅用于比较两次结果。完整编号中的数字不参与纠正，只核对断词内部的 o。
+        string key = Regex.Replace(joined.ToString(), @"(?<=[A-Za-z])I(?=[a-z])", "l");
+        if (end > index) { key = Regex.Replace(key, @"(?<=[a-z])[0O](?=[a-z])", "o"); }
+        if (key != candidate.Text) { return first.Text; }
+        index = end;
+        return candidate.Text;
+    }
+
     internal sealed record Word(string Text, Rectangle Bounds);
     private sealed record WordData(string Text, float X, float Y, float Width, float Height);
-    private sealed record LineData(string Text, WordData[] Words);
+    private sealed record ReviewWord(string Text, float Left, float Right, float CenterY);
+    private sealed record LineData(string Text, WordData[] Words, ReviewWord[]? Review);
     private sealed record Geometry(int Width, int Height, double Angle, LineData[] Lines);
 
     internal static async Task<IReadOnlyList<Word[]>> RecognizeWordsAsync(Bitmap image, CancellationToken token)
     {
         Size original = image.Size;
-        var geometry = await RunAsync(image, token).ConfigureAwait(false);
+        var geometry = await RunAsync(image, token, reviewEnglish: false).ConfigureAwait(false);
         // WinRT 词框以转正后的图像为基准。先绕 OCR 图中心顺时针还原，再映射回选区的原始像素。
         double angle = geometry.Angle * Math.PI / 180, cos = Math.Cos(angle), sin = Math.Sin(angle);
         double cx = geometry.Width / 2d, cy = geometry.Height / 2d;
@@ -139,7 +236,7 @@ internal static class LocalOcr
             .ToArray()).ToArray();
     }
 
-    private static async Task<Geometry> RunAsync(Bitmap image, CancellationToken cancellationToken)
+    private static async Task<Geometry> RunAsync(Bitmap image, CancellationToken cancellationToken, bool reviewEnglish)
     {
         ArgumentNullException.ThrowIfNull(image);
         using var png = await Task.Run(() => Encode(image), cancellationToken).ConfigureAwait(false);
@@ -154,7 +251,9 @@ internal static class LocalOcr
             StandardOutputEncoding = Encoding.UTF8,
             StandardErrorEncoding = Encoding.UTF8
         };
-        foreach (var argument in new[] { "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", Recognizer })
+        // 只传固定模式标记。隐私遮盖直接沿用首轮词框，不复核也不改变坐标。
+        string command = (reviewEnglish ? "$reviewEnglish = $true\n" : "$reviewEnglish = $false\n") + Recognizer;
+        foreach (var argument in new[] { "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", command })
         {
             start.ArgumentList.Add(argument);
         }
