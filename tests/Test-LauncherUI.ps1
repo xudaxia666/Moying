@@ -174,6 +174,24 @@ Preserve=hello
     $blank = [Drawing.Bitmap]::new(800, 1200)
     $document = $null
     try {
+        # 只构造两个入口的初始布局，不显示窗体，避免在尺寸回归中启动 OCR 和翻译。
+        $textType = $assembly.GetType('NTLauncher.CaptureTextForm')
+        foreach ($size in [Enum]::GetValues($assembly.GetType('NTLauncher.UiFontSize'))) {
+            $extract = $translate = $null
+            try {
+                $extract = [Activator]::CreateInstance($textType, @($blank, $false, $size))
+                $translate = [Activator]::CreateInstance($textType, @($blank, $true, $size))
+                Assert-LauncherUI ($extract.Size -eq $translate.Size -and $translate.Size -eq $translate.MinimumSize -and
+                    (Get-LauncherField $extract 'imagePane').Bounds -eq (Get-LauncherField $translate 'originalPane').Bounds -and
+                    (Get-LauncherField $extract 'originalPane').Bounds -eq (Get-LauncherField $translate 'resultPane').Bounds) "$size 取字、翻译初始窗口和两栏对齐"
+                $ocr = Get-LauncherField $extract 'ocrLabel'
+                Assert-LauncherUI ($ocr.Width -ge $ocr.PreferredWidth) "$size 本地识别提示保持单行"
+            }
+            finally {
+                if ($extract) { $extract.Dispose() }
+                if ($translate) { $translate.Dispose() }
+            }
+        }
         $editorType = $assembly.GetType('NTLauncher.RecordingAreaForm')
         $toolType = $assembly.GetType('NTLauncher.ScreenshotTool')
         $document = [Activator]::CreateInstance($editorType, $flags, $null, @($blank, $after.Screenshot, $sizes.Value), $null)
@@ -193,6 +211,27 @@ Preserve=hello
         (Get-LauncherField $document 'strokeSlider').Value = 128
         $diameter = Get-LauncherField $document 'strokeValue'
         Assert-LauncherUI ($diameter.Text -eq '128 px' -and $diameter.Width -ge $diameter.PreferredWidth) '马赛克最大直径和单位保持单行'
+
+        # 只展示合成的候选区域，检查最窄状态下核对提示和两个按钮能否同时显示。
+        $review = [Activator]::CreateInstance($assembly.GetType('NTLauncher.PrivacyRedaction+ReviewForm'), @($blank, $document.Font))
+        try {
+            $review.Opacity = 0
+            $review.Show()
+            $review.Size = $review.MinimumSize
+            $candidate = $assembly.GetType('NTLauncher.PrivacyRedaction+Candidate')
+            $items = [Array]::CreateInstance($candidate, 3)
+            $kinds = @('手机号', '邮箱', '身份证样式')
+            for ($i = 0; $i -lt $items.Length; $i++) {
+                $items[$i] = [Activator]::CreateInstance($candidate, @($kinds[$i], [Drawing.Rectangle]::new(20, 40 * $i, 180, 30)))
+            }
+            $review.Display($items)
+            $hint = Get-LauncherField $review 'status'
+            $apply = Get-LauncherField $review 'apply'
+            Assert-LauncherUI ($hint.Height -ge $hint.GetPreferredSize([Drawing.Size]::new($hint.Width, 0)).Height -and
+                $hint.Right -le $apply.Left -and $apply.Right -le $review.CancelButton.Left -and
+                $review.CancelButton.Right -le $review.ClientSize.Width -and $apply.Enabled) '特大字号下隐私预览完整显示核对提示和操作'
+        }
+        finally { $review.Dispose() }
     }
     finally {
         if ($document) { $document.Dispose() }

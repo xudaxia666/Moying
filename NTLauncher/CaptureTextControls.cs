@@ -137,7 +137,9 @@ internal sealed partial class CaptureTextForm
             int header = Px(56), pad = Px(18), y = Px(10), h = Px(36);
             title.Text = heading;
             title.SetBounds(pad, y, title.PreferredWidth + Px(4), h);
-            int width = Px(content is CapturePreview ? 125 : 83);
+            // 缩放和语言选择都显示四字选项，预览栏还要为长图的五位数尺寸留出空间。
+            int menuWidth = Px(106);
+            int width = content is CapturePreview ? menuWidth : Px(83);
             trailing.SetBounds(Width - Px(10) - width, y, width, h);
             int right = trailing.Left;
             if (copy != null)
@@ -148,7 +150,7 @@ internal sealed partial class CaptureTextForm
             Detail.Visible = language == null;
             if (language != null)
             {
-                language.SetBounds(title.Right, y, Math.Min(Px(106), right - title.Right), h);
+                language.SetBounds(title.Right, y, Math.Min(menuWidth, right - title.Right), h);
             }
             else
             {

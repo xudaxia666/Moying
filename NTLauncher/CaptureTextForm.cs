@@ -50,8 +50,8 @@ internal sealed partial class CaptureTextForm : Form
         // 大字号下给双栏标题、语言选择和复制/导出按钮留出空间。
         int minWidth = 690 + Math.Max(0, (int)uiFontSize - (int)UiFontSize.Standard) * 16;
         MinimumSize = new Size(Math.Min(area.Width, LogicalToDeviceUnits(minWidth)), Math.Min(area.Height, LogicalToDeviceUnits(445)));
-        Size = translateOnOpen ? MinimumSize :
-            new Size(Math.Min(LogicalToDeviceUnits(1120), area.Width - 16), Math.Min(LogicalToDeviceUnits(730), area.Height - 16));
+        // 两个入口只决定首个页签，切换视图时保留用户调整后的窗口大小。
+        Size = MinimumSize;
 
         preview = new CapturePreview(selection) { AccessibleName = "选区预览" };
         imagePane = new TextPane(fonts, "选区预览", preview, zoom);
@@ -113,7 +113,7 @@ internal sealed partial class CaptureTextForm : Form
         translate.SetBounds(extract.Right + Px(4), extract.Top, extract.Width, extract.Height);
         primary.SetBounds(width - pad - Px(124), Px(12), Px(124), Px(40));
         recognize.SetBounds(primary.Left - Px(126), primary.Top, Px(115), primary.Height);
-        int top = header.Bottom + pad, bottom = height - Px(translationView ? 56 : 45);
+        int top = header.Bottom + pad, bottom = height - Px(56);
         int half = (width - pad * 3) / 2;
         var left = new Rectangle(pad, top, half, bottom - top);
         var right = new Rectangle(left.Right + pad, top, width - left.Right - 2 * pad, bottom - top);
@@ -124,7 +124,8 @@ internal sealed partial class CaptureTextForm : Form
         originalPane.Arrange(translationView ? "原文" : "识别结果", translationView ? from : null, export, translationView ? copy : null);
         resultPane.Arrange("译文", to, exportResult);
         hint.Bounds = result.Bounds;
-        ocrLabel.SetBounds(width - pad - Px(205), bottom, Px(205), height - bottom);
+        int ocrWidth = Math.Max(Px(205), ocrLabel.PreferredWidth);
+        ocrLabel.SetBounds(width - pad - ocrWidth, bottom, ocrWidth, height - bottom);
         settings.SetBounds(width - pad - Px(82), bottom + Px(9), Px(82), Px(38));
         int engineWidth = Math.Max(Px(182), TextRenderer.MeasureText(engine.Text, engine.Font).Width + Px(12));
         engine.SetBounds((Offline ? width - pad : settings.Left - Px(6)) - engineWidth, settings.Top, engineWidth, settings.Height);

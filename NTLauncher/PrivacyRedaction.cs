@@ -129,25 +129,43 @@ internal static class PrivacyRedaction
 
         public ReviewForm(Bitmap image, Font font)
         {
+            SuspendLayout();
             Text = AppIdentity.Caption("隐私遮盖预览");
             Font = font;
+            // 窗体和底栏统一按 96 DPI 布局，避免高缩放下只有文字放大，挤掉核对提示。
+            AutoScaleDimensions = new SizeF(96, 96);
+            AutoScaleMode = AutoScaleMode.Dpi;
             StartPosition = FormStartPosition.CenterParent;
             ClientSize = new Size(710, 465);
             MinimumSize = new Size(490, 290);
             ShowInTaskbar = false;
             preview = new PictureBox { Dock = DockStyle.Fill, Image = image, SizeMode = PictureBoxSizeMode.Zoom, BackColor = Color.FromArgb(39, 42, 49), AccessibleName = "候选区域预览" };
             preview.Paint += PaintBoxes;
-            status = new Label { Dock = DockStyle.Fill, Text = "正在本机查找手机号、邮箱和身份证样式…", AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft };
-            apply = new Button { Text = "确认遮盖", AutoSize = true, Enabled = false, DialogResult = DialogResult.OK };
-            var cancel = new Button { Text = "取消", AutoSize = true, DialogResult = DialogResult.Cancel };
-            var buttons = new FlowLayoutPanel { Dock = DockStyle.Right, AutoSize = true, WrapContents = false };
-            buttons.Controls.AddRange(new Control[] { apply, cancel });
-            var footer = new Panel { Dock = DockStyle.Bottom, Height = Math.Max(61, Font.Height * 2 + 15), Padding = new Padding(10, 10, 8, 5) };
-            footer.Controls.Add(status);
-            footer.Controls.Add(buttons);
+            status = new Label { Dock = DockStyle.Fill, AutoSize = true, Text = "正在本机查找手机号、邮箱和身份证样式…", AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft };
+            Button ActionButton(string text, DialogResult result) => new()
+            {
+                Text = text, DialogResult = result, Anchor = AnchorStyles.Right, MinimumSize = new Size(75, 30),
+                AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink
+            };
+            apply = ActionButton("确认遮盖", DialogResult.OK);
+            apply.Enabled = false;
+            var cancel = ActionButton("取消", DialogResult.Cancel);
+            // 窗口收窄时由核对提示撑高底栏，两个操作始终保留在右侧。
+            var footer = new TableLayoutPanel
+            {
+                Dock = DockStyle.Bottom, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                MinimumSize = new Size(0, 61), Padding = new Padding(10, 6, 8, 6), ColumnCount = 3, RowCount = 1
+            };
+            footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            footer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            footer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            footer.Controls.AddRange([status, apply, cancel]);
             Controls.Add(preview);
             Controls.Add(footer);
             CancelButton = cancel;
+            ResumeLayout(true);
+            var area = Screen.FromPoint(MousePosition).WorkingArea;
+            Size = new Size(Math.Min(Width, area.Width), Math.Min(Height, area.Height));
         }
         public void Display(IReadOnlyList<Candidate> found)
         {
