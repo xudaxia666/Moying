@@ -541,7 +541,7 @@ internal static partial class LongScreenshot
                     await action();
                 }
             }
-            catch (Exception ex) { Tell(errorPrefix + ex.GetBaseException().Message, 3000); }
+            catch (Exception ex) { if (!disposing) { Tell(errorPrefix + ex.GetBaseException().Message, 3000); } }
             finally
             {
                 performingAction = false;
@@ -622,7 +622,7 @@ internal static partial class LongScreenshot
                 return;
             }
             using var image = document.Render();
-            if (ImageFinish.Save(this, image, attachment))
+            if (await ImageFinish.SaveAsync(this, image, attachment))
             {
                 Close();
             }
@@ -654,7 +654,7 @@ internal static partial class LongScreenshot
             {
                 // 写入失败时保留整份拼接和重试入口；系统接管图片成功后再退出。
                 image = document.Render();
-                ImageFinish.Copy(image);
+                if (!await ImageFinish.CopyAsync(this, image)) { return; }
                 Close();
                 completed(image);
                 image = null;

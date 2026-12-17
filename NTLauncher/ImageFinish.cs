@@ -107,20 +107,60 @@ internal static class ImageFinish
         catch { result.Dispose(); throw; }
     }
 
-    public static void Copy(Bitmap image)
+    private static readonly SemaphoreSlim ClipboardQueue = new(1, 1);
+    private static int pending;
+    internal static bool HasPendingOutput => pending != 0;
+
+    // 调用方持有独立快照直至完成。编码在后台执行，剪贴板操作按请求顺序回到原 STA 线程。
+    private static async Task<bool> ExportAsync(Form owner, Func<Task> encode, Action? publish)
+    {
+        if (owner.IsDisposed || owner.Disposing || !owner.Enabled) { return false; }
+        pending++;
+        var turn = publish == null ? null : ClipboardQueue.WaitAsync();
+        try
+        {
+            owner.Enabled = false;
+            await encode();
+            if (turn != null) { await turn; }
+            if (owner.IsDisposed || owner.Disposing) { return false; }
+            publish?.Invoke();
+            return true;
+        }
+        finally
+        {
+            if (turn != null)
+            {
+                // 编码失败也须交还自己的顺序，不能提前释放其他窗口正在使用的剪贴板。
+                await turn;
+                ClipboardQueue.Release();
+            }
+            pending--;
+            if (!owner.IsDisposed && !owner.Disposing) { owner.Enabled = true; }
+        }
+    }
+
+    public static async Task<bool> CopyAsync(Form owner, Bitmap image)
     {
         ArgumentNullException.ThrowIfNull(image);
         using var png = new MemoryStream();
-        image.Save(png, ImageFormat.Png);
+        return await ExportAsync(owner, () => EncodePngAsync(image, png),
+            () => Clipboard.SetDataObject(ImageData(image, png), true, 6, 80));
+    }
+
+    private static Task EncodePngAsync(Bitmap image, Stream stream) =>
+        Task.Run(() => image.Save(stream, ImageFormat.Png));
+
+    private static DataObject ImageData(Bitmap image, MemoryStream png)
+    {
         png.Position = 0;
         var content = new DataObject();
         // 同时提供传统位图和保留 alpha 的 PNG；图像由系统持有，关闭截图或贴图窗口后仍可粘贴。
         content.SetImage(image);
         content.SetData("PNG", false, png);
-        Clipboard.SetDataObject(content, true, 6, 80);
+        return content;
     }
 
-    public static bool Save(IWin32Window owner, Bitmap image, bool copyAttachment)
+    public static async Task<bool> SaveAsync(Form owner, Bitmap image, bool copyAttachment)
     {
         using var dialog = new SaveFileDialog
         {
@@ -137,8 +177,9 @@ internal static class ImageFinish
             return false;
         }
         string destination = Path.GetFullPath(dialog.FileName);
-        SavePng(image, destination);
-        if (copyAttachment)
+        return await ExportAsync(owner, () => SavePngAsync(image, destination), copyAttachment ? CopyAttachment : null);
+
+        void CopyAttachment()
         {
             try
             {
@@ -153,14 +194,19 @@ internal static class ImageFinish
                 throw new IOException($"图片已保存到 {destination}，复制文件附件失败：{ex.GetBaseException().Message}");
             }
         }
-        return true;
     }
 
-    internal static void SavePng(Bitmap image, string destination)
+    internal static Task SavePngAsync(Bitmap image, string destination)
     {
+        // 在对话框确认后立即记录文件版本，避免线程池排队期间的外部更改被覆盖。
         var existing = new FileInfo(destination);
         var previousTime = existing.Exists ? existing.LastWriteTimeUtc : (DateTime?)null;
         long previousSize = existing.Exists ? existing.Length : 0;
+        return Task.Run(() => SavePng(image, existing, previousTime, previousSize));
+    }
+
+    private static void SavePng(Bitmap image, FileInfo existing, DateTime? previousTime, long previousSize)
+    {
         string temporary = Path.Combine(existing.DirectoryName!, ".screenshot-" + Guid.NewGuid().ToString("N") + ".tmp");
         try
         {
@@ -175,7 +221,7 @@ internal static class ImageFinish
             {
                 throw new IOException("保存过程中原文件已变化，请换一个文件名。");
             }
-            File.Move(temporary, destination, previousTime.HasValue);
+            File.Move(temporary, existing.FullName, previousTime.HasValue);
         }
         finally
         {
@@ -212,19 +258,26 @@ internal sealed class PinnedCaptureForm : Form
         ClientSize = new Size(Math.Max(1, (int)(image.Width * scale)), Math.Max(1, (int)(image.Height * scale)));
         Location = new Point(Math.Clamp(MousePosition.X + 10, screen.Left, Math.Max(screen.Left, screen.Right - Width)),
             Math.Clamp(MousePosition.Y + 10, screen.Top, Math.Max(screen.Top, screen.Bottom - Height)));
-        menu.Items.Add("复制图片", null, (_, _) => Run(() => ImageFinish.Copy(image)));
-        menu.Items.Add("另存为…", null, (_, _) => Run(() => ImageFinish.Save(this, image, false)));
+        menu.Items.Add("复制图片", null, (_, _) => Run(false));
+        menu.Items.Add("另存为…", null, (_, _) => Run(true));
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("关闭贴图", null, (_, _) => Close());
         ContextMenuStrip = menu;
     }
-    private void Run(Action action)
+    private async void Run(bool save)
     {
+        if (!Enabled || IsDisposed) { return; }
         try
         {
-            action();
+            // 贴图仍会被 WM_PAINT 读取，后台编码不能和窗体共用同一个 GDI+ 对象。
+            using var snapshot = (Bitmap)image.Clone();
+            if (save) { await ImageFinish.SaveAsync(this, snapshot, false); }
+            else { await ImageFinish.CopyAsync(this, snapshot); }
         }
-        catch (Exception ex) { MessageBox.Show(this, ex.GetBaseException().Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Information); }
+        catch (Exception ex)
+        {
+            if (!IsDisposed) { MessageBox.Show(this, ex.GetBaseException().Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Information); }
+        }
     }
     protected override void OnPaint(PaintEventArgs e)
     {
@@ -276,12 +329,12 @@ internal sealed class PinnedCaptureForm : Form
         }
         if (keyData == (Keys.Control | Keys.C))
         {
-            Run(() => ImageFinish.Copy(image));
+            Run(false);
             return true;
         }
         if (keyData == (Keys.Control | Keys.S))
         {
-            Run(() => ImageFinish.Save(this, image, false));
+            Run(true);
             return true;
         }
         return base.ProcessCmdKey(ref msg, keyData);

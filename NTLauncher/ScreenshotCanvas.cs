@@ -212,8 +212,23 @@ internal sealed class ScreenshotCanvas : Control
 
     private abstract class Gesture : Mark
     {
-        public abstract void Extend(Rectangle pixel);
+        // 返回原图坐标中的变化范围，缩放和边缘留白统一由画布处理。
+        public abstract Rectangle Extend(Rectangle pixel);
         public virtual bool Empty => false;
+
+        protected static Rectangle Segment(Point a, Point b, int pad) =>
+            Rectangle.FromLTRB(Math.Min(a.X, b.X) - pad, Math.Min(a.Y, b.Y) - pad,
+                Math.Max(a.X, b.X) + pad + 1, Math.Max(a.Y, b.Y) + pad + 1);
+
+        protected static void DrawPath(Graphics g, Pen pen, List<Point> points)
+        {
+#if NET9_0_OR_GREATER
+            // 绘制期间只读当前笔迹，避免每次移动都复制增长中的点集。
+            g.DrawLines(pen, System.Runtime.InteropServices.CollectionsMarshal.AsSpan(points));
+#else
+            g.DrawLines(pen, points.ToArray());
+#endif
+        }
     }
 
     private static TextureBrush CreateMosaicTexture()
@@ -246,16 +261,20 @@ internal sealed class ScreenshotCanvas : Control
 
         private static Point Center(Rectangle pixel) => new(pixel.Left + pixel.Width / 2, pixel.Top + pixel.Height / 2);
 
-        public override void Extend(Rectangle pixel)
+        public override Rectangle Extend(Rectangle pixel)
         {
             if (mode == MosaicMode.Rectangle)
             {
                 // 只保留起点到当前端点的范围，反向拖动和缩回都不会留下之前的预览。
+                var previous = area;
                 area = Rectangle.Union(firstPixel, pixel);
-                return;
+                return previous == area ? Rectangle.Empty : Rectangle.Union(previous, area);
             }
             var point = Center(pixel);
-            if (point != points[^1]) { points.Add(point); }
+            var last = points[^1];
+            if (point == last) { return Rectangle.Empty; }
+            points.Add(point);
+            return Segment(last, point, (diameter + 1) / 2);
         }
 
         protected override void Paint(Graphics g)
@@ -289,7 +308,7 @@ internal sealed class ScreenshotCanvas : Control
             {
                 StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round
             };
-            g.DrawLines(pen, points.ToArray());
+            DrawPath(g, pen, points);
         }
     }
 
@@ -308,14 +327,15 @@ internal sealed class ScreenshotCanvas : Control
             _ => false
         };
 
-        public override void Extend(Rectangle pixel)
+        public override Rectangle Extend(Rectangle pixel)
         {
             Point point = pixel.Location, last = Points[^1];
             if (point == last)
             {
-                return;
+                return Rectangle.Empty;
             }
-            if ((Kind is ScreenshotTool.Rectangle or ScreenshotTool.Ellipse or ScreenshotTool.Arrow) && Points.Count > 1)
+            bool shape = Kind is ScreenshotTool.Rectangle or ScreenshotTool.Ellipse or ScreenshotTool.Arrow;
+            if (shape && Points.Count > 1)
             {
                 Points[^1] = point;
             }
@@ -323,6 +343,10 @@ internal sealed class ScreenshotCanvas : Control
             {
                 Points.Add(point);
             }
+            // 可缩回的形状必须擦除旧轮廓，箭头还要覆盖自定义箭头帽。自由笔只改变末端。
+            int pad = Kind == ScreenshotTool.Arrow ? width * 6 : Kind == ScreenshotTool.Highlight ? Math.Max(5, width * 2) : width;
+            return shape ? Rectangle.Union(Segment(Points[0], last, pad), Segment(Points[0], point, pad))
+                : Segment(last, point, pad);
         }
 
         protected override void Paint(Graphics g)
@@ -365,7 +389,7 @@ internal sealed class ScreenshotCanvas : Control
                     pen.StartCap = pen.EndCap = LineCap.Round;
                     if (Points.Count > 1)
                     {
-                        g.DrawLines(pen, Points.ToArray());
+                        DrawPath(g, pen, Points);
                     }
                     else
                     {
@@ -508,6 +532,11 @@ internal sealed class ScreenshotCanvas : Control
 
     private static Bitmap CopyPixels(Bitmap source)
     {
+        // 桌面裁剪和长图已是独立 ARGB 位图。保留各自的 GDI+ 句柄，首次绘制时才分离像素。
+        if (source.PixelFormat == PixelFormat.Format32bppArgb)
+        {
+            return (Bitmap)source.Clone();
+        }
         var copy = new Bitmap(source.Width, source.Height, PixelFormat.Format32bppArgb);
         try
         {
@@ -642,8 +671,16 @@ internal sealed class ScreenshotCanvas : Control
         {
             return;
         }
-        gesture.Extend(ImagePixel(e.Location));
-        Invalidate();
+        var dirty = gesture.Extend(ImagePixel(e.Location));
+        if (dirty.IsEmpty) { return; }
+        var bounds = ImageBounds;
+        float scale = ScaleFactor;
+        // 向外取整并覆盖抗锯齿边缘；预览仍用完整笔迹绘制，避免高亮叠色及马赛克接缝。
+        Invalidate(Rectangle.FromLTRB(
+            (int)Math.Floor(bounds.Left + dirty.Left * scale) - 3,
+            (int)Math.Floor(bounds.Top + dirty.Top * scale) - 3,
+            (int)Math.Ceiling(bounds.Left + dirty.Right * scale) + 3,
+            (int)Math.Ceiling(bounds.Top + dirty.Bottom * scale) + 3));
     }
     protected override void OnMouseLeave(EventArgs e)
     {
@@ -1003,7 +1040,13 @@ internal sealed class ScreenshotCanvas : Control
             if (moving && mark is not (MosaicStroke or RedactionMark)) { continue; }
             mark.Offset = new Point(mark.Offset.X + annotationOffset.X, mark.Offset.Y + annotationOffset.Y);
         }
-        Rebuild();
+        // 新画布已经是原图副本，无需再用原图覆盖一次。空选区和清空后的历史都不必分配写入缓冲。
+        if (history.Count > 0 && history[^1] is not ClearMark)
+        {
+            using var g = Graphics.FromImage(rendered);
+            Replay(g, VisibleWatermark());
+        }
+        Invalidate();
     }
     protected override void Dispose(bool disposing)
     {

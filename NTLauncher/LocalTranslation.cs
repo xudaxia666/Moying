@@ -231,94 +231,98 @@ internal sealed class LocalTranslation
             """;
     }
 
+    private const string SessionArgument = "--session";
+    private const string TranslationFailure = "离线翻译失败，请重试或切换引擎。";
+    // 原生模型占用较大，仅为连续校对保留短暂的复用时间。
+    private static readonly LocalWorker Worker = new(TimeSpan.FromMinutes(2), TimeSpan.FromSeconds(10),
+        "本地翻译超时，请缩短原文后重试。", TranslationFailure, reportError: false);
+
     internal async Task<string> TranslateAsync(string text, bool allowDownload, IProgress<int> progress, CancellationToken token)
     {
+        // 每次都校验文件内容。仅当按推理顺序排列的所有模型、词表和路径相同时，才复用已加载的服务。
         var paths = await EnsureModelsAsync(allowDownload, progress, token).ConfigureAwait(false);
+        var configurations = packs.Select(pack => Configuration(pack, paths)).ToArray();
         progress.Report(-1);
-        // 本地原生推理会占用一至两份模型内存。串行运行，并在长文本的段落间响应取消。
+        // 本地原生推理会占用一至两份模型内存。串行运行，避免不同窗口并发加载大模型。
         await Inference.WaitAsync(token).ConfigureAwait(false);
         var configs = new List<string>();
         try
         {
-            foreach (var pack in packs)
-            {
-                string path = Path.GetTempFileName();
-                configs.Add(path);
-                File.WriteAllText(path, Configuration(pack, paths));
-            }
-            return await RunIsolatedAsync(configs, text, token).ConfigureAwait(false);
+            return await Worker.RunAsync(string.Join('\0', configurations), Start, Encoding.UTF8.GetBytes(text),
+                response => JsonSerializer.Deserialize<string>(response) is { } value && !string.IsNullOrWhiteSpace(value)
+                    ? value : throw new InvalidOperationException(TranslationFailure), token).ConfigureAwait(false);
         }
         finally
         {
             Inference.Release();
             foreach (string path in configs) { File.Delete(path); }
         }
-    }
 
-    private static async Task<string> RunIsolatedAsync(List<string> configs, string text, CancellationToken token)
-    {
-        // 原生推理异常可能直接终止进程。隔离本次翻译，避免连带关闭截图窗口或丢失用户校对的内容。
-        var start = new ProcessStartInfo(AppIdentity.ExecutablePath)
+        ProcessStartInfo Start()
         {
-            UseShellExecute = false, CreateNoWindow = true,
-            RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
-            StandardInputEncoding = new UTF8Encoding(false), StandardOutputEncoding = Encoding.UTF8
-        };
-        start.ArgumentList.Add("--translate-local");
-        foreach (string path in configs) { start.ArgumentList.Add(path); }
-        token.ThrowIfCancellationRequested();
-        using var worker = Process.Start(start) ?? throw new InvalidOperationException("无法启动离线翻译。");
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
-        deadline.CancelAfter(TimeSpan.FromMinutes(2));
-        using var stop = deadline.Token.Register(() =>
-        {
-            try { if (!worker.HasExited) { worker.Kill(); } }
-            catch (InvalidOperationException) when (worker.HasExited) { }
-        });
-        var output = worker.StandardOutput.ReadToEndAsync();
-        var error = worker.StandardError.BaseStream.CopyToAsync(Stream.Null);
-        try
-        {
-            await worker.StandardInput.WriteAsync(text).ConfigureAwait(false);
-            worker.StandardInput.Close();
+            // 原生推理崩溃不能连带关闭截图窗口。只在首次加载或切换模型时生成独立进程的临时配置。
+            var start = new ProcessStartInfo(AppIdentity.ExecutablePath);
+            start.ArgumentList.Add("--translate-local");
+            start.ArgumentList.Add(SessionArgument);
+            foreach (var configuration in configurations)
+            {
+                string path = Path.GetTempFileName();
+                configs.Add(path);
+                File.WriteAllText(path, configuration);
+                start.ArgumentList.Add(path);
+            }
+            return start;
         }
-        catch (IOException) { /* 进程提前退出时按退出码处理，不使用残缺的译文。 */ }
-        await worker.WaitForExitAsync().ConfigureAwait(false);
-        await Task.WhenAll(output, error).ConfigureAwait(false);
-        token.ThrowIfCancellationRequested();
-        if (deadline.IsCancellationRequested) { throw new TimeoutException("本地翻译超时，请缩短原文后重试。"); }
-        if (worker.ExitCode != 0 || string.IsNullOrWhiteSpace(output.Result))
-        {
-            throw new InvalidOperationException("离线翻译失败，请重试或切换引擎。");
-        }
-        return output.Result;
     }
 
     internal static int RunWorker(string[] configs)
     {
         try
         {
-            using var input = new StreamReader(Console.OpenStandardInput(), Encoding.UTF8);
-            using var output = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false));
+            bool session = configs[0] == SessionArgument;
+            if (session) { configs = configs[1..]; }
             using var service = configs.Length == 1 ? new BlockingService(configs[0]) : new BlockingService(configs[0], configs[1]);
-            var lines = input.ReadToEnd().ReplaceLineEndings("\n").Split('\n');
-            var translations = new Dictionary<string, string>();
-            // 截图里的标题、表格和段落不能合并为一句。按行翻译并复用重复行，避免大批量原生推理崩溃。
-            for (int index = 0; index < lines.Length; index++)
+            using var output = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false));
+            if (!session)
             {
-                string line = lines[index];
-                if (string.IsNullOrWhiteSpace(line)) { continue; }
-                if (!translations.TryGetValue(line, out string? translated))
-                {
-                    translated = service.Translate(line);
-                    if (string.IsNullOrWhiteSpace(translated)) { return 1; }
-                    translations[line] = translated;
-                }
-                lines[index] = translated;
+                // 保留原先的单次标准输入入口。
+                using var input = new StreamReader(Console.OpenStandardInput(), Encoding.UTF8);
+                output.Write(TranslateLines(service, input.ReadToEnd()));
+                return 0;
             }
-            output.Write(string.Join(Environment.NewLine, lines));
-            return 0;
+            using var pipe = new BinaryReader(Console.OpenStandardInput());
+            while (true)
+            {
+                int length;
+                try { length = pipe.ReadInt32(); }
+                catch (EndOfStreamException) { return 0; }
+                byte[] bytes = pipe.ReadBytes(length);
+                if (bytes.Length != length) { return 1; }
+                string result = TranslateLines(service, Encoding.UTF8.GetString(bytes));
+                output.WriteLine(JsonSerializer.Serialize(result));
+                output.Flush();
+            }
         }
         catch (Exception) { return 1; }
+    }
+
+    private static string TranslateLines(BlockingService service, string text)
+    {
+        var lines = text.ReplaceLineEndings("\n").Split('\n');
+        var translations = new Dictionary<string, string>();
+        // 截图里的标题、表格和段落不能合并为一句。仅在本次请求中复用重复行，不缓存上一次的原文。
+        for (int index = 0; index < lines.Length; index++)
+        {
+            string line = lines[index];
+            if (string.IsNullOrWhiteSpace(line)) { continue; }
+            if (!translations.TryGetValue(line, out string? translated))
+            {
+                translated = service.Translate(line);
+                if (string.IsNullOrWhiteSpace(translated)) { throw new InvalidDataException(TranslationFailure); }
+                translations[line] = translated;
+            }
+            lines[index] = translated;
+        }
+        return string.Join(Environment.NewLine, lines);
     }
 }

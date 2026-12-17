@@ -613,6 +613,12 @@ internal sealed partial class Form1 : Form
     }
     private void ExitLauncher()
     {
+        // 按用户确认的路径落盘或交给剪贴板后再允许退出，避免后台编码被进程退出打断。
+        if (ImageFinish.HasPendingOutput)
+        {
+            MessageBox.Show("请等待图片复制或保存完成。", "退出" + AppIdentity.Name);
+            return;
+        }
         if (longEditor is { IsDisposed: false })
         {
             longEditor.Activate();

@@ -14,7 +14,8 @@ internal static class LocalOcr
     private const string Recognizer = """
         $ErrorActionPreference = 'Stop'
         [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
-        try {
+        $pipe = [System.IO.BinaryReader]::new([Console]::OpenStandardInput())
+        function Read-Image([System.IO.MemoryStream]$png) {
             Add-Type -AssemblyName System.Runtime.WindowsRuntime
             $engineType = [Windows.Media.Ocr.OcrEngine, Windows.Foundation, ContentType=WindowsRuntime]
             $decoderType = [Windows.Graphics.Imaging.BitmapDecoder, Windows.Graphics.Imaging, ContentType=WindowsRuntime]
@@ -39,9 +40,6 @@ internal static class LocalOcr
             if (!$engine) { $engine = $engineType::TryCreateFromUserProfileLanguages() }
             if (!$engine) { $engine = $engineType::TryCreateFromLanguage($languages[0]) }
             if (!$engine) { throw 'Windows 未能初始化本机 OCR 语言包。' }
-            $png = New-Object System.IO.MemoryStream
-            [Console]::OpenStandardInput().CopyTo($png)
-            $png.Position = 0
             $random = [System.IO.WindowsRuntimeStreamExtensions]::AsRandomAccessStream($png)
             $decoder = Wait-Operation ($decoderType::CreateAsync($random)) $decoderType
             $limit = [double]$engineType::MaxImageDimension
@@ -127,9 +125,25 @@ internal static class LocalOcr
                 Width=$width; Height=$height; Angle=[double]$result.TextAngle; Lines=$lines
             }))
         }
-        catch {
-            [Console]::Error.WriteLine($_.Exception.GetBaseException().Message)
-            exit 1
+        while ($true) {
+            try { $length = $pipe.ReadInt32() }
+            catch [System.IO.EndOfStreamException] { break }
+            try {
+                $bytes = $pipe.ReadBytes($length)
+                if ($bytes.Length -ne $length) { throw '截图数据未接收完整。' }
+                $png = [System.IO.MemoryStream]::new($bytes, $false)
+                # 每次调用都有独立作用域，不保留上次的图片、词框和复核结果。
+                Read-Image $png
+                [Console]::Out.Flush()
+            }
+            catch {
+                [Console]::Error.WriteLine($_.Exception.GetBaseException().Message)
+                exit 1
+            }
+            finally {
+                if ($png) { $png.Dispose(); $png = $null }
+                if ($bytes) { [Array]::Clear($bytes, 0, $bytes.Length); $bytes = $null }
+            }
         }
         """;
 
@@ -244,90 +258,33 @@ internal static class LocalOcr
             .ToArray()).ToArray();
     }
 
+    private static readonly LocalWorker Worker = new(TimeSpan.FromSeconds(45), TimeSpan.FromSeconds(30),
+        "本地文字识别超时，请缩小选区后重试。", "Windows 本地文字识别失败。", reportError: true);
+
     private static async Task<Geometry> RunAsync(Bitmap image, CancellationToken cancellationToken, bool reviewEnglish)
     {
         ArgumentNullException.ThrowIfNull(image);
         using var png = await Task.Run(() => Encode(image), cancellationToken).ConfigureAwait(false);
-        cancellationToken.ThrowIfCancellationRequested();
-        var start = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe"))
-        {
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            RedirectStandardInput = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            StandardOutputEncoding = Encoding.UTF8,
-            StandardErrorEncoding = Encoding.UTF8
-        };
         // 只传固定模式标记。隐私遮盖直接沿用首轮词框，不复核也不改变坐标。
-        string command = (reviewEnglish ? "$reviewEnglish = $true\n" : "$reviewEnglish = $false\n") + Recognizer;
-        foreach (var argument in new[] { "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", command })
+        string mode = reviewEnglish ? "$reviewEnglish = $true\n" : "$reviewEnglish = $false\n";
+        ProcessStartInfo Start()
         {
-            start.ArgumentList.Add(argument);
+            var start = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe"));
+            foreach (var argument in new[] { "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", mode + Recognizer })
+            {
+                start.ArgumentList.Add(argument);
+            }
+            return start;
         }
-        using var worker = Process.Start(start) ?? throw new InvalidOperationException("无法启动 Windows 本地文字识别。");
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        deadline.CancelAfter(TimeSpan.FromSeconds(45));
-        // 匿名管道写入也可能被尚未读取 stdin 的子进程阻塞，取消时主动终止本次工作进程。
-        using var stop = deadline.Token.Register(() => Stop(worker));
-        var output = worker.StandardOutput.ReadToEndAsync();
-        var error = worker.StandardError.ReadToEndAsync();
-        try
+        return await Worker.RunAsync(mode, Start, png.GetBuffer().AsMemory(0, (int)png.Length), text =>
         {
-            try
-            {
-                await png.CopyToAsync(worker.StandardInput.BaseStream, deadline.Token).ConfigureAwait(false);
-            }
-            catch (IOException)
-            {
-                // 语言包或系统组件初始化失败时，子进程可能先关闭输入管道。保留它的具体错误。
-            }
-            finally
-            {
-                try
-                {
-                    worker.StandardInput.Close();
-                }
-                catch (IOException) when (worker.HasExited) { }
-            }
-            await worker.WaitForExitAsync(deadline.Token).ConfigureAwait(false);
-            deadline.Token.ThrowIfCancellationRequested();
-            var text = (await output.ConfigureAwait(false)).Trim();
-            var detail = (await error.ConfigureAwait(false)).Trim();
-            if (worker.ExitCode != 0)
-            {
-                throw new InvalidOperationException(string.IsNullOrEmpty(detail) ? "Windows 本地文字识别失败。" : detail);
-            }
             var geometry = JsonSerializer.Deserialize<Geometry>(text);
             if (geometry is not { Width: > 0, Height: > 0, Lines: not null } || !double.IsFinite(geometry.Angle))
             {
                 throw new InvalidDataException("Windows OCR 未提供有效的文字位置。");
             }
             return geometry;
-        }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-        {
-            throw new TimeoutException("本地文字识别超时，请缩小选区后重试。");
-        }
-        finally
-        {
-            Stop(worker);
-            await worker.WaitForExitAsync().ConfigureAwait(false);
-            await Task.WhenAll(output, error).ConfigureAwait(false);
-        }
-    }
-
-    private static void Stop(Process worker)
-    {
-        if (worker.HasExited)
-        {
-            return;
-        }
-        try
-        {
-            worker.Kill();
-        }
-        catch (InvalidOperationException) when (worker.HasExited) { }
+        }, cancellationToken).ConfigureAwait(false);
     }
 
     private static MemoryStream Encode(Bitmap image)

@@ -302,10 +302,10 @@ internal sealed partial class RecordingAreaForm
             return;
         }
         range = r;
-        using var crop = FrozenDesktop.Clone(r, PixelFormat.Format32bppArgb);
         if (Mode == CaptureMode.Long)
         {
-            output = new Bitmap(crop);
+            // 首帧随窗口交给长截图，直接移交独立裁剪结果。
+            output = FrozenDesktop.Clone(r, PixelFormat.Format32bppArgb);
             ExitWith(ImageAction.Long);
             return;
         }
@@ -313,6 +313,7 @@ internal sealed partial class RecordingAreaForm
         {
             return;
         }
+        using var crop = FrozenDesktop.Clone(r, PixelFormat.Format32bppArgb);
         AttachCanvas(crop, this, r);
         BindDrag(editing!, 0, 0);
         Use(ScreenshotTool.Select, false);
@@ -544,9 +545,9 @@ internal sealed partial class RecordingAreaForm
         using var p = new Pen(Color.DodgerBlue, ScalePx(1));
         g.DrawRectangle(p, range.Left - 1, range.Top - 1, range.Width + 1, range.Height + 1);
     }
-    private void RunImageAction(ImageAction action)
+    private async void RunImageAction(ImageAction action)
     {
-        if (editing == null)
+        if (editing == null || !Enabled)
         {
             return;
         }
@@ -562,14 +563,14 @@ internal sealed partial class RecordingAreaForm
             }
             if (action == ImageAction.Save || action == ImageAction.ShareFile)
             {
-                if (!ImageFinish.Save(this, image, action == ImageAction.ShareFile))
+                if (!await ImageFinish.SaveAsync(this, image, action == ImageAction.ShareFile))
                 {
                     return;
                 }
             }
             else if (action == ImageAction.Copy)
             {
-                ImageFinish.Copy(image);
+                if (!await ImageFinish.CopyAsync(this, image)) { return; }
             }
             else
             {
@@ -585,7 +586,10 @@ internal sealed partial class RecordingAreaForm
             }
             ExitWith(action);
         }
-        catch (Exception ex) { MessageBox.Show(this, ex.GetBaseException().Message, "截图", MessageBoxButtons.OK, MessageBoxIcon.Information); }
+        catch (Exception ex)
+        {
+            if (!IsDisposed) { MessageBox.Show(this, ex.GetBaseException().Message, "截图", MessageBoxButtons.OK, MessageBoxIcon.Information); }
+        }
         finally { image?.Dispose(); }
     }
     private void ExitWith(ImageAction action)

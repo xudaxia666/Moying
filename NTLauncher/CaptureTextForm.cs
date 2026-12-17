@@ -35,7 +35,7 @@ internal sealed partial class CaptureTextForm : Form
 
     public CaptureTextForm(Bitmap image, bool translateOnOpen, UiFontSize uiFontSize = UiFontSize.Standard)
     {
-        selection = new Bitmap(image);
+        selection = (Bitmap)image.Clone();
         translationView = translateOnOpen;
         AutoScaleMode = AutoScaleMode.None;
         DoubleBuffered = true;
@@ -329,7 +329,8 @@ internal sealed partial class CaptureTextForm : Form
         Feedback("正在用 Windows 识别选区…");
         try
         {
-            using var snapshot = new Bitmap(selection);
+            // 识别和预览不能并发读同一个 GDI+ 句柄。只读克隆也能在关窗后独立完成取消。
+            using var snapshot = (Bitmap)selection.Clone();
             string text = await LocalOcr.RecognizeAsync(snapshot, job.Token);
             if (!Current(job)) { return; }
             filling = true;
