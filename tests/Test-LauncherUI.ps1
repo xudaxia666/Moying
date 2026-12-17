@@ -1,7 +1,8 @@
 #requires -Version 7.4
 param(
     [Parameter(Mandatory)][string]$ProgramDirectory,
-    [switch]$CheckCapture
+    [switch]$CheckCapture,
+    [ValidateSet('Extract','Translate')][string]$FirstTextWindow
 )
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms
@@ -25,6 +26,36 @@ function Assert-LauncherUI([bool]$condition, [string]$description) {
     if (!$condition) { throw "未通过 $description" }
     Write-Output "通过 $description"
 }
+
+if ($FirstTextWindow) {
+    # 隐藏启动时 WinForms 的 Visible 仍可能为真，必须核对原生窗口。
+    Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class TextWindowTest {
+    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr window);
+}
+'@
+    $sample = [Drawing.Bitmap]::new(80, 40)
+    $fontSize = [Enum]::Parse($assembly.GetType('NTLauncher.UiFontSize'), 'Standard')
+    try {
+        foreach ($attempt in 1,2) {
+            $form = [Activator]::CreateInstance($assembly.GetType('NTLauncher.CaptureTextForm'),
+                @($sample, ($FirstTextWindow -eq 'Translate'), $fontSize))
+            try {
+                # 仅透明化。关闭 ShowInTaskbar 会改变窗口创建顺序，旧版也会误通过。
+                $form.Opacity = 0
+                $form.Show()
+                # 在消息循环分发 Shown 并发起 OCR 前检查，避免识别速度影响断言。
+                Assert-LauncherUI ($form.Visible -and [TextWindowTest]::IsWindowVisible($form.Handle)) "隐藏启动 $FirstTextWindow 第 $attempt 次显示"
+            }
+            finally { $form.Dispose() }
+        }
+    }
+    finally { $sample.Dispose() }
+    return
+}
+
 function Set-LauncherKey($control, [System.Windows.Forms.Keys]$chord) {
     $message = [System.Windows.Forms.Message]::new()
     [void]$control.GetType().GetMethod('ProcessCmdKey', $flags).Invoke($control, @($message, $chord))
@@ -270,6 +301,22 @@ Preserve=hello
     Assert-TitleBarPaint $header '恢复后展开快捷键'
     (Get-LauncherField $header 'back').PerformClick()
     if ($CheckCapture) {
+        # Windows 的启动显示指令只影响首次显示。两个入口分别用新进程验证。
+        foreach ($action in 'Extract','Translate') {
+            $start = [Diagnostics.ProcessStartInfo]::new([Environment]::ProcessPath)
+            $start.UseShellExecute = $false
+            $start.CreateNoWindow = $true
+            $start.WindowStyle = 'Hidden'
+            foreach ($item in @('-NoProfile','-NonInteractive','-STA','-File',$PSCommandPath,
+                '-ProgramDirectory',(Split-Path $binary),'-FirstTextWindow',$action)) {
+                $start.ArgumentList.Add($item)
+            }
+            $child = [Diagnostics.Process]::Start($start)
+            try {
+                Assert-LauncherUI ($child.WaitForExit(15000) -and $child.ExitCode -eq 0) "隐藏启动 $action 首次和再次显示"
+            }
+            finally { $child.Dispose() }
+        }
         # 仅验证进入和取消，选区内容不写入剪贴板或文件，不开始录制。
         foreach ($pair in @(@('shotTile','Screenshot'), @('recordTile','Recording'))) {
             (Get-LauncherField $window $pair[0]).PerformClick()

@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+
 namespace NTLauncher;
 
 internal sealed partial class CaptureTextForm : Form
@@ -102,6 +104,21 @@ internal sealed partial class CaptureTextForm : Form
         ShowView();
         Shown += async (_, _) => await RecognizeAsync();
     }
+
+    protected override void SetVisibleCore(bool value)
+    {
+        base.SetVisibleCore(value);
+        // 隐藏启动时，Windows 可能隐藏首次打开的取字或翻译窗口，但 WinForms 仍会触发 Shown。
+        // 只补显同一个窗口，避免重新建窗或再次启动识别。
+        if (value && Visible && IsHandleCreated && !IsWindowVisible(Handle))
+        {
+            const int SW_SHOW = 5;
+            ShowWindow(Handle, SW_SHOW);
+        }
+    }
+
+    [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr handle);
+    [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr handle, int command);
 
     private void Arrange()
     {
