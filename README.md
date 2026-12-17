@@ -4,7 +4,7 @@
 
 墨影（Moying）是 Windows x64 独立截图和录屏工具，支持截图、标注、滚动长截图、文字识别、翻译和录屏。构建与运行均无需安装 QQ 或携带 QQ 截图组件。录屏使用 ScreenRecorderLib 7.0.1 和 Windows Media Foundation 生成 H.264 MP4。[上游启动器](https://github.com/acomma/QQScreenShotLauncher/tree/1.0.3) · [录制交互参考](https://github.com/webadderallorg/Recordly/blob/main/README.zh-CN.md)
 
-**[下载墨影 1.0.1 安装包](https://github.com/xudaxia666/Moying/releases/download/v1.0.1/Moying-1.0.1-win-x64-Setup.exe)** · [版本说明及 SHA-256](https://github.com/xudaxia666/Moying/releases/tag/v1.0.1) · [界面署名许可](LICENSE)
+**[下载墨影 1.0.2 安装包](https://github.com/xudaxia666/Moying/releases/download/v1.0.2/Moying-1.0.2-win-x64-Setup.exe)** · [版本说明及 SHA-256](https://github.com/xudaxia666/Moying/releases/tag/v1.0.2) · [性能实测对比](docs/performance-2026-12-17.md) · [界面署名许可](LICENSE)
 
 <p>
   <img src="docs/images/launcher-home.png" width="43%" alt="墨影主窗口，屏幕截图、屏幕录制与录屏目录" />
@@ -15,7 +15,7 @@
 
 安装包适用于 Windows 10 / 11 x64，已包含 .NET 10 桌面运行时。安装程序会检查 [Microsoft Visual C++ x64 运行库](https://aka.ms/vs/17/release/vc_redist.x64.exe)。Windows N/KN 版还需安装媒体功能包才能录屏。安装后从开始菜单打开「墨影」。
 
-升级前从系统托盘退出旧版本，再安装到原目录。安装程序会保留已有配置和离线模型。卸载时会保留配置、备份、模型和录制文件。安装包未签名，可在 PowerShell 中用 `Get-FileHash .\Moying-1.0.1-win-x64-Setup.exe -Algorithm SHA256` 与发布页附带的校验文件核对。
+升级前从系统托盘退出旧版本，再安装到原目录。安装程序会保留已有配置和离线模型。卸载时会保留配置、备份、模型和录制文件。安装包未签名，可在 PowerShell 中用 `Get-FileHash .\Moying-1.0.2-win-x64-Setup.exe -Algorithm SHA256` 与发布页附带的校验文件核对。
 
 双击 `Moying.exe` 或单击托盘图标打开墨影。同一 Windows 用户在同一登录会话中共享一个托盘实例。再次双击其他目录里的墨影会调出已运行的实例，重复以 `--tray` 启动会静默退出。通用设置中可以选择让托盘单击直接截图。
 

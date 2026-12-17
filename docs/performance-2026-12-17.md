@@ -53,7 +53,7 @@ dotnet publish tests/Performance/Performance.csproj -c Release -r win-x64 --self
 .\artifacts\perf-runner\Performance.exe .\artifacts\after --check --ocr --translate --idle
 ~~~
 
-本次 `Moying.dll` 的 SHA-256 如下。
+下表记录性能测试时的 `Moying.dll` 摘要。优化代码收录于 [`10fd932`](https://github.com/xudaxia666/Moying/commit/10fd93204286ea5031e06b99bcb97b17b605b77d)，随后更新了版本号。请用 [v1.0.2 发布页](https://github.com/xudaxia666/Moying/releases/tag/v1.0.2) 随附的 SHA-256 文件校验安装包。
 
 | 构建 | SHA-256 |
 | --- | --- |
