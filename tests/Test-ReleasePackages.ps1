@@ -16,7 +16,7 @@ foreach ($path in $setup, $zip) {
 }
 if ((Get-Item -LiteralPath $setup).VersionInfo.ProductVersion -ne $version) { throw '安装器版本不符' }
 
-$temp = (Resolve-Path -LiteralPath ([IO.Path]::GetTempPath())).Path
+$temp = [IO.Path]::TrimEndingDirectorySeparator((Resolve-Path -LiteralPath ([IO.Path]::GetTempPath())).Path)
 $work = Join-Path $temp ('Moying-pack-check-' + [Guid]::NewGuid().ToString('N'))
 $installer = Join-Path $work 'installer'
 $portable = Join-Path $work 'portable'
@@ -69,8 +69,12 @@ try {
     Get-FileHash -LiteralPath $setup,$zip,$dll,(Join-Path $app 'moying_search.dll') | Format-List Path,Hash
 }
 finally {
-    if ((Resolve-Path -LiteralPath $work).Path -eq $work -and [IO.Path]::GetDirectoryName($work) -eq $temp -and
-        !(Get-Item -LiteralPath $work).Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)) {
-        Remove-Item -LiteralPath $work -Recurse -Force
+    $actual = (Resolve-Path -LiteralPath $work).Path
+    if ($actual -ne $work -or [IO.Path]::GetDirectoryName($actual) -ne $temp -or
+        (Get-Item -LiteralPath $actual).Attributes.HasFlag([IO.FileAttributes]::ReparsePoint) -or
+        (Get-ChildItem -LiteralPath $actual -Recurse -Force -Attributes ReparsePoint)) {
+        throw "清理前核对临时目录失败 $work"
     }
+    Remove-Item -LiteralPath $actual -Recurse -Force
+    if (Test-Path -LiteralPath $actual) { throw "解包临时目录未清理 $actual" }
 }
