@@ -56,6 +56,29 @@ public static class TextWindowTest {
     return
 }
 
+# 只向临时窗体投递鼠标和键盘消息，避免直接 Focus 或调用录键方法掩盖点击后丢焦点的问题。
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class ShortcutInputTest {
+    [DllImport("user32.dll")] public static extern IntPtr GetFocus();
+    [DllImport("user32.dll", EntryPoint="SendMessageW")] public static extern IntPtr SendMessage(IntPtr hwnd, int msg, IntPtr w, IntPtr l);
+    [DllImport("user32.dll", EntryPoint="PostMessageW")] public static extern bool PostMessage(IntPtr hwnd, int msg, IntPtr w, IntPtr l);
+}
+'@
+function Select-ShortcutEditor($editor) {
+    $point = (($editor.Height -shr 1) -shl 16) -bor 20
+    [void][ShortcutInputTest]::SendMessage($editor.Handle, 0x201, 1, $point)
+    [void][ShortcutInputTest]::SendMessage($editor.Handle, 0x202, 0, $point)
+    [Windows.Forms.Application]::DoEvents()
+    Assert-LauncherUI ($settings.ActiveEditor -eq $editor -and [ShortcutInputTest]::GetFocus() -eq $editor.Handle) "点击后聚焦 $($editor.AccessibleName)"
+}
+function Send-ShortcutKey($editor, [Windows.Forms.Keys]$key) {
+    $focus = [ShortcutInputTest]::GetFocus()
+    if ($focus -ne $editor.Handle -or ![ShortcutInputTest]::PostMessage($focus, 0x100, [int]$key, 1) -or
+        ![ShortcutInputTest]::PostMessage($focus, 0x101, [int]$key, 0xc0000001)) { throw '无法向当前键帽投递按键' }
+    [Windows.Forms.Application]::DoEvents()
+}
 function Set-LauncherKey($control, [System.Windows.Forms.Keys]$chord) {
     $message = [System.Windows.Forms.Message]::new()
     [void]$control.GetType().GetMethod('ProcessCmdKey', $flags).Invoke($control, @($message, $chord))
@@ -148,9 +171,9 @@ Preserve=hello
     $enable.Checked = $false
     Assert-LauncherUI (!$autoAdmin.Enabled -and $autoAdmin.Checked -and !$file.Read().AutoElevateScreenshotHotKey) '暂停全局快捷键保留授权草稿，不提前落盘'
     Assert-LauncherUI ($larger -gt $normal -and $shot.Font.SizeInPoints -gt $larger -and $extra.Right -le $sizes.Width) '大号和特大逐档放大'
-    [void]$shot.Focus()
-    Set-LauncherKey $shot 'Back'
-    Assert-LauncherUI ($settings.ActiveEditor -eq $shot -and $shot.Text -eq '') '键帽焦点与清除'
+    Select-ShortcutEditor $shot
+    Send-ShortcutKey $shot 'Back'
+    Assert-LauncherUI ($shot.Text -eq '' -and (Get-FileHash $ini).Hash -eq $before) 'Backspace 清除截图键草稿，不提前落盘'
     Set-LauncherKey $shot 'Control, Alt, S'
     $save.PerformClick()
     Assert-LauncherUI ($status.Text -like '*相同*' -and (Get-FileHash $ini).Hash -eq $before) '拦截重复组合键'
@@ -340,6 +363,20 @@ Preserve=hello
     $window.Show()
     (Get-LauncherField $window 'settingsTab').PerformClick()
     Assert-LauncherUI ([int]$settings.PreviewFontSize -eq 18 -and $window.Font.SizeInPoints -gt $larger) '重建窗口后读回特大字号'
+
+    foreach ($name in 'shot','record','pause','copyColor') {
+        $editor = Get-LauncherField $settings $name
+        Select-ShortcutEditor $editor
+        Send-ShortcutKey $editor 'Back'
+        Assert-LauncherUI ($editor.Text -eq '') "Backspace 清除 $($editor.AccessibleName)"
+        Send-ShortcutKey $editor 'F19'
+        Assert-LauncherUI ($editor.Text -eq 'F19') "重新录入 $($editor.AccessibleName)"
+        Send-ShortcutKey $editor 'Delete'
+    }
+    (Get-LauncherField $settings 'commit').PerformClick()
+    $cleared = $file.Read()
+    Assert-LauncherUI ((Get-LauncherField $settings 'feedback').Text -eq '设置已保存' -and $cleared.ScreenshotKey -eq '' -and
+        $cleared.RecordKey -eq '' -and $cleared.PauseKey -eq '' -and $cleared.Screenshot.CopyColorKey.Empty) '四个快捷键清空后保存并读回空值'
 
     # 模拟打开设置后外部程序修改同一项，失败时保留预览并避免覆盖磁盘版本。
     $edited = [IO.File]::ReadAllText($ini).Replace('UiFontSize=18', 'UiFontSize=16')

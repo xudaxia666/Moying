@@ -46,6 +46,8 @@ internal sealed class ElevatedScreenshotHotKey : IDisposable
         var start = new ProcessStartInfo(AppIdentity.ExecutablePath)
         {
             UseShellExecute = true, Verb = "runas", WorkingDirectory = AppContext.BaseDirectory,
+            // 只隐藏后台热键进程的窗口。是否弹出提权确认由 Windows 的 UAC 策略决定。
+            WindowStyle = ProcessWindowStyle.Hidden,
             ArgumentList = { Argument, name, key.ToString() }
         };
         return ConnectAsync(key, name, start);

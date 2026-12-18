@@ -105,9 +105,24 @@ internal sealed partial class Form1 : Form
         menu.Items.Add("退出" + AppIdentity.Name, null, (_, _) => ExitLauncher());
         tray.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) { if (prefs.TrayClickScreenshot) { TakeScreenshot(); } else { ShowPage(false); } } };
     }
+    protected override void SetVisibleCore(bool value)
+    {
+        // Application.Run 会尝试显示主窗体。托盘启动只创建接收热键的句柄，避免显示后再隐藏造成闪窗。
+        if (value && startInTray && !loaded)
+        {
+            InitializeLauncher();
+            return;
+        }
+        base.SetVisibleCore(value);
+    }
     protected override void OnLoad(EventArgs e)
     {
         base.OnLoad(e);
+        InitializeLauncher();
+    }
+    private void InitializeLauncher()
+    {
+        // 从托盘首次打开窗口仍会触发 Load，不能重复注册热键或再次申请授权。
         if (loaded)
         {
             return;
@@ -117,13 +132,13 @@ internal sealed partial class Form1 : Form
         hotkeyError = string.Join("；", shortcuts.Apply(prefs, () => { }, true));
         RefreshHome();
         LayoutPage(LauncherPage.Home);
+        BeginInvoke(CompleteStartup);
     }
-    protected override void OnShown(EventArgs e)
+    private void CompleteStartup()
     {
-        base.OnShown(e);
-        if (startInTray)
+        if (exiting)
         {
-            Hide();
+            return;
         }
         if (startInTray && prefs.RunTip)
         {

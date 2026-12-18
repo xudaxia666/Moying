@@ -4,7 +4,7 @@
     <OutputType>WinExe</OutputType>
     <AssemblyName>Moying</AssemblyName>
     <Product>墨影</Product>
-    <Version>1.0.2</Version>
+    <Version>1.0.3</Version>
     <Authors>xudaxia666</Authors>
     <Copyright>Copyright © 2026 xudaxia666</Copyright>
     <RepositoryUrl>https://github.com/xudaxia666/Moying</RepositoryUrl>

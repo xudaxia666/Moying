@@ -197,11 +197,21 @@ PauseHotKey=F21
         $startup = [Activator]::CreateInstance($assembly.GetType('NTLauncher.StartupRegistration'),
             @([string](Join-Path $work 'Moying.exe'), $testStartupPath))
         $settings.GetType().GetField('startup', $instance).SetValue($settings, $startup)
+        # 最终隐藏也可能已经闪过主界面，须从启动前记录每一次可见状态。
+        $appearances = [Collections.Generic.List[bool]]::new()
+        $form.add_VisibleChanged({ if ($form.Visible) { $appearances.Add($true) } })
         $form.Show()
         [Windows.Forms.Application]::DoEvents()
         $registry = Get-HotKeyField $form 'shortcuts'
         $menu = Get-HotKeyField $form 'trayAdminShot'
+        if ($silent) {
+            Assert-HotKeyTest ((Wait-HotKeyCondition { $menu.Checked }) -and $form.IsHandleCreated -and
+                !$form.Visible -and !$appearances.Count -and ($requests -join ',') -eq 'F23,F23') '托盘启动不闪现主窗口，隐藏期间完成截图键授权'
+        } else {
+            Assert-HotKeyTest ($form.Visible -and $appearances.Count -eq 1) '普通启动正常显示主窗口'
+        }
         $formType.GetMethod('ShowPage', $instance).Invoke($form, @($true))
+        [Windows.Forms.Application]::DoEvents()
         $admin = Get-HotKeyField $settings 'autoAdminShot'
         $save = Get-HotKeyField $settings 'commit'
         $file = Get-HotKeyField $form 'settingsFile'
@@ -219,8 +229,8 @@ PauseHotKey=F21
             Assert-HotKeyTest (!$registry.Elevated -and $file.Read().AutoElevateScreenshotHotKey -and
                 $requests.Count -eq 1) '托盘临时关闭不改变偏好，重复保存不触发授权'
         } else {
-            Assert-HotKeyTest ($admin.Checked -and (Wait-HotKeyCondition { $menu.Checked }) -and
-                ($requests -join ',') -eq 'F23,F23') '下次托盘启动自动申请已保存的截图键'
+            Assert-HotKeyTest ($form.Visible -and $settings.Visible -and $appearances.Count -eq 1 -and
+                $admin.Checked -and $menu.Checked -and ($requests -join ',') -eq 'F23,F23') '托盘首次打开设置仍保持显示，不重复授权'
             $admin.Checked = $false
             $save.PerformClick()
             Assert-HotKeyTest (!$file.Read().AutoElevateScreenshotHotKey -and !$menu.Checked -and !$registry.Elevated -and

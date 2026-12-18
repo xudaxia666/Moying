@@ -140,6 +140,16 @@ internal sealed class ShortcutEditor : Control
 
     public void CaptureShortcut(Shortcut value) => Text = value.ToString();
 
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        // 自绘键帽点击后可能仍由首页按钮持有焦点。先聚焦，普通按键和已注册的全局键才能录入同一项。
+        if (e.Button == MouseButtons.Left)
+        {
+            Focus();
+        }
+        base.OnMouseDown(e);
+    }
+
     protected override void OnTextChanged(EventArgs e)
     {
         base.OnTextChanged(e);
