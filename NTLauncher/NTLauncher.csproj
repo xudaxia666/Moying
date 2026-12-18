@@ -4,7 +4,7 @@
     <OutputType>WinExe</OutputType>
     <AssemblyName>Moying</AssemblyName>
     <Product>墨影</Product>
-    <Version>1.1.0</Version>
+    <Version>1.2.0</Version>
     <Authors>xudaxia666</Authors>
     <Copyright>Copyright © 2026 xudaxia666</Copyright>
     <RepositoryUrl>https://github.com/xudaxia666/Moying</RepositoryUrl>
@@ -31,6 +31,21 @@
     <!-- 本程序的控件均由代码创建，无窗体设计器序列化。安装版只排除这一项设计器诊断。 -->
     <NoWarn>$(NoWarn);WFO1000</NoWarn>
   </PropertyGroup>
+
+  <!-- 发布、开发和测试都从同一个 Rust crate 生成 DLL。x86 旧开发目标继续使用兼容引擎。 -->
+  <PropertyGroup Condition="'$(PlatformTarget)' == 'x64'">
+    <SearchEngineDir>$(MSBuildProjectDirectory)\..\SearchEngine</SearchEngineDir>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(SearchEngineDir)' != ''">
+    <None Include="$(SearchEngineDir)\target\release\moying_search.dll" Link="moying_search.dll"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="$(SearchEngineDir)\THIRD-PARTY.txt" Link="licenses\Moying-Search.txt"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <Target Name="BuildMoyingSearchEngine" BeforeTargets="PrepareForBuild"
+          Condition="'$(SearchEngineDir)' != '' and '$(DesignTimeBuild)' != 'true'">
+    <Exec WorkingDirectory="$(SearchEngineDir)" Command="cargo build --release --locked --target-dir target" />
+  </Target>
 
   <ItemGroup>
     <InternalsVisibleTo Include="Moying.SearchTests" />

@@ -4,14 +4,14 @@ using System.Text;
 namespace NTLauncher.Search;
 
 // 会话归托盘所有，关闭搜索窗只取消查询；首次明确打开时才创建标记和索引。
-internal sealed class SearchSession(SearchStorage storage, Func<SearchVolume[]> listVolumes) : IDisposable
+internal sealed class SearchSession(SearchStorage storage, Func<SearchVolume[]> listVolumes, Func<string[]>? defaults = null) : IDisposable
 {
     public static SearchSession ForLauncher()
     {
         // 与设置的安装范围一致，隔离便携副本、开发输出和临时测试目录。
         string install = Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory).ToUpperInvariant();
         string id = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(install)))[..16];
-        return new(new SearchStorage(Path.Combine(AppIdentity.DataDirectory, "Search", id)), SearchVolume.Connected);
+        return new(new SearchStorage(Path.Combine(AppIdentity.DataDirectory, "Search", id)), SearchVolume.Connected, SearchExclusions.Defaults);
     }
 
     private readonly System.Windows.Forms.Timer volumesTimer = new() { Interval = 3000 };
@@ -25,6 +25,8 @@ internal sealed class SearchSession(SearchStorage storage, Func<SearchVolume[]> 
     internal SearchOptions Options { get; private set; } = new();
     internal SearchVolume[] Available { get; private set; } = [];
     internal bool HasHistory => storage.Started;
+    internal long Generation => generation;
+    internal bool Started => started;
     internal bool Scanning => !started || polling && active.Length == 0 || active.Any(i => i.Scanning);
     internal long Count => active.Sum(i => i.Count);
     internal long Revision => active.Aggregate(generation, (n, i) => n + i.Revision);
@@ -32,6 +34,7 @@ internal sealed class SearchSession(SearchStorage storage, Func<SearchVolume[]> 
     {
         get
         {
+            if (!started) { return "文件搜索未启动"; }
             if (failure.Length > 0) { return failure; }
             if (active.Length == 0) { return polling ? "正在检查磁盘…" : "没有可搜索的磁盘"; }
             var error = active.FirstOrDefault(i => i.Warning.Length > 0);
@@ -41,14 +44,20 @@ internal sealed class SearchSession(SearchStorage storage, Func<SearchVolume[]> 
         }
     }
     internal string Details => string.Join(Environment.NewLine, active.Select(i =>
-        $"{i.Volume.Root}   {i.Method}   {i.Count:N0} 项   {(i.Scanning ? "索引中" : i.Warning.Length > 0 ? i.Warning : "就绪")}" +
+        $"{i.Volume.Root}   {i.Method} · {(i.Native != null ? "Rust" : "兼容模式")}   {i.Count:N0} 项   {(i.Scanning ? "索引中" : i.Warning.Length > 0 ? i.Warning : "就绪")}" +
         (i.Restricted == 0 ? "" : $" · 已跳过不可访问目录 {i.Restricted:N0} 次")));
 
     internal void Start()
     {
         if (disposed || started) { return; }
         Options = storage.Load();
-        if (!HasHistory) { storage.Save(Options); }
+        if (defaults != null && !Options.ExclusionsInitialized && !Options.ExclusionPaths().Any())
+        {
+            // 仅在首次搜索或尚未配置过排除项的旧版上初始化。已有自定义列表不会被改写。
+            Options = Options.WithExclusions(defaults());
+            storage.Save(Options);
+        }
+        else if (!HasHistory) { storage.Save(Options); }
         started = true;
         volumesTimer.Tick += Poll;
         volumesTimer.Start();
@@ -57,8 +66,20 @@ internal sealed class SearchSession(SearchStorage storage, Func<SearchVolume[]> 
 
     public void Configure(SearchOptions next, bool rebuild)
     {
-        storage.Save(next);
+        if (!started || disposed) { throw new InvalidOperationException("文件搜索已关闭"); }
+        bool sameScope = Options.SameScope(next);
+        // 缓存范围签名沿用原有路径顺序，避免仅调整周期时因等价路径重排导致下次冷启动。
+        if (sameScope) { next = Options with { UpdateIntervalSeconds = next.UpdateIntervalSeconds }; }
+        bool changed = !sameScope || Options.UpdateIntervalSeconds != next.UpdateIntervalSeconds;
+        if (!changed && !rebuild) { return; }
+        if (changed) { storage.Save(next); }
         Options = next;
+        // 仅改周期时保留正在处理的请求、待更新目录、卷游标和搜索结果。
+        if (sameScope && !rebuild)
+        {
+            foreach (var index in active) { index.UpdateIntervalSeconds = next.UpdateIntervalSeconds; }
+            return;
+        }
         generation += 1L << 40;
         foreach (var index in active) { StopIndex(index, false); }
         active = [];
@@ -69,13 +90,13 @@ internal sealed class SearchSession(SearchStorage storage, Func<SearchVolume[]> 
     private bool forceRebuild;
     private async void Poll(object? sender, EventArgs args)
     {
-        if (polling || disposed) { return; }
+        if (polling || disposed || !started) { return; }
         polling = true;
         long request = generation;
         try
         {
             var found = await Task.Run(listVolumes);
-            if (disposed || request != generation) { return; }
+            if (disposed || !started || request != generation) { return; }
             Available = found;
             if (combinedRevision != Revision) { combined = null; }
             var next = new List<SearchIndex>();
@@ -94,12 +115,28 @@ internal sealed class SearchSession(SearchStorage storage, Func<SearchVolume[]> 
             forceRebuild = false;
             failure = "";
         }
-        catch (Exception e) { failure = "磁盘检查失败：" + e.GetBaseException().Message; }
+        catch (Exception e)
+        {
+            if (!disposed && started && request == generation) { failure = "磁盘检查失败：" + e.GetBaseException().Message; }
+        }
         finally
         {
             polling = false;
-            if (request != generation && active.Length == 0 && !disposed && forceRebuild) { Poll(null, EventArgs.Empty); }
+            if (request != generation && active.Length == 0 && !disposed && started) { Poll(null, EventArgs.Empty); }
         }
+    }
+
+    // 在 UI 线程固定卷集合，随后在工作线程查询。与旧版相同，先按名称再按路径显示命中。
+    internal Func<ISearchRows> PrepareQuery(string text, SearchKind kind, CancellationToken token, Action<SearchRows>? first = null)
+    {
+        if (active.Length > 0 && active.All(i => i.Native != null))
+        {
+            var view = new NativeRows(active);
+            return () => view.Run(text, kind, token);
+        }
+        var snapshot = Snapshot();
+        var query = new FileQuery(text, kind);
+        return () => query.Run(snapshot, token, first);
     }
 
     internal SearchFolder[] Snapshot()
@@ -119,15 +156,43 @@ internal sealed class SearchSession(SearchStorage storage, Func<SearchVolume[]> 
     {
         var current = Array.Find(active, i => SearchOptions.Under(path, i.Volume.Root));
         return current != null && listVolumes().Contains(current.Volume) && Options.Includes(current.Volume) &&
-            !Options.Excluded.Any(p => SearchOptions.Under(path, p));
+            !new SearchExclusions(Options).Matches(path);
     }
 
     private void StopIndex(SearchIndex index, bool persist)
     {
         index.Stop(persist);
         stopping.RemoveAll(task => task.IsCompleted);
-        stopping.Add(index.Completion);
         index.Dispose();
+        stopping.Add(index.Released);
+    }
+
+    internal void Disable()
+    {
+        if (!started || disposed) { return; }
+        // 先作废未返回的磁盘探测和旧查询，再切断所有活跃引用。保留磁盘快照，下次按 USN 补查。
+        started = false;
+        generation += 1L << 40;
+        volumesTimer.Stop();
+        volumesTimer.Tick -= Poll;
+        var previous = active;
+        active = [];
+        combined = null;
+        combinedRevision = -1;
+        Available = [];
+        forceRebuild = false;
+        failure = "";
+        foreach (var index in previous) { StopIndex(index, false); }
+        // 仅在明确关闭功能并且原生句柄已释放时清理大型临时缓冲。快速再次开启则跳过旧会话的回收。
+        long disabled = generation;
+        _ = Task.WhenAll(stopping).ContinueWith(_ =>
+        {
+            if (Interlocked.Read(ref generation) == disabled && !Volatile.Read(ref started) &&
+                GC.GetTotalMemory(false) > 32L * 1024 * 1024)
+            {
+                GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, true, true);
+            }
+        }, TaskScheduler.Default);
     }
 
     public void Dispose()

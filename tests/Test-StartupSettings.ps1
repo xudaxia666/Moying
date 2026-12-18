@@ -26,6 +26,8 @@ try {
     $created = $true
     $copy = New-Item -ItemType Directory -Path (Join-Path $work 'NTLauncher')
     Get-ChildItem -LiteralPath $source -Exclude bin,obj | Copy-Item -Destination $copy.FullName -Recurse
+    $engine = New-Item -ItemType Directory -Path (Join-Path $work 'SearchEngine')
+    Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '..\SearchEngine') -Exclude target | Copy-Item -Destination $engine.FullName -Recurse
     $project = Join-Path $copy.FullName 'NTLauncher.csproj'
     $build = Join-Path $copy.FullName 'bin\x64\Release\net8.0-windows\win-x64'
     $publish = Join-Path $work 'publish'
@@ -36,6 +38,7 @@ try {
             $_.Name -in 'QQScreenshot.exe','MMMojoCall.dll','MMMojoCallWrapper.dll','parent-ipc-core-x64.dll','NTLauncher.exe','NTLauncher.dll'
         }
         Assert-LauncherTest (!$legacy) "独立输出不含旧程序或经典截图组件 $dir"
+        Assert-LauncherTest (Test-Path -LiteralPath (Join-Path $dir 'moying_search.dll')) "x64 输出包含原生搜索引擎 $dir"
         $version = (Get-Item -LiteralPath (Join-Path $dir 'Moying.exe')).VersionInfo
         Assert-LauncherTest ($version.ProductName -ceq '墨影' -and $version.FileDescription -ceq '墨影 · 截图与录屏') "墨影程序名称 $dir"
         $file = Join-Path $dir 'config.ini'

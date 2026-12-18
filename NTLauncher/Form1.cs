@@ -150,12 +150,7 @@ internal sealed partial class Form1 : Form
         {
             return;
         }
-        // 从未打开过文件搜索时，静默启动不得触发扫描或服务授权。
-        if (searchSession.HasHistory)
-        {
-            try { searchSession.Start(); }
-            catch (Exception e) { tray.ShowBalloonTip(2500, "文件搜索", e.GetBaseException().Message, ToolTipIcon.Warning); }
-        }
+        ResumeSearch();
         if (startInTray && prefs.RunTip)
         {
             tray.ShowBalloonTip(1800, AppIdentity.Title, hotkeyError.Length == 0 ? "已在系统托盘就绪" : hotkeyError, hotkeyError.Length == 0 ? ToolTipIcon.Info : ToolTipIcon.Warning);
@@ -167,9 +162,18 @@ internal sealed partial class Form1 : Form
         }
     }
 
+    private void ResumeSearch()
+    {
+        // 从未打开过文件搜索时，静默启动不得触发扫描或服务授权。
+        if (prefs.FileSearchEnabled && searchSession.HasHistory)
+        {
+            try { searchSession.Start(); }
+            catch (Exception e) { tray.ShowBalloonTip(2500, "文件搜索", e.GetBaseException().Message, ToolTipIcon.Warning); }
+        }
+    }
     private void OpenSearch()
     {
-        if (exiting || picker != null || Form.ActiveForm?.Modal == true) { return; }
+        if (!prefs.FileSearchEnabled || exiting || picker != null || Form.ActiveForm?.Modal == true) { return; }
         try
         {
             searchSession.Start();
@@ -304,6 +308,8 @@ internal sealed partial class Form1 : Form
         trayRecord.ShortcutKeyDisplayString = shortcuts?.Active(CaptureAction.Record) == true ? prefs.RecordKey : "";
         trayPause.ShortcutKeyDisplayString = shortcuts?.Active(CaptureAction.Pause) == true ? prefs.PauseKey : "";
         traySearch.ShortcutKeyDisplayString = shortcuts?.Active(CaptureAction.Search) == true ? prefs.SearchKey : "";
+        traySearch.Enabled = prefs.FileSearchEnabled;
+        traySearch.ToolTipText = prefs.FileSearchEnabled ? "" : "在通用设置的「启动与托盘」中启用文件搜索";
         trayPause.Visible = toolbar?.Busy == true;
         files.Detail = prefs.Folder;
         files.AccessibleDescription = prefs.Folder;
@@ -323,7 +329,7 @@ internal sealed partial class Form1 : Form
         bool autoChanged = next.AutoElevateScreenshotHotKey != prefs.AutoElevateScreenshotHotKey;
         bool changedKeys = next.HotkeysEnabled != prefs.HotkeysEnabled || next.ScreenshotEnabled != prefs.ScreenshotEnabled ||
             next.ScreenshotKey != prefs.ScreenshotKey || next.RecordKey != prefs.RecordKey || next.PauseKey != prefs.PauseKey ||
-            next.SearchKey != prefs.SearchKey;
+            next.SearchKey != prefs.SearchKey || next.FileSearchEnabled != prefs.FileSearchEnabled;
         void Commit()
         {
             // 截图和录屏工具条只保存自身参数，只有通用设置允许修改 Windows 启动项。
@@ -347,12 +353,19 @@ internal sealed partial class Form1 : Form
         {
             Commit();
         }
-        if (prefs.UiFontSize != next.UiFontSize && searchWindow != null)
+        bool searchChanged = prefs.FileSearchEnabled != next.FileSearchEnabled;
+        if ((prefs.UiFontSize != next.UiFontSize || !next.FileSearchEnabled) && searchWindow != null)
         {
             searchWindow.Dispose();
             searchWindow = null;
         }
         prefs = next;
+        // 写盘和快捷键事务都成功后再切换生命周期。关闭时先取消查询、释放窗口持有的原生页。
+        if (searchChanged)
+        {
+            if (next.FileSearchEnabled) { ResumeSearch(); }
+            else { searchSession.Disable(); }
+        }
         RefreshHome();
         toolbar?.RefreshTools();
         // 仅在设置保存成功且偏好或实际截图键变化时更新授权。保存字号、截图参数等不重复弹窗。

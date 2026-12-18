@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <DisableWinExeOutputInference>true</DisableWinExeOutputInference>
+    <PlatformTarget>x64</PlatformTarget>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <DefaultItemExcludes>$(DefaultItemExcludes);target/**</DefaultItemExcludes>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../NTLauncher/Search/SearchExclusions.cs" />
+    <!-- 与墨影复用同一查询、权限和快照读取实现，原型不进入主程序构建。 -->
+    <Compile Include="../../NTLauncher/Search/FileQuery.cs;../../NTLauncher/Search/SearchStorage.cs;../../NTLauncher/Search/SearchAccess.cs;../../NTLauncher/Search/IndexProtocol.cs" />
+    <None Include="../../SearchEngine/target/release/moying_search.dll" CopyToOutputDirectory="PreserveNewest" Link="moying_search.dll" />
+  </ItemGroup>
+</Project>

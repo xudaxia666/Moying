@@ -1,6 +1,7 @@
 #requires -Version 7.4
 param(
     [string]$MakeNsis,
+    [string]$VcRedistDirectory,
     [string]$RuntimeVersion = '10.0.16',
     [string]$OutputDirectory = (Join-Path $PSScriptRoot '..\artifacts')
 )
@@ -17,12 +18,31 @@ if (!$MakeNsis) {
     }
 }
 $MakeNsis = (Resolve-Path -LiteralPath $MakeNsis).Path
+# 免安装版使用 VS 的 x64 Release 可再发行组件，不从系统目录或现有安装目录收集 DLL。
+if (!$VcRedistDirectory) {
+    $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+    if (!(Test-Path -LiteralPath $vswhere)) { throw '请用 -VcRedistDirectory 指定 Microsoft.VC143.CRT 目录' }
+    $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Redist.14.Latest -property installationPath
+    if (!$vs) { throw '未找到 Visual Studio 的 MSVC 可再发行组件' }
+    $crtVersion = (Get-Content -LiteralPath (Join-Path $vs 'VC\Auxiliary\Build\Microsoft.VCRedistVersion.default.txt') -Raw).Trim()
+    $VcRedistDirectory = Join-Path $vs "VC\Redist\MSVC\$crtVersion\x64\Microsoft.VC143.CRT"
+}
+$VcRedistDirectory = (Resolve-Path -LiteralPath $VcRedistDirectory).Path
+if ($VcRedistDirectory -notmatch '\\x64\\Microsoft\.VC143\.CRT$') { throw '请选择 x64 Microsoft.VC143.CRT 发布目录' }
+$runtimeFiles = @('msvcp140.dll','vcruntime140.dll','vcruntime140_1.dll','concrt140.dll')
+foreach ($name in $runtimeFiles) {
+    $signature = Get-AuthenticodeSignature -LiteralPath (Join-Path $VcRedistDirectory $name)
+    if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation,') {
+        throw "Microsoft x64 运行库签名验证失败 $name"
+    }
+}
 $output = (New-Item -Path $OutputDirectory -ItemType Directory -Force).FullName
 $filename = "Moying-$version-win-x64-Setup.exe"
+$portableName = "Moying-$version-win-x64-Portable.zip"
 $temp = (Resolve-Path -LiteralPath ([IO.Path]::GetTempPath())).Path
 $id = [Guid]::NewGuid().ToString('N')
 $work = (New-Item -Path (Join-Path $temp "Moying-build-$id") -ItemType Directory).FullName
-$payload = Join-Path $work 'app'
+$payload = Join-Path $work 'Moying'
 try {
     # 每次从空目录发布。既不枚举本机安装目录，也不打包 bin 下的用户 INI、模型或凭证。
     dotnet restore $project -r win-x64 -p:Platform=x64 -p:MoyingInstaller=true -p:SelfContained=true `
@@ -75,7 +95,7 @@ try {
     if ((Get-FileHash $config).Hash -ne (Get-FileHash (Join-Path $root 'NTLauncher\config.ini')).Hash) {
         throw '发布结果中的配置和源码模板不一致'
     }
-    foreach ($required in 'Moying.exe','Moying.dll','coreclr.dll','System.Windows.Forms.dll','ScreenRecorderLib.dll','BergamotTranslatorSharp.dll','bergamot.dll') {
+    foreach ($required in 'Moying.exe','Moying.dll','moying_search.dll','licenses\Moying-Search.txt','coreclr.dll','System.Windows.Forms.dll','ScreenRecorderLib.dll','BergamotTranslatorSharp.dll','bergamot.dll') {
         if (!(Test-Path -LiteralPath (Join-Path $payload $required) -PathType Leaf)) { throw "发布缺少 $required" }
     }
     Get-ChildItem -LiteralPath $payload -Filter '*.pdb' -Recurse -File | Remove-Item -Force
@@ -102,11 +122,22 @@ try {
     & $MakeNsis /V2 /INPUTCHARSET UTF8 "/DVERSION=$version" "/DOUTPUT=$installer" "/DPAYLOAD=$payload" `
         "/DDELETE_LIST=$deleteList" (Join-Path $PSScriptRoot 'Moying.nsi')
     if ($LASTEXITCODE -or !(Test-Path $installer)) { throw 'NSIS 打包失败' }
-    $hash = (Get-FileHash $installer -Algorithm SHA256).Hash.ToLowerInvariant()
-    Copy-Item -LiteralPath $installer -Destination $output -Force
-    Set-Content -LiteralPath (Join-Path $output "$filename.sha256") -Encoding ascii -Value "$hash  $filename"
-    Write-Output (Join-Path $output $filename)
-    Write-Output "SHA256  $hash"
+
+    # 安装器完成后复用同一份发布内容，ZIP 仅多出本地 VC++ 依赖和解压说明。
+    foreach ($name in $runtimeFiles) {
+        Copy-Item -LiteralPath (Join-Path $VcRedistDirectory $name) -Destination $payload
+    }
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Portable-Readme.txt') -Destination (Join-Path $payload '免安装版说明.txt')
+    $portable = Join-Path $work $portableName
+    [IO.Compression.ZipFile]::CreateFromDirectory($payload, $portable, [IO.Compression.CompressionLevel]::Optimal, $true)
+    foreach ($artifact in $installer, $portable) {
+        $name = [IO.Path]::GetFileName($artifact)
+        $hash = (Get-FileHash -LiteralPath $artifact -Algorithm SHA256).Hash.ToLowerInvariant()
+        Copy-Item -LiteralPath $artifact -Destination $output -Force
+        Set-Content -LiteralPath (Join-Path $output "$name.sha256") -Encoding ascii -Value "$hash  $name"
+        Write-Output (Join-Path $output $name)
+        Write-Output "SHA256  $hash"
+    }
 }
 finally {
     if ((Resolve-Path -LiteralPath $work).Path -eq (Join-Path $temp "Moying-build-$id")) {

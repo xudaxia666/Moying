@@ -4,7 +4,7 @@
 
 墨影（Moying）是 Windows x64 独立桌面工具，支持截图、标注、滚动长截图、文字识别、翻译、录屏和本地文件搜索。构建与运行均无需安装 QQ 或携带 QQ 截图组件。录屏使用 ScreenRecorderLib 7.0.1 和 Windows Media Foundation 生成 H.264 MP4。[上游启动器](https://github.com/acomma/QQScreenShotLauncher/tree/1.0.3) · [录制交互参考](https://github.com/webadderallorg/Recordly/blob/main/README.zh-CN.md)
 
-**[下载墨影 1.1.0 安装包](https://github.com/xudaxia666/Moying/releases/download/v1.1.0/Moying-1.1.0-win-x64-Setup.exe)** · [版本说明及 SHA-256](https://github.com/xudaxia666/Moying/releases/tag/v1.1.0) · [文件搜索验收](docs/search-acceptance.md) · [截图与识别性能](docs/performance-2026-12-17.md) · [界面署名许可](LICENSE)
+**[下载 1.2.0 安装版](https://github.com/xudaxia666/Moying/releases/download/v1.2.0/Moying-1.2.0-win-x64-Setup.exe)** · **[下载 1.2.0 免安装版](https://github.com/xudaxia666/Moying/releases/download/v1.2.0/Moying-1.2.0-win-x64-Portable.zip)** · [版本说明及 SHA-256](https://github.com/xudaxia666/Moying/releases/tag/v1.2.0) · [文件搜索验收](docs/native-search-delivery.md) · [截图与识别性能](docs/performance-2026-12-17.md) · [界面署名许可](LICENSE)
 
 <p>
   <img src="docs/images/launcher-home.png" width="43%" alt="墨影主窗口，屏幕截图、屏幕录制与录屏目录" />
@@ -13,9 +13,12 @@
 
 ## 安装与使用
 
-安装包适用于 Windows 10 / 11 x64，已包含 .NET 10 桌面运行时。安装程序会检查 [Microsoft Visual C++ x64 运行库](https://aka.ms/vs/17/release/vc_redist.x64.exe)。Windows N/KN 版还需安装媒体功能包才能录屏。安装后从开始菜单打开「墨影」。
+支持 Windows 10 / 11 x64，两种版本均包含 .NET 10 桌面运行时。Windows N/KN 版还需安装媒体功能包才能录屏。
 
-升级前从系统托盘退出旧版本，再安装到原目录。安装程序会保留已有配置和离线模型。卸载时会保留配置、备份、模型和录制文件。安装包未签名，可在 PowerShell 中用 `Get-FileHash .\Moying-1.1.0-win-x64-Setup.exe -Algorithm SHA256` 与发布页附带的校验文件核对。
+- **安装版** 支持开始菜单入口和卸载。安装程序会检查 [Microsoft Visual C++ x64 运行库](https://aka.ms/vs/17/release/vc_redist.x64.exe)。升级前从托盘退出旧版，安装到原目录，原有配置和离线模型将保留。
+- **免安装版** 随附应用本地的 x64 VC++ 运行库。完整解压 ZIP 到当前用户可写的位置，运行 `Moying\Moying.exe`。更新前先退出，解压到空目录，按需迁移旧目录的 `config.ini` 和 `TranslationModels`，避免覆盖个人设置。索引仍存放在当前用户的本地应用数据目录。
+
+发布包未签名。请核对发布页中对应的 `.sha256` 文件，例如在 PowerShell 运行 `Get-FileHash .\Moying-1.2.0-win-x64-Portable.zip -Algorithm SHA256`。
 
 双击 `Moying.exe` 或单击托盘图标打开墨影。同一 Windows 用户在同一登录会话中共享一个托盘实例。再次双击其他目录里的墨影会调出已运行的实例，重复以 `--tray` 启动会静默退出。通用设置中可以选择让托盘单击直接截图。
 
@@ -44,6 +47,10 @@
 
 ### 文件搜索
 
+在「通用设置 → 启动与托盘」可切换「启用文件搜索」。保存关闭后，墨影关闭搜索窗口、注销搜索快捷键、停止卷检测和目录监听，释放索引和查询内存。磁盘缓存、快捷键设置和搜索范围仍然保留。重新启用后，有搜索历史的用户会自动加载和校验索引。共享 NTFS 服务不随单个用户的开关启停。
+
+Windows x64 版使用 Rust 保存和查询索引，.NET 继续处理用户授权、界面和文件操作。「索引设置」显示每个磁盘的索引方式和实际引擎。原生库缺失或不兼容时使用原有 C# 兼容模式。旧版索引可直接读取，无需手动清除或重建。
+
 右击托盘图标，选择「文件搜索」。也可以在「通用设置 → 快捷键」启用全局快捷键，为「文件搜索」录入组合键并保存。启用总开关时，其他已配置的全局键也会生效。升级时保留原配置，旧配置缺少搜索键时留空。
 
 首次打开搜索才开始在本机建立索引。结果会随扫描进度增加。按 Esc 收起窗口后，墨影在托盘继续更新索引。下一次启动会加载已有数据并核对变动。搜索只使用名称、路径、类型和修改时间等文件信息，使用时无需安装 Everything。
@@ -53,8 +60,17 @@
 - 上下键选择，Enter 或双击打开，Ctrl+Enter 在文件资源管理器中定位，Ctrl+Shift+C 复制完整路径。修改日期按本机时区显示到秒。
 - 右键单击搜索结果可选择「打开所在位置」「复制文件地址」或「复制文件」。复制地址后可把完整路径粘贴到文本框。复制文件后可在资源管理器中按 Ctrl+V 粘贴副本。文件夹也支持这三种操作。
 - 在「索引设置」中添加排除目录、选择移动设备，或重新建库。默认扫描当前用户能列出的本地固定磁盘，跳过网络共享和目录重解析点的子树。拔出设备后隐藏该盘结果。
+- 首次使用或从排除列表为空的旧版升级时，根据本机情况生成默认排除项，涵盖 Windows 系统路径、常见程序安装目录、应用缓存、盘符根目录的 `dev-cache` 和任意层级的 `node_modules`。已有非空列表会保留。范围首次变化时，墨影会在后台重新校验索引。
+- 需要找回某个目录时，在「索引设置 → 排除路径」筛选名称，选中规则后点「移除」并保存。支持多选，`**` 表示任意层级。手动清空后重启不会自动回填。「补回默认」会合并默认项并保留自定义规则。排除只影响搜索范围，文件仍留在磁盘上。
+- 「索引设置 → 索引更新」默认沿用实时更新。也可选「每隔」，填写 1 秒至 24 小时的整数周期，单位可选秒、分钟或小时。保存后已有索引继续使用。开发工具频繁改动文件时，可先试 30 秒到 1 分钟，或将无需检索的构建缓存加入排除目录。
+
+定时模式仍监听磁盘通知，将同一目录的多次变更合并处理，新增、改名和删除可能到下一批才反映在结果里。权限变化优先处理。启动校验、通知溢出和大量目录积压时会提前处理。搜索结果在后台静默刷新，打开或复制前会重新检查路径和权限。
+
+索引内容先在内存里更新。首次校验完成后保存快照，之后有变化的磁盘每隔至少 15 分钟合并保存一次，更新周期更长时跟随该周期。正常退出会尝试保存未写入的索引，下一次启动会校验离线变动。
 
 **可选的 NTFS 服务。** 完整安装包内含独立组件。在「索引设置」勾选加速并保存后，按提示授权。普通用户可拒绝授权，继续使用目录扫描。快速模式读取 NTFS 文件记录和更改日志，按请求用户权限筛选目录，文件名和修改日期仍由当前用户进程读取。服务不可用时自动使用普通模式。
+
+加速失败时，窗口会提示受影响的磁盘和原因。墨影会在 30 秒后重试，连续失败时逐步延长到最多 15 分钟，恢复后自动清除提示。索引目录内的 `index.log` 记录失败阶段、错误类型、错误码和恢复时间，不记录文件名或搜索内容。
 
 索引和范围设置位于 `%LOCALAPPDATA%\Moying\Search` 下，各安装目录分开保存。普通安装和升级不会自动安装系统服务。主程序卸载后保留本机个人设置和索引。停止使用后可退出墨影并移除对应的缓存。机器上的「墨影 NTFS 快速索引」由 Windows「已安装的应用」单独卸载，卸载会影响其他用户的加速功能。
 
@@ -135,14 +151,14 @@
 
 ## 构建
 
-在 Windows x64 上使用支持 .NET 8 的 .NET SDK 构建。以下命令生成依赖 Windows 桌面运行时的版本。建议将发布结果放入空目录，再按需复制原来的配置与离线语言包。
+在 Windows x64 上使用支持 .NET 8 的 .NET SDK、Rust stable x86_64-pc-windows-msvc 和 MSVC C++ 生成工具。构建会按 SearchEngine/Cargo.lock 生成 Rust 搜索库。以下命令生成依赖 Windows 桌面运行时的版本。建议将发布结果放入空目录，再按需复制原来的配置与离线语言包。
 
 ~~~powershell
 dotnet build .\NTLauncher\NTLauncher.csproj -c Release -p:Platform=x64 -r win-x64 --no-self-contained
 dotnet publish .\NTLauncher\NTLauncher.csproj -c Release -p:Platform=x64 -r win-x64 --no-self-contained -o .\artifacts\Moying
 ~~~
 
-构建输出在 `NTLauncher\bin\x64\Release\net8.0-windows\win-x64`。请保留发布目录中的 `ScreenRecorderLib.dll`、`BergamotTranslatorSharp.dll`、`bergamot.dll` 和运行时清单。构建不会下载语言包。
+构建输出在 `NTLauncher\bin\x64\Release\net8.0-windows\win-x64`。请保留发布目录中的 `moying_search.dll`、`ScreenRecorderLib.dll`、`BergamotTranslatorSharp.dll`、`bergamot.dll` 和运行时清单。构建不会下载语言包。
 
 源码包中的 `config.ini` 是初始模板，构建和发布只在目标目录缺少配置时复制模板。升级前从托盘退出旧版，保留安装目录中的 `config.ini` 和 `TranslationModels`。旧版的组件路径和退出清理选项会被忽略。设置写入后 `config.ini.bak` 保留上一次内容。
 
@@ -154,9 +170,9 @@ dotnet publish .\NTLauncher\NTLauncher.csproj -c Release -p:Platform=x64 -r win-
 pwsh -File .\tests\Test-StartupSettings.ps1
 ~~~
 
-### 构建独立安装包
+### 构建安装版和免安装版
 
-使用 .NET 10 SDK、PowerShell 7.4 以上及 Unicode NSIS 3。脚本默认从 PATH 或 NSIS 安装目录查找 `makensis.exe`，也可用 `-MakeNsis` 指定路径。产物及 SHA-256 文件在 `artifacts` 目录。
+使用 .NET 10 SDK、PowerShell 7.4 以上、Rust MSVC、Visual Studio 2022 C++ 生成工具及 Unicode NSIS 3。脚本默认从 PATH 或 NSIS 安装目录查找 `makensis.exe`，也可用 `-MakeNsis` 指定路径。脚本用 vswhere 查找 x64 VC143 可再发行目录，可用 `-VcRedistDirectory` 显式指定。一次发布在 `artifacts` 目录生成 Setup EXE、Portable ZIP 及各自的 SHA-256 文件。
 
 ~~~powershell
 pwsh -File .\scripts\Build-Installer.ps1

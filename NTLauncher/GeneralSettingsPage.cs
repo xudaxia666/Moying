@@ -11,6 +11,7 @@ internal sealed class GeneralSettingsPage : UserControl
     private readonly ShortcutEditor shot = new(), record = new(), pause = new(), search = new();
     private readonly ShortcutEditor copyColor = new() { ForSelection = true };
     private readonly LauncherSwitch autoAdminShot = new("自动启用管理员窗口截图快捷键") { Name = "autoAdminShot" };
+    private readonly LauncherSwitch searchEnabled = new("启用文件搜索") { Name = "searchEnabled" };
     private readonly Label adminShotHint = Caption("");
     private readonly LauncherSwitch enable = new("启用全局快捷键"), speaker = new("系统声音"), mic = new("麦克风"),
         pointer = new("录入光标"), clicks = new("突出鼠标点击"), auto = new("开机时在托盘启动"),
@@ -44,7 +45,7 @@ internal sealed class GeneralSettingsPage : UserControl
     public event Action? AboutRequested;
 
     // 只展开一组，保留其它分组的编辑控件及草稿。小屏时只滚动中间区域，操作栏始终固定。
-    private int BodyHeight => keysHeader.Expanded ? 120 + shortcuts.Length * 36 : recordHeader.Expanded ? 286 : trayHeader.Expanded ? 204 : 0;
+    private int BodyHeight => keysHeader.Expanded ? 120 + shortcuts.Length * 36 : recordHeader.Expanded ? 286 : trayHeader.Expanded ? 243 : 0;
     private int ContentHeight => FontSizePicker.LogicalHeight + 150 + BodyHeight;
     public int LogicalHeight => ContentHeight + 82;
 
@@ -94,7 +95,13 @@ internal sealed class GeneralSettingsPage : UserControl
             recordHeader.Detail = fps.Text;
             recordHeader.Invalidate();
         };
-        tray.Controls.AddRange([auto, startupHint, trayShot, tip, captureEnabled]);
+        tray.Controls.AddRange([auto, startupHint, trayShot, tip, captureEnabled, searchEnabled]);
+        tips.SetToolTip(searchEnabled, "关闭后停止索引和搜索并释放内存，保留磁盘缓存、搜索范围和快捷键设置。");
+        searchEnabled.CheckedChanged += (_, _) =>
+        {
+            search.Enabled = searchEnabled.Checked;
+            ValidateShortcuts(search);
+        };
         startupHint.ForeColor = LauncherStyle.Muted;
 
         fontSize.ValueChanged += () =>
@@ -234,6 +241,7 @@ internal sealed class GeneralSettingsPage : UserControl
             trayShot.SetBounds(0, P(y), w, P(39));
             tip.SetBounds(0, P(y + 39), w, P(39));
             captureEnabled.SetBounds(0, P(y + 78), w, P(39));
+            searchEnabled.SetBounds(0, P(y + 117), w, P(39));
         }
         int mid = Height - footer / 2;
         commit.SetBounds(Width - margin - P(112), mid - P(18), P(112), P(36));
@@ -299,6 +307,8 @@ internal sealed class GeneralSettingsPage : UserControl
         tip.Checked = p.RunTip;
         trayShot.Checked = p.TrayClickScreenshot;
         captureEnabled.Checked = p.ScreenshotEnabled;
+        searchEnabled.Checked = p.FileSearchEnabled;
+        search.Enabled = p.FileSearchEnabled;
         UpdateAdminShotHint();
         feedback.Text = "";
         Expand(keysHeader);
@@ -355,6 +365,7 @@ internal sealed class GeneralSettingsPage : UserControl
         ShortcutEditor? field = null;
         foreach (var (_, box) in shortcuts.OrderByDescending(row => row.Editor == current))
         {
+            if (box == search && !searchEnabled.Checked) { continue; }
             field = box;
             if (!Shortcut.TryParse(box.Text, out var parsed, box.ForSelection))
             {
@@ -364,7 +375,7 @@ internal sealed class GeneralSettingsPage : UserControl
             if (parsed.Empty) { continue; }
             foreach (var (label, other) in shortcuts)
             {
-                if (box == other) { continue; }
+                if (box == other || other == search && !searchEnabled.Checked) { continue; }
                 // 选区取色是局部键，只和实际启用的全局动作互斥。
                 if ((box.ForSelection || other.ForSelection) &&
                     (!enable.Checked || (box == shot || other == shot) && !captureEnabled.Checked)) { continue; }
@@ -414,6 +425,7 @@ internal sealed class GeneralSettingsPage : UserControl
             RecordKey = record.Text,
             PauseKey = pause.Text,
             SearchKey = search.Text,
+            FileSearchEnabled = searchEnabled.Checked,
             HotkeysEnabled = enable.Checked,
             AutoElevateScreenshotHotKey = autoAdminShot.Checked,
             AutoCopyVideo = autoCopyVideo.Checked,

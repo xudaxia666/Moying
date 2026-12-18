@@ -36,6 +36,7 @@ internal sealed class SearchForm : Form
     private string notification = "";
     private long notificationUntil;
     private bool waiting;
+    private long showWaitingAt;
 
     internal static Button ActionButton(string title, bool main = false)
     {
@@ -100,7 +101,7 @@ internal sealed class SearchForm : Form
         configure.Click += (_, _) =>
         {
             using var dialog = new SearchPreferences(session, fonts);
-            if (dialog.ShowDialog(this) == DialogResult.OK) { Query(false); }
+            if (dialog.ShowDialog(this) == DialogResult.OK && dialog.ScopeChanged) { Query(false); }
             input.Focus();
         };
         input.TextChanged += (_, _) => Query(false);
@@ -179,7 +180,7 @@ internal sealed class SearchForm : Form
     {
         string prefix = input.TextLength > 0 ? $"{list.ResultCount:N0} 项  ·  " : "";
         string value = Environment.TickCount64 < notificationUntil ? notification :
-            prefix + (waiting ? "正在匹配路径…" : session.Status);
+            prefix + (waiting && Environment.TickCount64 >= showWaitingAt ? "正在匹配路径…" : session.Status);
         if (status.Text != value)
         {
             status.Text = value;
@@ -203,6 +204,7 @@ internal sealed class SearchForm : Form
     private void Query(bool preserve)
     {
         if (!Visible || IsDisposed) { return; }
+        long startedAt = SearchEvents.Log.IsEnabled() ? Stopwatch.GetTimestamp() : 0;
         CancelQuery();
         if (!preserve)
         {
@@ -211,28 +213,34 @@ internal sealed class SearchForm : Form
         }
         clear.Visible = input.TextLength > 0;
         string text = input.Text;
-        var query = new FileQuery(text, (SearchKind)kind.SelectedIndex);
+        long generation = session.Generation;
         revision = session.Revision;
         var job = new CancellationTokenSource();
+        var token = job.Token;
         pending = job;
         waiting = true;
-        var snapshot = session.Snapshot();
+        // 后台重算不改变状态提示。空白查询没有路径匹配阶段，用户输入后仅慢查询显示进度。
+        showWaitingAt = preserve || string.IsNullOrWhiteSpace(text) ? long.MaxValue : Environment.TickCount64 + 200;
         // 两阶段都经同一窗体的消息队列提交。不能混用异步续体和 BeginInvoke，
         // 否则短查询完成很快时可能先显示完整结果，随后又被首批覆盖。
-        void Deliver(SearchRows? rows, bool complete, string? error = null)
+        void Deliver(ISearchRows? rows, bool complete, string? error = null)
         {
-            if (job.IsCancellationRequested) { return; }
+            if (job.IsCancellationRequested) { rows?.Dispose(); return; }
+            // 消息排队后窗体可能直接销毁。交给列表前仍由本轮取消信号负责释放原生快照。
+            var release = rows is NativeRows data ? token.Register(data.Dispose) : default;
             try
             {
                 BeginInvoke(new Action(() =>
                 {
-                    if (pending != job || IsDisposed || !Visible) { return; }
+                    release.Dispose();
+                    if (pending != job || IsDisposed || !Visible) { rows?.Dispose(); return; }
                     if (complete)
                     {
                         pending = null;
                         waiting = false;
                         job.Dispose();
                     }
+                    if (generation != session.Generation) { rows?.Dispose(); return; }
                     if (error != null) { Note(error); return; }
                     string message = !complete ? "正在补充路径…" : session.Scanning ? "正在建立索引，结果可能不完整" :
                         session.Count == 0 ? session.Status : "没有匹配的文件或文件夹";
@@ -240,21 +248,32 @@ internal sealed class SearchForm : Form
                     {
                         list.SetItems(rows, text, message, complete);
                     }
-                    if (complete) { ShowStatus(); }
+                    else { rows.Dispose(); }
+                    if (complete)
+                    {
+                        ShowStatus();
+                        if (startedAt != 0)
+                        {
+                            SearchEvents.Log.Completed(Stopwatch.GetElapsedTime(startedAt).Ticks / 10,
+                                list.ResultCount, preserve ? 1 : 0, rows is NativeRows ? 1 : 0);
+                        }
+                    }
                 }));
             }
-            catch (InvalidOperationException) when (job.IsCancellationRequested || IsDisposed) { }
+            catch (InvalidOperationException) when (job.IsCancellationRequested || IsDisposed) { release.Dispose(); rows?.Dispose(); }
         }
-        var token = job.Token;
+        Func<ISearchRows> run;
+        try
+        {
+            run = session.PrepareQuery(text, (SearchKind)kind.SelectedIndex, token,
+                first => { if (!preserve) { Deliver(first, false); } });
+        }
+        catch (Exception e) { Deliver(null, true, "搜索失败：" + e.GetBaseException().Message); return; }
         _ = Task.Run(() =>
         {
             try
             {
-                var result = query.Run(snapshot, token, first =>
-                {
-                    if (!preserve) { Deliver(first, false); }
-                });
-                Deliver(result, true);
+                Deliver(run(), true);
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested) { }
             catch (Exception e) { Deliver(null, true, "搜索失败：" + e.GetBaseException().Message); }

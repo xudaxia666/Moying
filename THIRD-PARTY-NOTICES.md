@@ -10,6 +10,8 @@
 | .NET 10 及 Windows Desktop Runtime | [运行时](https://github.com/dotnet/runtime)、[Windows Forms](https://github.com/dotnet/winforms)、[WPF](https://github.com/dotnet/wpf)，随附 `DotNet.txt`、`WindowsDesktop.txt` 和 `DotNet-Notices.txt` |
 | NSIS | [安装器及插件许可](https://nsis.sourceforge.io/License)，随附 `NSIS.txt` |
 | System.ServiceProcess.ServiceController 10.0.10 及相关运行库 | [MIT，.NET Runtime](https://github.com/dotnet/runtime)，仅用于可选的 NTFS 索引服务，随附 .NET 许可和第三方声明 |
+| hashbrown 0.16.1、memchr 2.8.4 | [hashbrown](https://github.com/rust-lang/hashbrown) 和 [memchr](https://github.com/BurntSushi/memchr)，原生搜索库随附 MIT 许可与声明 `Moying-Search.txt` |
+| Microsoft Visual C++ x64 运行库 | 免安装 ZIP 随附来自 Visual Studio 可再发行目录的应用本地 DLL，参见 [Microsoft 可再发行组件说明](https://learn.microsoft.com/visualstudio/releases/2022/redistribution)。安装版使用系统运行库。 |
 
 本项目使用 NuGet 提供的原版翻译组件。上述链接指向对应源码，可免费获取。构建原生翻译库时须同时获取该版本引用的子模块，子模块保留各自的许可。
 

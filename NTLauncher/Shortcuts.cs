@@ -350,7 +350,7 @@ internal sealed class ShortcutRegistry : IDisposable
         }
         yield return (CaptureAction.Record, p.RecordKey);
         yield return (CaptureAction.Pause, p.PauseKey);
-        yield return (CaptureAction.Search, p.SearchKey);
+        if (p.FileSearchEnabled) { yield return (CaptureAction.Search, p.SearchKey); }
     }
     public List<string> Apply(LauncherSettings prefs, Action commit, bool startup = false)
     {

@@ -9,6 +9,9 @@ using Microsoft.Win32.SafeHandles;
 
 namespace NTLauncher.Search;
 
+// 仅放可安全展示的固定原因，底层异常里的目录或管道信息不写入日志。
+internal sealed class IndexServiceException(string reason) : IOException(reason);
+
 internal static class IndexClient
 {
     private static readonly SemaphoreSlim Connection = new(1);
@@ -68,19 +71,24 @@ internal static class IndexClient
         try
         {
             uint pid = ServicePid();
-            if (pid == 0) { throw new IOException("未启动快速索引服务"); }
+            if (pid == 0) { throw new IndexServiceException("快速索引服务未运行或无法查询"); }
             using var pipe = new NamedPipeClientStream(".", IndexProtocol.Pipe, PipeDirection.InOut,
                 PipeOptions.Asynchronous, TokenImpersonationLevel.Impersonation);
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
             timeout.CancelAfter(TimeSpan.FromMinutes(3));
             using var cancel = timeout.Token.Register(pipe.Dispose);
-            pipe.Connect(5000);
-            // 在发送任何字节前核实对端属于 SCM 管理的服务，拒绝同名冒充的管道。
-            if (!GetNamedPipeServerProcessId(pipe.SafePipeHandle, out var server) || server != pid || pid != ServicePid())
+            try
             {
-                throw new UnauthorizedAccessException();
+                pipe.Connect(5000);
+                // 在发送任何字节前核实对端属于 SCM 管理的服务，拒绝同名冒充的管道。
+                if (!GetNamedPipeServerProcessId(pipe.SafePipeHandle, out var server) || server != pid || pid != ServicePid())
+                {
+                    throw new IndexServiceException("服务进程校验失败");
+                }
+                return Exchange(pipe, volume, previous);
             }
-            return Exchange(pipe, volume, previous);
+            catch (Exception) when (token.IsCancellationRequested) { throw new OperationCanceledException(token); }
+            catch (Exception) when (timeout.IsCancellationRequested) { throw new IndexServiceException("服务响应超时"); }
         }
         finally { Connection.Release(); }
     }

@@ -1,0 +1,17 @@
+[package]
+name = "moying-native-search"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+name = "moying_search"
+crate-type = ["cdylib"]
+
+[dependencies]
+memchr = "2.8.4"
+hashbrown = { version = "0.16.1", default-features = false }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

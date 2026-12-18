@@ -107,8 +107,17 @@ internal sealed class MatchPages(int count)
 }
 
 // 只存行号，所有结果复用发起查询时的不可变目录快照。滚动时才组装要显示的路径。
-internal sealed class SearchRows(SearchFolder[] folders, MatchPages names, MatchPages? paths = null)
+internal interface ISearchRows : IDisposable
 {
+    int NameCount { get; }
+    int Count { get; }
+    FileHit this[int index] { get; }
+    int Locate(string path, int previous);
+}
+
+internal sealed class SearchRows(SearchFolder[] folders, MatchPages names, MatchPages? paths = null) : ISearchRows
+{
+    public void Dispose() { }
     public int NameCount => names.Count;
     public int Count => names.Count + (paths?.Count ?? 0);
     public FileHit this[int index]
@@ -266,7 +275,9 @@ internal sealed class FileQuery
                     }
                     var items = folder.Entries;
                     // 若目录本身已匹配全部查询词，按位排除首轮名称结果，无需重新比较目录里的每个文件名。
-                    bool entire = byPath && kind == SearchKind.All && found.AsSpan().IndexOf(false) < 0;
+                    // 空搜索显示全部内容时直接填充命中位图，后台刷新不再逐项匹配数百万个名字。
+                    bool entire = kind == SearchKind.All && (terms.Length == 0 ||
+                        byPath && found.AsSpan().IndexOf(false) < 0);
                     for (int start = 0; start < items.Length; start += 64)
                     {
                         if ((start & 1023) == 0) { cancellation.ThrowIfCancellationRequested(); }

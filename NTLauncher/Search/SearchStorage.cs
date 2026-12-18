@@ -50,9 +50,31 @@ internal sealed record SearchVolume(string Root, string Id, bool Portable, bool 
 
 internal sealed record SearchOptions
 {
+    // 0 沿用实时模式。用户设置的是普通目录变更合并周期，单位秒，最长一天。
+    public const int MaxIntervalSeconds = 24 * 60 * 60;
+    public int UpdateIntervalSeconds { get; init; }
     public bool Fast { get; init; }
     public string[] PortableIds { get; init; } = [];
     public string[] Excluded { get; init; } = [];
+    public string[] ExcludedPatterns { get; init; } = [];
+    // 用户移除最后一条默认项也属于已配置，不能下次启动又补回。
+    public bool ExclusionsInitialized { get; init; }
+    public IEnumerable<string> ExclusionPaths() => ExcludedPatterns.Where(p => p.StartsWith("**", StringComparison.Ordinal))
+        .Concat(Excluded).Concat(ExcludedPatterns.Where(p => !p.StartsWith("**", StringComparison.Ordinal)));
+    public SearchOptions WithExclusions(IEnumerable<string> values)
+    {
+        var items = values.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        return this with
+        {
+            ExclusionsInitialized = true,
+            Excluded = items.Where(p => !SearchExclusions.Pattern(p)).ToArray(),
+            ExcludedPatterns = items.Where(SearchExclusions.Pattern).ToArray()
+        };
+    }
+    public bool SameScope(SearchOptions other) => Fast == other.Fast &&
+        PortableIds.ToHashSet(StringComparer.OrdinalIgnoreCase).SetEquals(other.PortableIds) &&
+        ExcludedPatterns.ToHashSet(StringComparer.OrdinalIgnoreCase).SetEquals(other.ExcludedPatterns) &&
+        Excluded.ToHashSet(StringComparer.OrdinalIgnoreCase).SetEquals(other.Excluded);
     public bool Includes(SearchVolume volume) =>
         !volume.Portable || PortableIds.Contains(volume.Id, StringComparer.OrdinalIgnoreCase);
 
@@ -62,7 +84,7 @@ internal sealed record SearchOptions
         (Path.EndsInDirectorySeparator(root) || path[root.Length] == '\\'));
 }
 
-internal sealed class SearchStorage(string directory)
+internal sealed partial class SearchStorage(string directory)
 {
     public string DirectoryPath { get; } = Path.GetFullPath(directory);
     private string OptionsPath => Path.Combine(DirectoryPath, "options.json");
@@ -73,11 +95,13 @@ internal sealed class SearchStorage(string directory)
         if (!Started) { return new(); }
         var result = JsonSerializer.Deserialize<SearchOptions>(File.ReadAllBytes(OptionsPath));
         if (result == null || result.PortableIds == null || result.Excluded == null ||
+            result.ExcludedPatterns == null || result.ExcludedPatterns.Any(p => !SearchExclusions.Pattern(p)) ||
             result.Excluded.Any(p => string.IsNullOrEmpty(p) || !Path.IsPathFullyQualified(p)))
         {
             throw new InvalidDataException("搜索范围配置损坏，已停止扫描。");
         }
-        return result;
+        return result.UpdateIntervalSeconds is < 0 or > SearchOptions.MaxIntervalSeconds
+            ? result with { UpdateIntervalSeconds = 0 } : result;
     }
 
     public void Save(SearchOptions options)
@@ -85,7 +109,30 @@ internal sealed class SearchStorage(string directory)
         AtomicWrite(OptionsPath, s => JsonSerializer.Serialize(s, options), true);
     }
 
-    private void AtomicWrite(string file, Action<FileStream> write, bool backup)
+    private readonly object logLock = new();
+    internal void LogAcceleration(SearchVolume volume, string message)
+    {
+        // 两个卷共用一份限长日志。只写盘符、失败阶段和错误码，不写文件名、查询词或原始异常消息。
+        try
+        {
+            lock (logLock)
+            {
+                Directory.CreateDirectory(DirectoryPath);
+                var path = Path.Combine(DirectoryPath, "index.log");
+                if (File.Exists(path) && new FileInfo(path).Length >= 256 * 1024)
+                {
+                    File.Move(path, path + ".1", true);
+                }
+                File.AppendAllText(path, $"{DateTimeOffset.Now:O} {Path.GetPathRoot(volume.Root)} {message}{Environment.NewLine}");
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            // 诊断写入失败不影响普通索引和自动恢复。
+        }
+    }
+
+    private void AtomicWrite(string file, Action<FileStream> write, bool backup, CancellationToken token = default)
     {
         Directory.CreateDirectory(DirectoryPath);
         var temp = file + "." + Guid.NewGuid().ToString("N") + ".tmp";
@@ -96,6 +143,7 @@ internal sealed class SearchStorage(string directory)
                 write(stream);
                 stream.Flush(true);
             }
+            token.ThrowIfCancellationRequested();
             if (backup && File.Exists(file)) { File.Replace(temp, file, file + ".bak"); }
             else { File.Move(temp, file, true); }
         }
@@ -104,7 +152,7 @@ internal sealed class SearchStorage(string directory)
 
     private string Cache(SearchVolume volume) => Path.Combine(DirectoryPath, volume.Id + ".idx");
     private const int Format = 0x4D590201;
-    private static string Scope(SearchOptions value) => string.Join('|', value.Excluded);
+    private static string Scope(SearchOptions value) => string.Join('|', value.ExclusionPaths());
 
     public void Write(SearchVolume volume, SearchOptions options, SearchFolder[] folders, JournalPoint journal,
         CancellationToken token)
@@ -130,7 +178,7 @@ internal sealed class SearchStorage(string directory)
                 }
             }
             w.Write(Format);
-        }, false);
+        }, false, token);
     }
 
     public JournalPoint Read(SearchVolume volume, SearchOptions options, Action<SearchFolder> receive, CancellationToken token)

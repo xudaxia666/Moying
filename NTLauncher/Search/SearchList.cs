@@ -8,7 +8,7 @@ internal sealed class SearchList : Control
     private readonly VScrollBar scroll = new();
     private readonly UiFonts fonts;
     private readonly ToolTip tips = new();
-    private SearchRows? rows;
+    private ISearchRows? rows;
     private FileHit? rightPressed;
     private int current = -1, hovered = -1;
     private string[] words = [];
@@ -40,11 +40,12 @@ internal sealed class SearchList : Control
         scroll.ValueChanged += (_, _) => Invalidate();
     }
 
-    public void SetItems(SearchRows? next, string text, string message, bool preserve)
+    public void SetItems(ISearchRows? next, string text, string message, bool preserve)
     {
         if (next == null)
         {
             // 新查询期间立刻作废旧选中项，但不反复增删滚动条，避免输入闪烁。
+            rows?.Dispose();
             rows = null;
             current = hovered = -1;
             scroll.Value = 0;
@@ -55,6 +56,7 @@ internal sealed class SearchList : Control
         }
         string? selected = preserve ? Selected?.FullPath : null;
         int old = current;
+        if (!ReferenceEquals(next, rows)) { rows?.Dispose(); }
         rows = next;
         empty = message;
         words = text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
@@ -225,7 +227,7 @@ internal sealed class SearchList : Control
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) { tips.Dispose(); }
+        if (disposing) { rows?.Dispose(); rows = null; tips.Dispose(); }
         base.Dispose(disposing);
     }
 }

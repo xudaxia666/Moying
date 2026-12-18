@@ -50,13 +50,22 @@ internal static partial class Program
                 "[General]\r\nEnableHotKey=true\r\nHotKey=\r\n[Recording]\r\nHotKey=\r\nPauseHotKey=\r\n[FileSearch]\r\nHotKey=Ctrl+Alt+F18\r\n");
             if (args.Contains("--first-search")) { VerifyFirstSearch(work, args.Contains("--settings")); return 0; }
             if (args.Contains("--key-conflict")) { VerifyConflicts(work, args.Contains("--press-conflict")); return 0; }
+            if (args.FirstOrDefault() == "--search-switch") { SearchSwitch(work, args.ElementAtOrDefault(1)); return 0; }
+            if (args.FirstOrDefault() == "--native-index") { NativeIndex(work); return 0; }
+            if (args.FirstOrDefault() == "--exclusions") { SearchExclusionTests(work, args.ElementAtOrDefault(1)); return 0; }
+            if (args.FirstOrDefault() == "--real-search") { RealSearch(work, args[1]); return 0; }
+            if (args.FirstOrDefault() == "--index-updates") { IndexUpdates(work, args.ElementAtOrDefault(1)); return 0; }
+            if (!args.Contains("--managed")) { NativeIndex(work); }
+            SearchSwitch(work, null);
+            SearchExclusionTests(work);
+            IndexUpdates(work);
             CheckHiddenSearchStartup();
             VerifyConflicts(work);
             ProtocolChecks();
             PipeChecks();
             ResultPages();
             ResultMenu(work);
-            Integration(work, args.FirstOrDefault());
+            Integration(work, args.FirstOrDefault(arg => !arg.StartsWith("--", StringComparison.Ordinal)));
             return 0;
         }
         catch (Exception ex) { Console.Error.WriteLine(ex); return 1; }
@@ -166,8 +175,8 @@ internal static partial class Program
         Check(local.Any(v => v.Root == Path.GetPathRoot(Environment.SystemDirectory) && !v.Portable), "识别本机系统盘和卷标识");
     }
 
-    private static SearchRows Query(SearchSession session, string word, SearchKind kind = SearchKind.All) =>
-        new FileQuery(word, kind).Run(session.Snapshot(), CancellationToken.None);
+    private static ISearchRows Query(SearchSession session, string word, SearchKind kind = SearchKind.All) =>
+        session.PrepareQuery(word, kind, CancellationToken.None)();
 
     private static void Integration(string work, string? imageDir)
     {
@@ -266,6 +275,8 @@ internal static partial class Program
             var originalAcl = restricted.GetSecurityDescriptorBinaryForm();
             using var user = WindowsIdentity.GetCurrent();
             restricted.AddAccessRule(new FileSystemAccessRule(user.User!, FileSystemRights.ListDirectory, AccessControlType.Deny));
+            // 普通变更延后一小时，撤权和恢复仍须在本轮测试超时前处理。
+            session.Configure(session.Options with { UpdateIntervalSeconds = 3600 }, false);
             try
             {
                 privateDir.SetAccessControl(restricted);
@@ -279,6 +290,7 @@ internal static partial class Program
                 privateDir.SetAccessControl(restricted);
             }
             Until(() => Query(session, "麒麟云合同").Count == 1, "权限恢复后重新收录");
+            Check(session.Options.UpdateIntervalSeconds == 3600, "一小时周期内权限撤销和恢复仍优先处理");
             window.Close();
             Check(!window.Visible && session.Count > 0, "关闭窗口保留托盘索引");
             session.Configure(new SearchOptions { Excluded = [Make("排除")], Fast = true }, true);

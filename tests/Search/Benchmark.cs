@@ -16,7 +16,7 @@ internal static partial class Program
             "project_config","resource","项目资料","产品说明文档"];
         string[] suffix = [".xlsx", ".pdf", ".docx", ".png", ".jpg", ".cs", ".ts", ".java", ".json", ".log"];
         var session = new SearchSession(new SearchStorage(work), () => []);
-        var index = new SearchIndex(new SearchStorage(work), new(), new SearchVolume(@"Q:\", "sample", false, false));
+        var index = new SearchIndex(new SearchStorage(work), new(), new SearchVolume(@"Q:\", "sample", false, false), useNative: false);
         typeof(SearchSession).GetField("active", Hidden)!.SetValue(session, new[] { index });
         var map = Field<Dictionary<string, SearchFolder>>(index, "groups");
         using var process = Process.GetCurrentProcess();

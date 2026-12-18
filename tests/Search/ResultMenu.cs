@@ -120,7 +120,7 @@ internal static partial class Program
         var scroll = Field<VScrollBar>(list, "scroll");
         scroll.Value = 10;
         height = (int)typeof(SearchList).GetProperty("LineHeight", Hidden)!.GetValue(list)!;
-        string expected = Field<SearchRows>(list, "rows")[11].FullPath;
+        string expected = Field<ISearchRows>(list, "rows")[11].FullPath;
         RightClick(1);
         Choose("复制文件地址");
         Check(writes == 5 && address == expected, "窄窗口滚动后右键命中正确行");

@@ -69,6 +69,8 @@ internal sealed record LauncherSettings
     public string PauseKey { get; init; } = "Ctrl+Alt+P";
     // 仅新安装模板预填搜索键。旧配置缺少此字段时不抢占用户的现有组合键。
     public string SearchKey { get; init; } = "";
+    // 旧配置保留原行为。没有搜索历史时，仍然只在用户首次唤起后建库。
+    public bool FileSearchEnabled { get; init; } = true;
     public bool AutoRun
     {
         get; init;
@@ -104,6 +106,7 @@ internal sealed record LauncherSettings
         [("Recording", "HotKey")] = RecordKey,
         [("Recording", "PauseHotKey")] = PauseKey,
         [("FileSearch", "HotKey")] = SearchKey,
+        [("FileSearch", "Enabled")] = Flag(FileSearchEnabled),
         [("General", "AutoRun")] = Flag(AutoRun),
         [("General", "RunTip")] = Flag(RunTip),
         [("General", "TrayClickScreenshot")] = Flag(TrayClickScreenshot),
@@ -314,6 +317,7 @@ internal sealed class SettingsFile
                 RecordKey = hotkey("Recording", "HotKey", d.RecordKey),
                 PauseKey = hotkey("Recording", "PauseHotKey", d.PauseKey),
                 SearchKey = hotkey("FileSearch", "HotKey", d.SearchKey),
+                FileSearchEnabled = Bool("FileSearch", "Enabled", d.FileSearchEnabled),
                 AutoRun = Bool("General", "AutoRun", false),
                 RunTip = Bool("General", "RunTip", true),
                 TrayClickScreenshot = Bool("General", "TrayClickScreenshot", false),
