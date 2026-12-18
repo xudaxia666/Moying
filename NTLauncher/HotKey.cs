@@ -18,6 +18,10 @@ public class HotKey
 {
     public const int WM_HOTKEY = 0x0312;
 
+    internal static string RegistrationError(Shortcut key, int code) => code == 1409
+        ? $"{key} 已被占用，请换一个快捷键。"
+        : $"{key} 无法注册，请换键（Windows {code}）。";
+
     // 明确保留 Windows 的错误码，注册冲突时让设置页显示原因并保留原组合键。
     [DllImport("user32.dll", ExactSpelling = true, SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]

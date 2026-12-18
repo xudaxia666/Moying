@@ -9,6 +9,7 @@
 | Bergamot Translator | [MPL-2.0，browsermt](https://github.com/browsermt/bergamot-translator/tree/9271618ebbdc5d21ac4dc4df9e72beb7ce644774)，随附 `MPL-2.0.txt` |
 | .NET 10 及 Windows Desktop Runtime | [运行时](https://github.com/dotnet/runtime)、[Windows Forms](https://github.com/dotnet/winforms)、[WPF](https://github.com/dotnet/wpf)，随附 `DotNet.txt`、`WindowsDesktop.txt` 和 `DotNet-Notices.txt` |
 | NSIS | [安装器及插件许可](https://nsis.sourceforge.io/License)，随附 `NSIS.txt` |
+| System.ServiceProcess.ServiceController 10.0.10 及相关运行库 | [MIT，.NET Runtime](https://github.com/dotnet/runtime)，仅用于可选的 NTFS 索引服务，随附 .NET 许可和第三方声明 |
 
 本项目使用 NuGet 提供的原版翻译组件。上述链接指向对应源码，可免费获取。构建原生翻译库时须同时获取该版本引用的子模块，子模块保留各自的许可。
 

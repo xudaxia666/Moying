@@ -1,5 +1,4 @@
 ﻿using System.Diagnostics;
-using System.Collections.Specialized;
 using System.Runtime.InteropServices;
 using ScreenRecorderLib;
 
@@ -570,13 +569,7 @@ internal sealed class RecordingForm : Form
         }
         try
         {
-            // 聊天输入框按文件列表接收附件；明确使用复制效果，原 MP4 继续留在保存目录。
-            var data = new DataObject();
-            data.SetFileDropList(new StringCollection { lastVideo });
-            using var effect = new MemoryStream(BitConverter.GetBytes((int)DragDropEffects.Copy));
-            data.SetData("Preferred DropEffect", false, effect);
-            // 将数据交给系统持有，关闭工具条或退出墨影后仍可粘贴。
-            Clipboard.SetDataObject(data, true, 6, 80);
+            ClipboardTransfer.CopyFile(lastVideo);
         }
         catch (ExternalException ex) when (ex.ErrorCode == unchecked((int)0x800401D0))
         {

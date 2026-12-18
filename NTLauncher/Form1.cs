@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using NTLauncher.Search;
 
 namespace NTLauncher;
 
@@ -9,6 +10,9 @@ internal sealed partial class Form1 : Form
     private LauncherSettings prefs;
     private readonly bool startInTray;
     private readonly NotifyIcon tray = new();
+    private readonly ToolStripMenuItem traySearch = new("文件搜索");
+    private readonly SearchSession searchSession;
+    private SearchForm? searchWindow;
     private readonly ContextMenuStrip menu = new();
     private readonly ToolStripMenuItem trayShot = new("截图"), trayRecord = new("屏幕录制"), trayPause = new("暂停 / 继续");
     private readonly ToolStripMenuItem trayAdminShot = new("管理员窗口截图快捷键")
@@ -37,8 +41,11 @@ internal sealed partial class Form1 : Form
     [DllImport("dwmapi.dll")] private static extern int DwmFlush();
     [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
 
-    internal Form1(bool silent)
+    internal Form1(bool silent) : this(silent, SearchSession.ForLauncher()) { }
+
+    internal Form1(bool silent, SearchSession session)
     {
+        searchSession = session;
         prefs = settingsFile.Read();
         startInTray = silent;
         Text = AppIdentity.Title;
@@ -55,6 +62,7 @@ internal sealed partial class Form1 : Form
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath) ?? SystemIcons.Application;
         header = new LauncherHeader(() => ShowPage(currentPage == LauncherPage.About)) { TabIndex = 2 };
         settings = new GeneralSettingsPage(Apply, () => ShowPage(false)) { Visible = false };
+        settings.CheckAvailability = key => shortcuts?.CheckAvailability(key);
         about = new AboutPage(header.Logo) { Visible = false };
         settings.AboutRequested += () => LayoutPage(LauncherPage.About);
         settings.SectionChanged += () =>
@@ -96,6 +104,8 @@ internal sealed partial class Form1 : Form
         trayPause.Click += (_, _) => toolbar?.PauseOrResume();
         menu.Items.AddRange(new ToolStripItem[] { trayShot, trayRecord, trayPause, new ToolStripSeparator() });
         menu.Items.Add("长截图…", null, (_, _) => OpenWorkspace(CaptureMode.Long));
+        traySearch.Click += (_, _) => OpenSearch();
+        menu.Items.Add(traySearch);
         menu.Items.Add("打开" + AppIdentity.Name, null, (_, _) => ShowPage(false));
         menu.Items.Add("通用设置…", null, (_, _) => ShowPage(true));
         trayAdminShot.Click += (_, _) => SetAdminShot(shortcuts?.Elevated == null);
@@ -140,6 +150,12 @@ internal sealed partial class Form1 : Form
         {
             return;
         }
+        // 从未打开过文件搜索时，静默启动不得触发扫描或服务授权。
+        if (searchSession.HasHistory)
+        {
+            try { searchSession.Start(); }
+            catch (Exception e) { tray.ShowBalloonTip(2500, "文件搜索", e.GetBaseException().Message, ToolTipIcon.Warning); }
+        }
         if (startInTray && prefs.RunTip)
         {
             tray.ShowBalloonTip(1800, AppIdentity.Title, hotkeyError.Length == 0 ? "已在系统托盘就绪" : hotkeyError, hotkeyError.Length == 0 ? ToolTipIcon.Info : ToolTipIcon.Warning);
@@ -149,6 +165,18 @@ internal sealed partial class Form1 : Form
         {
             SetAdminShot(true);
         }
+    }
+
+    private void OpenSearch()
+    {
+        if (exiting || picker != null || Form.ActiveForm?.Modal == true) { return; }
+        try
+        {
+            searchSession.Start();
+            if (searchWindow == null || searchWindow.IsDisposed) { searchWindow = new SearchForm(searchSession, prefs.UiFontSize); }
+            searchWindow.Reveal();
+        }
+        catch (Exception e) { MessageBox.Show(e.GetBaseException().Message, "文件搜索"); }
     }
     internal void ShowPage(bool general)
     {
@@ -275,6 +303,7 @@ internal sealed partial class Form1 : Form
         trayAdminShot.Enabled = !requestingAdminShot && shortcuts?.Active(CaptureAction.Screenshot) == true;
         trayRecord.ShortcutKeyDisplayString = shortcuts?.Active(CaptureAction.Record) == true ? prefs.RecordKey : "";
         trayPause.ShortcutKeyDisplayString = shortcuts?.Active(CaptureAction.Pause) == true ? prefs.PauseKey : "";
+        traySearch.ShortcutKeyDisplayString = shortcuts?.Active(CaptureAction.Search) == true ? prefs.SearchKey : "";
         trayPause.Visible = toolbar?.Busy == true;
         files.Detail = prefs.Folder;
         files.AccessibleDescription = prefs.Folder;
@@ -293,7 +322,8 @@ internal sealed partial class Form1 : Form
         var previousShot = shortcuts?.ScreenshotKey;
         bool autoChanged = next.AutoElevateScreenshotHotKey != prefs.AutoElevateScreenshotHotKey;
         bool changedKeys = next.HotkeysEnabled != prefs.HotkeysEnabled || next.ScreenshotEnabled != prefs.ScreenshotEnabled ||
-            next.ScreenshotKey != prefs.ScreenshotKey || next.RecordKey != prefs.RecordKey || next.PauseKey != prefs.PauseKey;
+            next.ScreenshotKey != prefs.ScreenshotKey || next.RecordKey != prefs.RecordKey || next.PauseKey != prefs.PauseKey ||
+            next.SearchKey != prefs.SearchKey;
         void Commit()
         {
             // 截图和录屏工具条只保存自身参数，只有通用设置允许修改 Windows 启动项。
@@ -316,6 +346,11 @@ internal sealed partial class Form1 : Form
         else
         {
             Commit();
+        }
+        if (prefs.UiFontSize != next.UiFontSize && searchWindow != null)
+        {
+            searchWindow.Dispose();
+            searchWindow = null;
         }
         prefs = next;
         RefreshHome();
@@ -469,6 +504,9 @@ internal sealed partial class Form1 : Form
         }
         switch (action)
         {
+            case CaptureAction.Search:
+                OpenSearch();
+                break;
             case CaptureAction.Screenshot:
                 TakeScreenshot();
                 break;
@@ -675,6 +713,8 @@ internal sealed partial class Form1 : Form
             picker?.Dispose();
             toolbar?.Dispose();
             shortcuts?.Dispose();
+            searchWindow?.Dispose();
+            searchSession.Dispose();
             tray.Visible = false;
             tray.Dispose();
             menu.Dispose();

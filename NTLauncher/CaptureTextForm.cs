@@ -1,5 +1,3 @@
-using System.Runtime.InteropServices;
-
 namespace NTLauncher;
 
 internal sealed partial class CaptureTextForm : Form
@@ -15,9 +13,12 @@ internal sealed partial class CaptureTextForm : Form
     private readonly TextAction zoom = new("") { AccessibleName = "预览缩放" };
     private readonly TextAction from = new("") { AccessibleName = "原文语言" };
     private readonly TextAction to = new("") { AccessibleName = "译文语言" };
-    private readonly TextAction copy = new("复制", "\uE8C8") { AccessibleName = "复制原文" };
-    private readonly TextAction export = new("导出", "\uE896") { AccessibleName = "导出原文 TXT" };
-    private readonly TextAction exportResult = new("导出", "\uE896") { AccessibleName = "导出译文 TXT" };
+    private readonly TextAction copy = new("", "\uE8C8") { AccessibleName = "复制原文" };
+    private readonly TextAction export = new("", "\uE896") { AccessibleName = "导出原文 TXT" };
+    private readonly TextAction exportResult = new("", "\uE896") { AccessibleName = "导出译文 TXT" };
+    private readonly TextAction foldPreview = new("只看结果"), foldOriginal = new("只看译文");
+    private readonly ToolTip tips = new();
+    private bool hidePreview, hideOriginal;
     private readonly TextEditor original = new("识别文字", false), result = new("译文", true);
     private readonly Label hint = new() { TextAlign = ContentAlignment.MiddleCenter, ForeColor = CaptureStyle.Muted, BackColor = Color.White };
     private readonly Label status = new() { AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft, UseMnemonic = false };
@@ -58,8 +59,17 @@ internal sealed partial class CaptureTextForm : Form
         preview = new CapturePreview(selection) { AccessibleName = "选区预览" };
         imagePane = new TextPane(fonts, "选区预览", preview, zoom);
         imagePane.Detail.Text = $"{selection.Width} × {selection.Height}";
-        originalPane = new TextPane(fonts, "识别结果", original, from, copy, export);
-        resultPane = new TextPane(fonts, "译文", result, to, exportResult, hint);
+        originalPane = new TextPane(fonts, "识别结果", original, from, copy, export, foldPreview);
+        resultPane = new TextPane(fonts, "译文", result, to, exportResult, foldOriginal, hint);
+        foreach (var action in new[] { copy, export, exportResult })
+        {
+            tips.SetToolTip(action, action.AccessibleName);
+        }
+        foldPreview.Click += (_, _) => ToggleReadingLayout();
+        foldOriginal.Click += (_, _) => ToggleReadingLayout();
+        status.Font = engine.Font = settings.Font = ocrLabel.Font = fonts.Compact;
+        status.TextChanged += (_, _) => tips.SetToolTip(status, status.Text);
+        header.Paint += (_, e) => e.Graphics.DrawLine(Pens.Gainsboro, 0, header.Height - 1, header.Width, header.Height - 1);
         header.Controls.AddRange([extract, translate, recognize, primary]);
         Controls.AddRange([header, imagePane, originalPane, resultPane, status, ocrLabel, engine, settings]);
 
@@ -108,45 +118,61 @@ internal sealed partial class CaptureTextForm : Form
     protected override void SetVisibleCore(bool value)
     {
         base.SetVisibleCore(value);
-        // 隐藏启动时，Windows 可能隐藏首次打开的取字或翻译窗口，但 WinForms 仍会触发 Shown。
-        // 只补显同一个窗口，避免重新建窗或再次启动识别。
-        if (value && Visible && IsHandleCreated && !IsWindowVisible(Handle))
-        {
-            const int SW_SHOW = 5;
-            ShowWindow(Handle, SW_SHOW);
-        }
+        // WinForms 仍会触发 Shown，不要重新创建窗口或再次启动识别。
+        if (value) { WindowVisibility.EnsureShown(this); }
     }
-
-    [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr handle);
-    [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr handle, int command);
 
     private void Arrange()
     {
         if (WindowState == FormWindowState.Minimized) { return; }
         int Px(int value) => LogicalToDeviceUnits(value);
-        int width = ClientSize.Width, height = ClientSize.Height, pad = Px(18);
-        header.SetBounds(0, 0, width, Px(64));
-        extract.SetBounds(pad, Px(11), Px(119), Px(42));
-        translate.SetBounds(extract.Right + Px(4), extract.Top, extract.Width, extract.Height);
-        primary.SetBounds(width - pad - Px(124), Px(12), Px(124), Px(40));
-        recognize.SetBounds(primary.Left - Px(126), primary.Top, Px(115), primary.Height);
-        int top = header.Bottom + pad, bottom = height - Px(56);
-        int half = (width - pad * 3) / 2;
-        var left = new Rectangle(pad, top, half, bottom - top);
-        var right = new Rectangle(left.Right + pad, top, width - left.Right - 2 * pad, bottom - top);
+        int width = ClientSize.Width, height = ClientSize.Height, pad = Px(10);
+        header.SetBounds(0, 0, width, Px(40));
+        int tab = Math.Max(Px(94), TextRenderer.MeasureText(extract.Text, Font).Width + Px(35));
+        extract.SetBounds(pad, 0, tab, header.Height);
+        translate.SetBounds(extract.Right + Px(4), 0, tab, header.Height);
+        int mainWidth = TextRenderer.MeasureText("发送并翻译", Font).Width + Px(42);
+        primary.SetBounds(width - pad - mainWidth, Px(4), mainWidth, Px(32));
+        recognize.SetBounds(primary.Left - tab - Px(6), primary.Top, tab, primary.Height);
+        int top = header.Bottom, bottom = height - Px(25);
+        int half = width / 2;
+        bool single = translationView ? hideOriginal : hidePreview;
+        var left = new Rectangle(0, top, half, bottom - top);
+        var right = Rectangle.FromLTRB(single ? 0 : half + Px(1), top, width, bottom);
+        imagePane.Visible = !translationView && !hidePreview;
+        originalPane.Visible = !translationView || !hideOriginal;
+        foldPreview.Visible = !translationView;
+        foldPreview.Text = hidePreview ? "显示选区" : "只看结果";
+        foldOriginal.Text = hideOriginal ? "显示原文" : "只看译文";
         imagePane.Bounds = left;
         originalPane.Bounds = translationView ? left : right;
         resultPane.Bounds = right;
         imagePane.Arrange("选区预览", null, zoom);
-        originalPane.Arrange(translationView ? "原文" : "识别结果", translationView ? from : null, export, translationView ? copy : null);
-        resultPane.Arrange("译文", to, exportResult);
+        originalPane.Arrange(translationView ? "原文" : "识别结果", translationView ? from : null, export,
+            translationView ? copy : null, translationView ? null : foldPreview);
+        resultPane.Arrange("译文", to, exportResult, fold: foldOriginal);
         hint.Bounds = result.Bounds;
         int ocrWidth = Math.Max(Px(205), ocrLabel.PreferredWidth);
         ocrLabel.SetBounds(width - pad - ocrWidth, bottom, ocrWidth, height - bottom);
-        settings.SetBounds(width - pad - Px(82), bottom + Px(9), Px(82), Px(38));
-        int engineWidth = Math.Max(Px(182), TextRenderer.MeasureText(engine.Text, engine.Font).Width + Px(12));
+        settings.SetBounds(width - pad - Px(66), bottom, Px(66), height - bottom);
+        int engineWidth = TextRenderer.MeasureText(engine.Text, engine.Font).Width + Px(12);
         engine.SetBounds((Offline ? width - pad : settings.Left - Px(6)) - engineWidth, settings.Top, engineWidth, settings.Height);
         status.SetBounds(pad + Px(2), bottom, (translationView ? engine.Left : ocrLabel.Left) - 2 * pad, height - bottom);
+    }
+
+    private void ToggleReadingLayout()
+    {
+        // 只改变可见范围。切换视图会取消翻译，收起左栏时必须保留任务、校对和选中内容。
+        if (translationView) { hideOriginal = !hideOriginal; }
+        else { hidePreview = !hidePreview; }
+        Arrange();
+        if (translationView && hint.Visible)
+        {
+            hint.Text = TranslationHint(!string.IsNullOrWhiteSpace(original.Text), !reading && work != null);
+        }
+        if (!translationView || !hideOriginal) { original.Focus(); }
+        else if (result.Visible) { result.Focus(); }
+        else { foldOriginal.Focus(); }
     }
 
     private void UpdateZoom()
@@ -174,9 +200,9 @@ internal sealed partial class CaptureTextForm : Form
         Text = AppIdentity.Caption(translationView ? "截图翻译" : "提取文字");
         ocrLabel.Visible = !translationView;
         engine.Visible = translationView;
-        engine.Text = "引擎   " + TranslationProfile.Name(selected) + "  ▾";
+        engine.Text = TranslationProfile.Name(selected) + "  ▾";
         settings.Visible = translationView && !Offline;
-        extract.Selected = imagePane.Visible = !translationView;
+        extract.Selected = !translationView;
         translate.Selected = resultPane.Visible = from.Visible = copy.Visible = translationView;
         extract.Invalidate();
         translate.Invalidate();
@@ -307,7 +333,7 @@ internal sealed partial class CaptureTextForm : Form
     {
         if (reading) { return "正在识别选区…"; }
         if (NeedsSetup) { return $"请先配置{TranslationProfile.Name(selected)}\r\n\r\n仅点击「发送并翻译」后发送原文"; }
-        if (!hasText) { return "请在左侧输入原文"; }
+        if (!hasText) { return hideOriginal ? "点击「显示原文」后输入文字" : "请在左侧输入原文"; }
         if (translating) { return "正在准备译文…"; }
         if (!Offline)
         {
@@ -454,6 +480,7 @@ internal sealed partial class CaptureTextForm : Form
         if (disposing)
         {
             CancelWork();
+            tips.Dispose();
             selection.Dispose();
         }
         base.Dispose(disposing);

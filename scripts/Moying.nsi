@@ -25,7 +25,7 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 !define MUI_UNICON "..\NTLauncher\Resources\NTLauncher.ico"
 !define MUI_ABORTWARNING
 !define MUI_WELCOMEPAGE_TITLE "安装墨影 ${VERSION}"
-!define MUI_WELCOMEPAGE_TEXT "截图、标注、长截图、文字识别、翻译与录屏。$\r$\n$\r$\n墨影会安装到当前用户的目录。更新前，请先在托盘退出正在运行的墨影。已有配置和翻译模型将保留。$\r$\n$\r$\n原作者 xudaxia666"
+!define MUI_WELCOMEPAGE_TEXT "截图、标注、长截图、文字识别、翻译、录屏与文件搜索。$\r$\n$\r$\n墨影会安装到当前用户的目录。更新前，请先在托盘退出正在运行的墨影。已有配置和翻译模型将保留。首次搜索时才建立索引，快速索引服务可另行启用。$\r$\n$\r$\n原作者 xudaxia666"
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
@@ -102,6 +102,13 @@ SectionEnd
 Section "Uninstall"
   !insertmacro RequireClosed
   SetShellVarContext current
+  ; 加速服务独立注册，不在卸载当前用户主程序时删除其他用户依赖的组件。
+  SetRegView 64
+  ReadRegStr $1 HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\MoyingIndex" "Slot"
+  SetRegView 32
+  ${If} $1 != ""
+    MessageBox MB_OK "本机的墨影 NTFS 快速索引服务将保留。如已无人使用，可在 Windows 已安装的应用中单独卸载。" /SD IDOK
+  ${EndIf}
   ; 仅清除本副本登记的启动命令，保留其它路径的启动项、用户配置、录制文件和模型。
   ReadRegStr $0 HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "墨影"
   ${If} $0 == '"$INSTDIR\Moying.exe" --tray'

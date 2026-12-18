@@ -150,6 +150,8 @@ Preserve=hello
     Assert-LauncherUI ($sizes.Visible -and $standard.Checked -and ($sizes.Controls.Text -join ',') -eq '小号,标准,大号,特大') '设置页提供四档界面字号'
     $normal = $shot.Font.SizeInPoints
     $menu = Get-LauncherField $window 'menu'
+    $search = Get-LauncherField $settings 'search'
+    Assert-LauncherUI ($search.Visible -and $search.Text -eq '' -and '文件搜索' -in $menu.Items.Text) '旧配置不自动占用搜索键，托盘提供文件搜索'
     $adminShot = $menu.Items | Where-Object { $_.Text -eq '管理员窗口截图快捷键' }
     Assert-LauncherUI ($adminShot -and !$adminShot.Checked -and !$adminShot.Enabled) '管理员窗口截图快捷键默认关闭，未启用全局键时不可用'
     $autoAdmin = $settings.Controls.Find('autoAdminShot', $true) | Select-Object -First 1
@@ -255,6 +257,19 @@ Preserve=hello
                     (Get-LauncherField $extract 'originalPane').Bounds -eq (Get-LauncherField $translate 'resultPane').Bounds) "$size 取字、翻译初始窗口和两栏对齐"
                 $ocr = Get-LauncherField $extract 'ocrLabel'
                 Assert-LauncherUI ($ocr.Width -ge $ocr.PreferredWidth) "$size 本地识别提示保持单行"
+                foreach ($view in $extract, $translate) {
+                    $field = if ($view -eq $extract) { 'original' } else { 'result' }
+                    $body = Get-LauncherField $view $field
+                    Assert-LauncherUI ($body.Height -ge 0.68 * $view.ClientSize.Height) "$size $field 正文高度至少占客户区 68%"
+                    $initial = $body.Bounds
+                    $source = Get-LauncherField $view 'original'
+                    $source.Text = '校对内容'
+                    $toggle = $view.GetType().GetMethod('ToggleReadingLayout', $flags)
+                    $toggle.Invoke($view, @())
+                    Assert-LauncherUI ($body.Width -gt 1.9 * $initial.Width -and $source.Text -eq '校对内容') "$size $field 单栏保留校对文字"
+                    $toggle.Invoke($view, @())
+                    Assert-LauncherUI ($body.Bounds -eq $initial -and $source.Text -eq '校对内容') "$size $field 恢复双栏"
+                }
             }
             finally {
                 if ($extract) { $extract.Dispose() }
@@ -364,7 +379,7 @@ Preserve=hello
     (Get-LauncherField $window 'settingsTab').PerformClick()
     Assert-LauncherUI ([int]$settings.PreviewFontSize -eq 18 -and $window.Font.SizeInPoints -gt $larger) '重建窗口后读回特大字号'
 
-    foreach ($name in 'shot','record','pause','copyColor') {
+    foreach ($name in 'shot','record','pause','search','copyColor') {
         $editor = Get-LauncherField $settings $name
         Select-ShortcutEditor $editor
         Send-ShortcutKey $editor 'Back'
@@ -376,7 +391,7 @@ Preserve=hello
     (Get-LauncherField $settings 'commit').PerformClick()
     $cleared = $file.Read()
     Assert-LauncherUI ((Get-LauncherField $settings 'feedback').Text -eq '设置已保存' -and $cleared.ScreenshotKey -eq '' -and
-        $cleared.RecordKey -eq '' -and $cleared.PauseKey -eq '' -and $cleared.Screenshot.CopyColorKey.Empty) '四个快捷键清空后保存并读回空值'
+        $cleared.RecordKey -eq '' -and $cleared.PauseKey -eq '' -and $cleared.SearchKey -eq '' -and $cleared.Screenshot.CopyColorKey.Empty) '五个快捷键清空后保存并读回空值'
 
     # 模拟打开设置后外部程序修改同一项，失败时保留预览并避免覆盖磁盘版本。
     $edited = [IO.File]::ReadAllText($ini).Replace('UiFontSize=18', 'UiFontSize=16')

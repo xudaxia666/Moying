@@ -67,6 +67,8 @@ internal sealed record LauncherSettings
     public string ScreenshotKey { get; init; } = "Ctrl+Alt+A";
     public string RecordKey { get; init; } = "Ctrl+Alt+S";
     public string PauseKey { get; init; } = "Ctrl+Alt+P";
+    // 仅新安装模板预填搜索键。旧配置缺少此字段时不抢占用户的现有组合键。
+    public string SearchKey { get; init; } = "";
     public bool AutoRun
     {
         get; init;
@@ -101,6 +103,7 @@ internal sealed record LauncherSettings
         [("General", "HotKey")] = ScreenshotKey,
         [("Recording", "HotKey")] = RecordKey,
         [("Recording", "PauseHotKey")] = PauseKey,
+        [("FileSearch", "HotKey")] = SearchKey,
         [("General", "AutoRun")] = Flag(AutoRun),
         [("General", "RunTip")] = Flag(RunTip),
         [("General", "TrayClickScreenshot")] = Flag(TrayClickScreenshot),
@@ -310,6 +313,7 @@ internal sealed class SettingsFile
                 ScreenshotKey = hotkey("General", "HotKey", d.ScreenshotKey),
                 RecordKey = hotkey("Recording", "HotKey", d.RecordKey),
                 PauseKey = hotkey("Recording", "PauseHotKey", d.PauseKey),
+                SearchKey = hotkey("FileSearch", "HotKey", d.SearchKey),
                 AutoRun = Bool("General", "AutoRun", false),
                 RunTip = Bool("General", "RunTip", true),
                 TrayClickScreenshot = Bool("General", "TrayClickScreenshot", false),

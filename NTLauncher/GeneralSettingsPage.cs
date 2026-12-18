@@ -8,7 +8,7 @@ internal sealed class GeneralSettingsPage : UserControl
     private readonly StartupRegistration startup = new(AppIdentity.ExecutablePath);
     private readonly Label startupHint = Caption("");
     private readonly LauncherSwitch autoCopyVideo = new("录制完成后自动复制视频"), hideToolbarAfterCopy = new("复制成功后自动收起工具条");
-    private readonly ShortcutEditor shot = new(), record = new(), pause = new();
+    private readonly ShortcutEditor shot = new(), record = new(), pause = new(), search = new();
     private readonly ShortcutEditor copyColor = new() { ForSelection = true };
     private readonly LauncherSwitch autoAdminShot = new("自动启用管理员窗口截图快捷键") { Name = "autoAdminShot" };
     private readonly Label adminShotHint = Caption("");
@@ -36,12 +36,15 @@ internal sealed class GeneralSettingsPage : UserControl
     private readonly LauncherButton browse = new("浏览…"), commit = new("保存设置") { Primary = true }, cancelButton = new("取消");
     private readonly (Label Label, ShortcutEditor Editor)[] shortcuts;
     private readonly ToolTip tips = new();
+    private readonly HashSet<ShortcutEditor> editedKeys = new();
+    private string shortcutWarning = "";
+    internal Func<Shortcut, string?>? CheckAvailability { get; set; }
     public ShortcutEditor? ActiveEditor => shortcuts.FirstOrDefault(row => row.Editor.Focused).Editor;
     public event Action? SectionChanged;
     public event Action? AboutRequested;
 
     // 只展开一组，保留其它分组的编辑控件及草稿。小屏时只滚动中间区域，操作栏始终固定。
-    private int BodyHeight => keysHeader.Expanded ? 264 : recordHeader.Expanded ? 286 : trayHeader.Expanded ? 204 : 0;
+    private int BodyHeight => keysHeader.Expanded ? 120 + shortcuts.Length * 36 : recordHeader.Expanded ? 286 : trayHeader.Expanded ? 204 : 0;
     private int ContentHeight => FontSizePicker.LogicalHeight + 150 + BodyHeight;
     public int LogicalHeight => ContentHeight + 82;
 
@@ -52,7 +55,7 @@ internal sealed class GeneralSettingsPage : UserControl
         DoubleBuffered = true;
         ResizeRedraw = true;
         shortcuts = [(Caption("截图"), shot), (Caption("录屏 / 停止"), record),
-            (Caption("暂停 / 继续"), pause), (Caption("选区复制色值"), copyColor)];
+            (Caption("暂停 / 继续"), pause), (Caption("文件搜索"), search), (Caption("选区复制色值"), copyColor)];
         keyboard.Controls.AddRange([enable, autoAdminShot, adminShotHint]);
         adminShotHint.ForeColor = LauncherStyle.Muted;
         enable.CheckedChanged += (_, _) => UpdateAdminShotHint();
@@ -61,7 +64,13 @@ internal sealed class GeneralSettingsPage : UserControl
         foreach (var (label, editor) in shortcuts)
         {
             editor.AccessibleName = label.Text + "快捷键";
+            editor.CheckAvailability = key => CheckAvailability?.Invoke(key);
             editor.TextChanged += (_, _) => tips.SetToolTip(editor, editor.Text + "\n" + editor.AccessibleDescription);
+            editor.Captured += edited =>
+            {
+                editedKeys.Add(edited);
+                ValidateShortcuts(edited);
+            };
             tips.SetToolTip(editor, editor.AccessibleDescription);
             keyboard.Controls.AddRange([label, editor]);
         }
@@ -118,6 +127,7 @@ internal sealed class GeneralSettingsPage : UserControl
                 var draft = Draft();
                 persist(original, draft, startup);
                 original = draft;
+                editedKeys.Clear();
                 ShowStartup();
                 if (trayHeader.Expanded)
                 {
@@ -262,11 +272,15 @@ internal sealed class GeneralSettingsPage : UserControl
 
     public void LoadSettings(LauncherSettings p)
     {
+        editedKeys.Clear();
+        shortcutWarning = "";
+        foreach (var row in shortcuts) { row.Editor.Conflict = false; }
         original = p;
         fontSize.Value = p.UiFontSize;
         shot.Text = p.ScreenshotKey;
         record.Text = p.RecordKey;
         pause.Text = p.PauseKey;
+        search.Text = p.SearchKey;
         copyColor.Text = p.Screenshot.CopyColorKey.ToString();
         enable.Checked = p.HotkeysEnabled;
         autoAdminShot.Checked = p.AutoElevateScreenshotHotKey;
@@ -330,28 +344,64 @@ internal sealed class GeneralSettingsPage : UserControl
         return new ArgumentException(message);
     }
 
+    private void ValidateShortcuts(ShortcutEditor? current)
+    {
+        // 优先标出正在编辑的键。冲突只存在于草稿，保留可编辑状态以便互换两个动作。
+        foreach (var (_, editor) in shortcuts)
+        {
+            if (editor.Conflict) { editor.Conflict = false; editor.Invalidate(); }
+        }
+        string? error = null;
+        ShortcutEditor? field = null;
+        foreach (var (_, box) in shortcuts.OrderByDescending(row => row.Editor == current))
+        {
+            field = box;
+            if (!Shortcut.TryParse(box.Text, out var parsed, box.ForSelection))
+            {
+                error = "请输入有效组合键或使用 Backspace 清除。";
+                break;
+            }
+            if (parsed.Empty) { continue; }
+            foreach (var (label, other) in shortcuts)
+            {
+                if (box == other) { continue; }
+                // 选区取色是局部键，只和实际启用的全局动作互斥。
+                if ((box.ForSelection || other.ForSelection) &&
+                    (!enable.Checked || (box == shot || other == shot) && !captureEnabled.Checked)) { continue; }
+                if (Shortcut.TryParse(other.Text, out var peer, other.ForSelection) && peer == parsed)
+                {
+                    error = $"{parsed} 与「{label.Text}」相同，请换键。";
+                    break;
+                }
+            }
+            if (error != null) { break; }
+            // 未启用的旧配置不能阻止修改无关选项。新录入的全局键即使总开关关闭也要验证。
+            if (editedKeys.Contains(box) && Shortcut.Valid(parsed))
+            {
+                error = CheckAvailability?.Invoke(parsed);
+                if (error != null) { break; }
+            }
+        }
+        if (error != null && field != null)
+        {
+            field.Conflict = true;
+            field.Invalidate();
+            shortcutWarning = error;
+            feedback.ForeColor = LauncherStyle.Red;
+            feedback.Text = error;
+            if (current == null) { throw ValidationError(field, error); }
+        }
+        else
+        {
+            if (feedback.Text == shortcutWarning || feedback.Text == "设置已保存") { feedback.Text = ""; }
+            shortcutWarning = "";
+        }
+    }
+
     private LauncherSettings Draft()
     {
-        if (!Shortcut.TryParse(copyColor.Text, out var colorKey, forSelection: true))
-        {
-            throw ValidationError(copyColor, "请输入可用于选区取色的快捷键。");
-        }
-        var keys = new HashSet<Shortcut>();
-        foreach (var box in new[] { shot, record, pause })
-        {
-            if (!Shortcut.TryParse(box.Text, out var parsed))
-            {
-                throw ValidationError(box, "请输入有效组合键或使用 Backspace 清除。");
-            }
-            if (!parsed.Empty && !keys.Add(parsed))
-            {
-                throw ValidationError(box, "三个动作不能使用相同的快捷键。");
-            }
-            if (!colorKey.Empty && parsed == colorKey && enable.Checked && (box != shot || captureEnabled.Checked))
-            {
-                throw ValidationError(copyColor, "选区复制色值与已启用的全局快捷键重复。");
-            }
-        }
+        ValidateShortcuts(null);
+        Shortcut.TryParse(copyColor.Text, out var colorKey, forSelection: true);
         if (!Path.IsPathFullyQualified(folder.Text.Trim()))
         {
             throw ValidationError(folder, "请选择完整的保存目录。");
@@ -363,6 +413,7 @@ internal sealed class GeneralSettingsPage : UserControl
             ScreenshotKey = shot.Text,
             RecordKey = record.Text,
             PauseKey = pause.Text,
+            SearchKey = search.Text,
             HotkeysEnabled = enable.Checked,
             AutoElevateScreenshotHotKey = autoAdminShot.Checked,
             AutoCopyVideo = autoCopyVideo.Checked,

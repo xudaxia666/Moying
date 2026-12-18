@@ -1,4 +1,3 @@
-using System.Collections.Specialized;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 
@@ -183,11 +182,7 @@ internal static class ImageFinish
         {
             try
             {
-                var files = new DataObject();
-                files.SetFileDropList(new StringCollection { destination });
-                using var effect = new MemoryStream(BitConverter.GetBytes((int)DragDropEffects.Copy));
-                files.SetData("Preferred DropEffect", false, effect);
-                Clipboard.SetDataObject(files, true, 6, 80);
+                ClipboardTransfer.CopyFile(destination);
             }
             catch (Exception ex)
             {

@@ -25,8 +25,50 @@ $work = (New-Item -Path (Join-Path $temp "Moying-build-$id") -ItemType Directory
 $payload = Join-Path $work 'app'
 try {
     # 每次从空目录发布。既不枚举本机安装目录，也不打包 bin 下的用户 INI、模型或凭证。
+    dotnet restore $project -r win-x64 -p:Platform=x64 -p:MoyingInstaller=true -p:SelfContained=true `
+        -p:RuntimeFrameworkVersion=$RuntimeVersion --nologo
+    if ($LASTEXITCODE) { throw '无法还原墨影发布依赖' }
+    $packages = (dotnet nuget locals global-packages --list) -replace '^.*?:\s+', ''
+    $licenses = (New-Item -Path (Join-Path $payload 'licenses') -ItemType Directory).FullName
+    $core = Join-Path $packages "microsoft.netcore.app.runtime.win-x64\$RuntimeVersion"
+    $desktop = Join-Path $packages "microsoft.windowsdesktop.app.runtime.win-x64\$RuntimeVersion"
+    Copy-Item (Join-Path $core 'LICENSE.TXT') (Join-Path $licenses 'DotNet.txt')
+    Copy-Item (Join-Path $core 'THIRD-PARTY-NOTICES.TXT') (Join-Path $licenses 'DotNet-Notices.txt')
+    Copy-Item (Join-Path $desktop 'LICENSE') (Join-Path $licenses 'WindowsDesktop.txt')
+    Copy-Item (Join-Path $packages 'screenrecorderlib\7.0.1\LICENSE') (Join-Path $licenses 'ScreenRecorderLib.txt')
+    Copy-Item (Join-Path $PSScriptRoot 'MPL-2.0.txt') $licenses
+    $nsisLicense = Join-Path (Split-Path -Parent $MakeNsis) 'COPYING'
+    if (!(Test-Path $nsisLicense)) { $nsisLicense = Join-Path (Split-Path -Parent $MakeNsis) '..\COPYING' }
+    Copy-Item $nsisLicense (Join-Path $licenses 'NSIS.txt')
+    Copy-Item (Join-Path $root 'LICENSE'),(Join-Path $root 'THIRD-PARTY-NOTICES.md') $payload
+
+    # 主安装程序维持当前用户权限。只有用户在文件搜索中主动选择加速才启动独立安装器。
+    $service = Join-Path $work 'index'
+    $serviceSetup = Join-Path $work 'Moying.IndexSetup.exe'
+    dotnet publish (Join-Path $root 'IndexService\Moying.IndexService.csproj') -c Release -r win-x64 --self-contained true `
+        -p:MoyingRuntimeVersion=$RuntimeVersion -p:Version=$version -p:DebugType=None -p:DebugSymbols=false `
+        -p:PublishTrimmed=true -p:TrimMode=partial -p:ContinuousIntegrationBuild=true -o $service --nologo
+    if ($LASTEXITCODE -or !(Test-Path -LiteralPath (Join-Path $service 'Moying.IndexService.exe'))) { throw '索引服务发布失败' }
+    $serviceConfig = Get-Content -LiteralPath (Join-Path $service 'Moying.IndexService.runtimeconfig.json') -Raw | ConvertFrom-Json
+    if ($serviceConfig.runtimeOptions.includedFrameworks[0].version -ne $RuntimeVersion) { throw '服务运行时版本不符' }
+    Copy-Item $licenses -Destination (Join-Path $service 'licenses') -Recurse
+    $serviceDelete = Join-Path $work 'remove-index.nsh'
+    $removeIndex = @(
+        foreach ($file in Get-ChildItem -LiteralPath $service -File -Recurse) {
+            'Delete "$INSTDIR\$Slot\' + [IO.Path]::GetRelativePath($service,$file.FullName) + '"'
+        }
+        foreach ($dir in Get-ChildItem -LiteralPath $service -Directory -Recurse | Sort-Object FullName -Descending) {
+            'RMDir "$INSTDIR\$Slot\' + [IO.Path]::GetRelativePath($service,$dir.FullName) + '"'
+        }
+    )
+    Set-Content -LiteralPath $serviceDelete -Value $removeIndex -Encoding utf8BOM
+    & $MakeNsis /V2 /INPUTCHARSET UTF8 "/DVERSION=$version" "/DOUTPUT=$serviceSetup" "/DSERVICE=$service" `
+        "/DDELETE_LIST=$serviceDelete" (Join-Path $PSScriptRoot 'IndexService.nsi')
+    if ($LASTEXITCODE -or !(Test-Path -LiteralPath $serviceSetup)) { throw '快速索引组件打包失败' }
+
+    $setupHash = (Get-FileHash -LiteralPath $serviceSetup -Algorithm SHA256).Hash
     dotnet publish $project -c Release -r win-x64 -p:Platform=x64 -p:MoyingInstaller=true --self-contained true `
-        -p:RuntimeFrameworkVersion=$RuntimeVersion -p:DebugType=None -p:DebugSymbols=false `
+        -p:RuntimeFrameworkVersion=$RuntimeVersion -p:MoyingIndexSetupHash=$setupHash -p:DebugType=None -p:DebugSymbols=false `
         -p:SatelliteResourceLanguages=zh-Hans -p:ContinuousIntegrationBuild=true -o $payload --nologo
     if ($LASTEXITCODE) { throw '墨影发布失败' }
     $config = Join-Path $payload 'config.ini'
@@ -43,19 +85,7 @@ try {
         throw '桌面运行时与指定版本不符'
     }
 
-    $packages = (dotnet nuget locals global-packages --list) -replace '^.*?:\s+', ''
-    $licenses = (New-Item -Path (Join-Path $payload 'licenses') -ItemType Directory).FullName
-    $core = Join-Path $packages "microsoft.netcore.app.runtime.win-x64\$RuntimeVersion"
-    $desktop = Join-Path $packages "microsoft.windowsdesktop.app.runtime.win-x64\$RuntimeVersion"
-    Copy-Item (Join-Path $core 'LICENSE.TXT') (Join-Path $licenses 'DotNet.txt')
-    Copy-Item (Join-Path $core 'THIRD-PARTY-NOTICES.TXT') (Join-Path $licenses 'DotNet-Notices.txt')
-    Copy-Item (Join-Path $desktop 'LICENSE') (Join-Path $licenses 'WindowsDesktop.txt')
-    Copy-Item (Join-Path $packages 'screenrecorderlib\7.0.1\LICENSE') (Join-Path $licenses 'ScreenRecorderLib.txt')
-    Copy-Item (Join-Path $PSScriptRoot 'MPL-2.0.txt') $licenses
-    $nsisLicense = Join-Path (Split-Path -Parent $MakeNsis) 'COPYING'
-    if (!(Test-Path $nsisLicense)) { $nsisLicense = Join-Path (Split-Path -Parent $MakeNsis) '..\COPYING' }
-    Copy-Item $nsisLicense (Join-Path $licenses 'NSIS.txt')
-    Copy-Item (Join-Path $root 'LICENSE'),(Join-Path $root 'THIRD-PARTY-NOTICES.md') $payload
+    Copy-Item -LiteralPath $serviceSetup -Destination $payload
 
     # 卸载只按本次发布的相对路径逐个删除文件。普通 RMDir 遇到用户文件会保留目录。
     $deleteList = Join-Path $work 'uninstall.nsh'

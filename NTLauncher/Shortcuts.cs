@@ -4,7 +4,7 @@ namespace NTLauncher;
 
 internal enum CaptureAction
 {
-    Screenshot = 1, Record = 2, Pause = 3
+    Screenshot = 1, Record = 2, Pause = 3, Search = 4
 }
 
 internal readonly record struct Shortcut(KeyModifiers Modifiers, Keys Key)
@@ -14,6 +14,7 @@ internal readonly record struct Shortcut(KeyModifiers Modifiers, Keys Key)
     {
         CaptureAction.Screenshot => "截图",
         CaptureAction.Record => "录屏 / 开始 / 停止",
+        CaptureAction.Search => "文件搜索",
         _ => "暂停 / 继续"
     };
     public static bool ValidKey(Keys k) => k is >= Keys.A and <= Keys.Z or >= Keys.D0 and <= Keys.D9 or >= Keys.F1 and <= Keys.F24 or >= Keys.NumPad0 and <= Keys.Divide
@@ -123,9 +124,14 @@ internal readonly record struct Shortcut(KeyModifiers Modifiers, Keys Key)
     [DllImport("user32.dll")] private static extern short GetKeyState(int key);
 }
 
-internal sealed class ShortcutEditor : Control
+internal sealed class ShortcutEditor : Control, IMessageFilter
 {
+    private KeyModifiers held;
+    private Keys captured;
+    internal Func<Shortcut, string?>? CheckAvailability { get; set; }
     public bool ForSelection { get; init; }
+    internal event Action<ShortcutEditor>? Captured;
+    internal bool Conflict { get; set; }
 
     public ShortcutEditor()
     {
@@ -138,7 +144,13 @@ internal sealed class ShortcutEditor : Control
         AccessibleDescription = "点击后按组合键。取色支持单键，Backspace 清除。";
     }
 
-    public void CaptureShortcut(Shortcut value) => Text = value.ToString();
+    public void CaptureShortcut(Shortcut value)
+    {
+        captured = value.Key;
+        Text = value.ToString();
+        // 即便重复按同一个键，也要重新判断外部占用是否已经解除。
+        Captured?.Invoke(this);
+    }
 
     protected override void OnMouseDown(MouseEventArgs e)
     {
@@ -159,13 +171,67 @@ internal sealed class ShortcutEditor : Control
     protected override void OnGotFocus(EventArgs e)
     {
         base.OnGotFocus(e);
+        held = Shortcut.FromKeyData(ModifierKeys).Modifiers;
+        captured = Keys.None;
+        Application.AddMessageFilter(this);
         Invalidate();
     }
 
     protected override void OnLostFocus(EventArgs e)
     {
+        Application.RemoveMessageFilter(this);
+        held = KeyModifiers.None;
+        captured = Keys.None;
         base.OnLostFocus(e);
         Invalidate();
+    }
+
+    protected override void OnHandleDestroyed(EventArgs e)
+    {
+        Application.RemoveMessageFilter(this);
+        base.OnHandleDestroyed(e);
+    }
+
+    private static KeyModifiers Modifier(Keys key) => key switch
+    {
+        Keys.ControlKey or Keys.LControlKey or Keys.RControlKey => KeyModifiers.Ctrl,
+        Keys.Menu or Keys.LMenu or Keys.RMenu => KeyModifiers.Alt,
+        Keys.ShiftKey or Keys.LShiftKey or Keys.RShiftKey => KeyModifiers.Shift,
+        Keys.LWin or Keys.RWin => KeyModifiers.Windows,
+        _ => KeyModifiers.None
+    };
+
+    bool IMessageFilter.PreFilterMessage(ref Message m)
+    {
+        // 有些按键释放消息会交给所属主窗体。只在录入框聚焦时观察本 UI 线程的消息，
+        // 同时覆盖两种投递目标，始终让消息继续分发，不监听其他程序。
+        const int WM_KEYDOWN = 0x0100, WM_KEYUP = 0x0101, WM_SYSKEYDOWN = 0x0104, WM_SYSKEYUP = 0x0105;
+        if (m.Msg is not (WM_KEYDOWN or WM_SYSKEYDOWN or WM_KEYUP or WM_SYSKEYUP) || !Focused ||
+            (m.HWnd != Handle && m.HWnd != FindForm()?.Handle)) { return false; }
+        Keys key = (Keys)m.WParam;
+        var modifier = Modifier(key);
+        if (m.Msg is WM_KEYDOWN or WM_SYSKEYDOWN)
+        {
+            held |= modifier;
+        }
+        else
+        {
+            if (modifier != KeyModifiers.None) { held &= ~modifier; }
+            else if (key == captured) { captured = Keys.None; }
+            else if (Shortcut.ValidKey(key))
+            {
+                // 外部全局键会吞掉主键的按下消息，松开时系统修饰位也可能已复位。
+                // 仅用本次聚焦期间的修饰键补验被占用的组合，不把单独的松开事件当成新设置。
+                var candidate = new Shortcut(held, key);
+                if (Shortcut.Valid(candidate) && Shortcut.Valid(candidate, ForSelection) &&
+                    CheckAvailability?.Invoke(candidate) != null)
+                {
+                    CaptureShortcut(candidate);
+                    captured = Keys.None;
+                }
+            }
+        }
+        return false;
     }
 
     protected override void OnPaint(PaintEventArgs e)
@@ -175,7 +241,7 @@ internal sealed class ShortcutEditor : Control
         g.Clear(LauncherStyle.Paper);
         var area = ClientRectangle;
         float d = DeviceDpi / 96f;
-        if (Focused)
+        if (Focused || Conflict)
         {
             LauncherStyle.Box(g, new RectangleF(d, d, Width - 2 * d, Height - 2 * d), 5 * d,
                 Color.FromArgb(255, 245, 242), LauncherStyle.Red, d);
@@ -218,6 +284,22 @@ internal sealed class ShortcutRegistry : IDisposable
     }
     public bool Resolve(int id, out (CaptureAction Action, Shortcut Key) result) => dispatch.TryGetValue(id, out result);
     public bool Active(CaptureAction action) => dispatch.Values.Any(v => v.Action == action);
+
+    // 仅在录入新键时短暂试注册。已归本实例持有的键（含管理员截图键）可以在动作之间互换。
+    public string? CheckAvailability(Shortcut key)
+    {
+        if (key.Empty || owned.ContainsKey(key)) { return null; }
+        const int probeId = 0xB001; // 与正式注册的 0x3100–0xAFFF 分离，消息不能分发给任何动作。
+        if (!HotKey.RegisterHotKey(window, probeId, key.Modifiers | KeyModifiers.NoRepeat, key.Key))
+        {
+            return HotKey.RegistrationError(key, Marshal.GetLastWin32Error());
+        }
+        if (!HotKey.UnregisterHotKey(window, probeId))
+        {
+            return $"{key} 试注册释放失败（Windows {Marshal.GetLastWin32Error()}）。";
+        }
+        return null;
+    }
 
     public void EnableElevated(ElevatedScreenshotHotKey worker)
     {
@@ -268,6 +350,7 @@ internal sealed class ShortcutRegistry : IDisposable
         }
         yield return (CaptureAction.Record, p.RecordKey);
         yield return (CaptureAction.Pause, p.PauseKey);
+        yield return (CaptureAction.Search, p.SearchKey);
     }
     public List<string> Apply(LauncherSettings prefs, Action commit, bool startup = false)
     {
@@ -296,7 +379,8 @@ internal sealed class ShortcutRegistry : IDisposable
                     } while (owned.ContainsValue(id));
                     if (!HotKey.RegisterHotKey(window, id, key.Modifiers | KeyModifiers.NoRepeat, key.Key))
                     {
-                        errors.Add($"{Shortcut.Caption(action)}：{text} 无法注册（Windows {Marshal.GetLastWin32Error()}）");
+                        int error = Marshal.GetLastWin32Error();
+                        errors.Add($"{Shortcut.Caption(action)}：{HotKey.RegistrationError(key, error)}");
                         continue;
                     }
                     owned.Add(key, id);

@@ -4,7 +4,7 @@
     <OutputType>WinExe</OutputType>
     <AssemblyName>Moying</AssemblyName>
     <Product>墨影</Product>
-    <Version>1.0.3</Version>
+    <Version>1.1.0</Version>
     <Authors>xudaxia666</Authors>
     <Copyright>Copyright © 2026 xudaxia666</Copyright>
     <RepositoryUrl>https://github.com/xudaxia666/Moying</RepositoryUrl>
@@ -33,6 +33,8 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="Moying.SearchTests" />
+    <AssemblyMetadata Include="IndexSetupSha256" Value="$(MoyingIndexSetupHash)" Condition="'$(MoyingIndexSetupHash)' != ''" />
     <PackageReference Include="BergamotTranslatorSharp" Version="0.7.0" />
     <PackageReference Include="ScreenRecorderLib" Version="7.0.1" />
     <EmbeddedResource Include="Resources\TranslationModels.json" />
