@@ -42,6 +42,8 @@ internal sealed partial class RecordingAreaForm
     {
         get; private set;
     }
+    // 屏幕像素坐标，表示贴图的显示范围或长截图的采集范围。
+    internal Rectangle OutputBounds { get; private set; }
     internal Bitmap? TakeOutput()
     {
         var result = output;
@@ -306,6 +308,7 @@ internal sealed partial class RecordingAreaForm
         {
             // 首帧随窗口交给长截图，直接移交独立裁剪结果。
             output = FrozenDesktop.Clone(r, PixelFormat.Format32bppArgb);
+            OutputBounds = Choice.Bounds;
             ExitWith(ImageAction.Long);
             return;
         }
@@ -574,6 +577,10 @@ internal sealed partial class RecordingAreaForm
             }
             else
             {
+                if (action == ImageAction.Pin)
+                {
+                    OutputBounds = GetPinBounds(editing);
+                }
                 output = image;
                 image = null;
             }
@@ -591,6 +598,26 @@ internal sealed partial class RecordingAreaForm
             if (!IsDisposed) { MessageBox.Show(this, ex.GetBaseException().Message, "截图", MessageBoxButtons.OK, MessageBoxIcon.Information); }
         }
         finally { image?.Dispose(); }
+    }
+    private Rectangle GetPinBounds(ScreenshotCanvas canvas)
+    {
+        // 关闭工作区后画布会被释放，先记录最终选区的屏幕像素坐标，保留跨屏和负坐标。
+        var bounds = canvas.RectangleToScreen(canvas.ClientRectangle);
+        if (documentViewport != null)
+        {
+            // 长图可能已滚动到屏幕外，沿用整图适屏显示，尽量贴近当前画布。
+            var work = Screen.FromControl(documentViewport).WorkingArea;
+            double scale = Math.Min(1, Math.Min(work.Width / (double)bounds.Width, work.Height / (double)bounds.Height));
+            bounds.Size = new Size(Math.Max(1, (int)(bounds.Width * scale)), Math.Max(1, (int)(bounds.Height * scale)));
+            bounds.X = Math.Clamp(bounds.X, work.Left, work.Right - bounds.Width);
+            bounds.Y = Math.Clamp(bounds.Y, work.Top, work.Bottom - bounds.Height);
+        }
+        else if (shade.Checked)
+        {
+            // 阴影在原图四周额外留白，向外扩展窗口才能保持正文原位。
+            bounds.Inflate(ImageFinish.ShadowPadding, ImageFinish.ShadowPadding);
+        }
+        return bounds;
     }
     private void ExitWith(ImageAction action)
     {

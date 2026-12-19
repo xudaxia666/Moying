@@ -4,7 +4,7 @@
 
 墨影（Moying）是 Windows x64 独立桌面工具，支持截图、标注、滚动长截图、文字识别、翻译、录屏和本地文件搜索。构建与运行均无需安装 QQ 或携带 QQ 截图组件。录屏使用 ScreenRecorderLib 7.0.1 和 Windows Media Foundation 生成 H.264 MP4。[上游启动器](https://github.com/acomma/QQScreenShotLauncher/tree/1.0.3) · [录制交互参考](https://github.com/webadderallorg/Recordly/blob/main/README.zh-CN.md)
 
-**[下载 1.2.0 安装版](https://github.com/xudaxia666/Moying/releases/download/v1.2.0/Moying-1.2.0-win-x64-Setup.exe)** · **[下载 1.2.0 免安装版](https://github.com/xudaxia666/Moying/releases/download/v1.2.0/Moying-1.2.0-win-x64-Portable.zip)** · [版本说明及 SHA-256](https://github.com/xudaxia666/Moying/releases/tag/v1.2.0) · [文件搜索验收](docs/native-search-delivery.md) · [截图与识别性能](docs/performance-2026-12-17.md) · [界面署名许可](LICENSE)
+**[下载 1.2.1 安装版](https://github.com/xudaxia666/Moying/releases/download/v1.2.1/Moying-1.2.1-win-x64-Setup.exe)** · **[下载 1.2.1 免安装版](https://github.com/xudaxia666/Moying/releases/download/v1.2.1/Moying-1.2.1-win-x64-Portable.zip)** · [版本说明及 SHA-256](https://github.com/xudaxia666/Moying/releases/tag/v1.2.1) · [文件搜索验收](docs/native-search-delivery.md) · [截图与识别性能](docs/performance-2026-12-17.md) · [界面署名许可](LICENSE)
 
 <p>
   <img src="docs/images/launcher-home.png" width="43%" alt="墨影主窗口，屏幕截图、屏幕录制与录屏目录" />
@@ -18,7 +18,7 @@
 - **安装版** 支持开始菜单入口和卸载。安装程序会检查 [Microsoft Visual C++ x64 运行库](https://aka.ms/vs/17/release/vc_redist.x64.exe)。升级前从托盘退出旧版，安装到原目录，原有配置和离线模型将保留。
 - **免安装版** 随附应用本地的 x64 VC++ 运行库。完整解压 ZIP 到当前用户可写的位置，运行 `Moying\Moying.exe`。更新前先退出，解压到空目录，按需迁移旧目录的 `config.ini` 和 `TranslationModels`，避免覆盖个人设置。索引仍存放在当前用户的本地应用数据目录。
 
-发布包未签名。请核对发布页中对应的 `.sha256` 文件，例如在 PowerShell 运行 `Get-FileHash .\Moying-1.2.0-win-x64-Portable.zip -Algorithm SHA256`。
+发布包未签名。请核对发布页中对应的 `.sha256` 文件，例如在 PowerShell 运行 `Get-FileHash .\Moying-1.2.1-win-x64-Portable.zip -Algorithm SHA256`。
 
 双击 `Moying.exe` 或单击托盘图标打开墨影。同一 Windows 用户在同一登录会话中共享一个托盘实例。再次双击其他目录里的墨影会调出已运行的实例，重复以 `--tray` 启动会静默退出。通用设置中可以选择让托盘单击直接截图。
 
@@ -94,6 +94,8 @@ Windows x64 版使用 Rust 保存和查询索引，.NET 继续处理用户授权
 打开截图工作区即可取色。鼠标右侧的放大镜常驻显示选区尺寸、屏幕坐标、十六进制和 RGB 色值，靠近屏幕边缘时会自动换位。黑白框标出鼠标所指的原始像素。按 C 将该点的 `#RRGGBB` 和 `rgb(r, g, b)` 分两行复制，可以连续取色、继续拖框或按 Esc 退出。在「通用设置 → 快捷键 → 选区复制色值」中可更换按键。
 
 截图选区有八个调整点，顶部可设置圆角和阴影。下方单击形状、箭头或画笔即可绘制；贴近当前工具的属性条可调粗细和颜色。序号右侧箭头切换「文本／序号」，马赛克右侧箭头切换「马赛克／高亮／水印」。左侧「截图选项」可识别敏感文字并预览遮盖范围。绿勾或 Enter 复制图片，Ctrl+S 保存 PNG，Esc 取消。转发菜单可复制图片，或将 PNG 保存为文件附件后复制。
+
+点击「钉在桌面」，截图会按当前选区的位置和大小置顶显示。开启阴影时，图片内容仍与选区对齐。按住贴图拖动可调整位置，按 Esc 关闭。
 
 选择「文本」后，在截图上单击即可输入。输入框背景透明，文字使用所选颜色和字号。按 Shift+Enter 换行，Enter 确认，Esc 取消当前文字。
 
@@ -182,7 +184,7 @@ pwsh -File .\tests\Test-StartupSettings.ps1
 pwsh -File .\scripts\Build-Installer.ps1
 ~~~
 
-在 Windows 桌面环境使用运行时不低于目标程序的 PowerShell 执行界面回归。下例使用 PowerShell 7.6 以上，测试会暂时进入截图和录屏选区并取消。只验证设置时可省略 `-CheckCapture`。
+在 Windows 桌面环境使用运行时不低于目标程序的 PowerShell 执行界面回归。下例使用 PowerShell 7.6 以上，测试会暂时进入截图和录屏选区，验证取消操作和贴图位置。测试不会保存或复制截图。只验证设置时可省略 `-CheckCapture`。
 
 ~~~powershell
 pwsh -NoProfile -STA -File .\tests\Test-LauncherUI.ps1 -ProgramDirectory .\NTLauncher\bin\x64\Release\net10.0-windows\win-x64 -CheckCapture

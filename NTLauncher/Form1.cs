@@ -435,6 +435,7 @@ internal sealed partial class Form1 : Form
                 RememberScreenshotSettings(before, surface);
                 var selected = surface.Choice;
                 var action = surface.ActionTaken;
+                var bounds = surface.OutputBounds;
                 var result = surface.TakeOutput();
                 var lease = surface.TakeWindowLease();
                 var selectedMode = surface.Mode;
@@ -469,7 +470,7 @@ internal sealed partial class Form1 : Form
                         }
                         try
                         {
-                            CompleteScreenshotAction(action, selected, result, lease, RestorePending);
+                            CompleteScreenshotAction(action, bounds, result, lease, RestorePending);
                         }
                         finally { result?.Dispose(); }
                         return;

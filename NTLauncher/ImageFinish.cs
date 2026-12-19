@@ -234,7 +234,7 @@ internal sealed class PinnedCaptureForm : Form
     private readonly ContextMenuStrip menu = new();
     private Point? grab;
 
-    public PinnedCaptureForm(Bitmap source)
+    public PinnedCaptureForm(Bitmap source, Rectangle bounds)
     {
         ArgumentNullException.ThrowIfNull(source);
         image = (Bitmap)source.Clone();
@@ -248,11 +248,9 @@ internal sealed class PinnedCaptureForm : Form
         BackColor = Color.FromArgb(39, 42, 49);
         DoubleBuffered = true;
         Cursor = Cursors.SizeAll;
-        var screen = Screen.FromPoint(MousePosition).WorkingArea;
-        double scale = Math.Min(1, Math.Min(screen.Width / (double)image.Width, screen.Height / (double)image.Height));
-        ClientSize = new Size(Math.Max(1, (int)(image.Width * scale)), Math.Max(1, (int)(image.Height * scale)));
-        Location = new Point(Math.Clamp(MousePosition.X + 10, screen.Left, Math.Max(screen.Left, screen.Right - Width)),
-            Math.Clamp(MousePosition.Y + 10, screen.Top, Math.Max(screen.Top, screen.Bottom - Height)));
+        // 显式允许小贴图，避免 Windows 首次显示时按系统最小窗口尺寸拉伸选区。
+        MinimumSize = new Size(1, 1);
+        Bounds = bounds;
         menu.Items.Add("复制图片", null, (_, _) => Run(false));
         menu.Items.Add("另存为…", null, (_, _) => Run(true));
         menu.Items.Add(new ToolStripSeparator());

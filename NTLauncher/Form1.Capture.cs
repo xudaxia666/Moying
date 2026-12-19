@@ -30,7 +30,7 @@ internal sealed partial class Form1
         recordingHidden = null;
     }
 
-    private void CompleteScreenshotAction(ImageAction action, CaptureTarget? selected, Bitmap? result, WindowHideLease? lease, Action restorePending)
+    private void CompleteScreenshotAction(ImageAction action, Rectangle bounds, Bitmap? result, WindowHideLease? lease, Action restorePending)
     {
         try
         {
@@ -45,7 +45,7 @@ internal sealed partial class Form1
             switch (action)
             {
                 case ImageAction.Pin:
-                    new PinnedCaptureForm(result).Show();
+                    new PinnedCaptureForm(result, bounds).Show();
                     break;
                 case ImageAction.Extract:
                 case ImageAction.Translate:
@@ -59,14 +59,14 @@ internal sealed partial class Form1
                         longEditor.Activate();
                         return;
                     }
-                    if (selected == null)
+                    if (bounds.IsEmpty)
                     {
                         lease?.Dispose();
                         return;
                     }
                     longActive = true;
                     longHidden = lease;
-                    LongScreenshot.Start(selected.Bounds, result, image => image.Dispose(),
+                    LongScreenshot.Start(bounds, result, image => image.Dispose(),
                         () => { longActive = false; longHidden?.Dispose(); longHidden = null; restorePending(); },
                         EditLongScreenshot, prefs.UiFontSize);
                     break;
@@ -106,7 +106,7 @@ internal sealed partial class Form1
                 using var result = form.TakeOutput();
                 if (!exiting && result != null)
                 {
-                    CompleteScreenshotAction(form.ActionTaken, null, result, null, () => { });
+                    CompleteScreenshotAction(form.ActionTaken, form.OutputBounds, result, null, () => { });
                 }
             };
             try

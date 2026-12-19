@@ -83,6 +83,22 @@ function Set-LauncherKey($control, [System.Windows.Forms.Keys]$chord) {
     $message = [System.Windows.Forms.Message]::new()
     [void]$control.GetType().GetMethod('ProcessCmdKey', $flags).Invoke($control, @($message, $chord))
 }
+function Assert-PinnedCapture($editor, [Drawing.Rectangle]$expected, [string]$scenario) {
+    $pin = $null
+    try {
+        $button = (Get-LauncherField $editor 'editBar').Controls | Where-Object AccessibleName -eq '钉在桌面'
+        $button.PerformClick()
+        [Windows.Forms.Application]::DoEvents()
+        $pin = [Windows.Forms.Application]::OpenForms | Where-Object { $_.GetType().Name -eq 'PinnedCaptureForm' }
+        Assert-LauncherUI ($pin.Visible -and $pin.TopMost -and $pin.Bounds -eq $expected) "$scenario 预期 $expected 实际 $($pin.Bounds)"
+    }
+    finally { if ($pin) { $pin.Dispose() } }
+}
+function Send-SelectionDrag($control, $picker, [int]$x, [int]$y, [int]$endX, [int]$endY) {
+    # 只向测试窗体发送拖选消息，不移动系统鼠标，也不写文件或剪贴板。
+    [void][ShortcutInputTest]::SendMessage($control.Handle, 0x201, 1, (($y -shl 16) -bor $x))
+    [void][ShortcutInputTest]::SendMessage($picker.Handle, 0x202, 0, (($endY -shl 16) -bor $endX))
+}
 function Assert-TitleBarPaint($header, [string]$state) {
     # 整窗截图会先画父级，掩盖子按钮复用缓冲区时的残影。逐个检查图标和悬停底色以外的区域。
     $failed = foreach ($button in $header.Controls) {
@@ -369,6 +385,42 @@ Preserve=hello
     }
     (Get-LauncherField $header 'close').PerformClick()
     Assert-LauncherUI (!$window.Visible -and !$window.IsDisposed) '关闭收至托盘'
+    if ($CheckCapture) {
+        foreach ($shadow in $false, $true) {
+            (Get-LauncherField $window 'trayShot').PerformClick()
+            $picker = Get-LauncherField $window 'picker'
+            try {
+                $origin = $picker.PointToClient([Windows.Forms.Screen]::PrimaryScreen.Bounds.Location)
+                Send-SelectionDrag $picker $picker ($origin.X + 120) ($origin.Y + 80) ($origin.X + 360) ($origin.Y + 200)
+                $canvas = Get-LauncherField $picker 'editing'
+                (Get-LauncherField $picker 'shade').Checked = $shadow
+                if ($shadow) {
+                    # 拖到屏幕左上角，阴影可以超出屏幕，但正文不能被推离原位。
+                    Send-SelectionDrag $canvas $picker 10 10 ($origin.X + 10) ($origin.Y + 10)
+                }
+                $expected = $canvas.RectangleToScreen($canvas.ClientRectangle)
+                if ($shadow) {
+                    Assert-LauncherUI ($expected.Location -eq [Windows.Forms.Screen]::PrimaryScreen.Bounds.Location) '移动选区到屏幕左上角'
+                    $pad = $assembly.GetType('NTLauncher.ImageFinish').GetField('ShadowPadding').GetRawConstantValue()
+                    $expected.Inflate($pad, $pad)
+                }
+                Assert-PinnedCapture $picker $expected "原位贴图 阴影=$shadow"
+            }
+            finally { $picker.Dispose() }
+        }
+        # 用合成长图走编辑器的钉图入口，验证整张图能放进显示器工作区。
+        $area = [Windows.Forms.Screen]::FromPoint([Windows.Forms.Cursor]::Position).WorkingArea
+        $sample = [Drawing.Bitmap]::new(240, $area.Height * 2)
+        $type.GetMethod('EditLongScreenshot', $flags).Invoke($window, @($sample))
+        $editor = Get-LauncherField $window 'longEditor'
+        try {
+            [Windows.Forms.Application]::DoEvents()
+            $canvas = Get-LauncherField $editor 'editing'
+            $left = $canvas.PointToScreen([Drawing.Point]::Empty).X
+            Assert-PinnedCapture $editor ([Drawing.Rectangle]::new($left, $area.Top, 120, $area.Height)) '长图原位适屏'
+        }
+        finally { $editor.Dispose() }
+    }
     $window.Dispose()
     $window = [Activator]::CreateInstance($type, $flags, $null, @($false), $null)
     $settings = Get-LauncherField $window 'settings'
