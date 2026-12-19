@@ -3,9 +3,12 @@ using System.Diagnostics;
 using System.IO.Pipes;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
+using Microsoft.Win32;
 using Microsoft.Win32.SafeHandles;
 
 namespace NTLauncher;
+
+internal enum ScreenshotElevation { RequestWindows = 1, ConfirmFirst = 2, AlreadyAdministrator = 3 }
 
 // 提权范围限定为本次运行中的一个截图键。辅助进程不加载配置、托盘、截图和录屏界面。
 internal sealed class ElevatedScreenshotHotKey : IDisposable
@@ -29,6 +32,33 @@ internal sealed class ElevatedScreenshotHotKey : IDisposable
         return new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);
     }
 
+    internal static ScreenshotElevation GetElevationMode(bool autoStart)
+    {
+        if (IsAdministrator()) { return ScreenshotElevation.AlreadyAdministrator; }
+        if (!autoStart) { return ScreenshotElevation.RequestWindows; }
+
+        // 只有管理员的受限令牌适用 ConsentPromptBehaviorAdmin。标准用户仍交由 Windows 验证凭据。
+        const int TokenElevationType = 18, TokenElevationTypeLimited = 3;
+        using var identity = WindowsIdentity.GetCurrent(TokenAccessLevels.Query);
+        if (!GetTokenInformation(identity.AccessToken, TokenElevationType, out int type, sizeof(int), out _))
+        {
+            return ScreenshotElevation.ConfirmFirst;
+        }
+        if (type != TokenElevationTypeLimited) { return ScreenshotElevation.RequestWindows; }
+        try
+        {
+            // 只读系统策略。0 表示无提示提升，此时由墨影先征求本次启动的同意。
+            using var policy = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System");
+            return policy?.GetValue("ConsentPromptBehaviorAdmin") is 0
+                ? ScreenshotElevation.ConfirmFirst : ScreenshotElevation.RequestWindows;
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or System.Security.SecurityException or IOException)
+        {
+            // 无法确认 Windows 会提示时，不能默认用户同意静默提权。
+            return ScreenshotElevation.ConfirmFirst;
+        }
+    }
+
     private static NamedPipeServerStream CreatePipe(string name)
     {
         // CurrentUserOnly 还会比较提升级别。这里按当前用户 SID 授权，再分别核对对端进程。
@@ -43,14 +73,19 @@ internal sealed class ElevatedScreenshotHotKey : IDisposable
     internal static Task<ElevatedScreenshotHotKey> StartAsync(Shortcut key)
     {
         string name = Guid.NewGuid().ToString("N");
-        var start = new ProcessStartInfo(AppIdentity.ExecutablePath)
+        return ConnectAsync(key, name, CreateStartInfo(key, name));
+    }
+
+    internal static ProcessStartInfo CreateStartInfo(Shortcut key, string name)
+    {
+        // Shell 直接启动本程序的 WinExe 辅助入口，不经命令行解释器。授权始终由 Windows 处理。
+        return new ProcessStartInfo(AppIdentity.ExecutablePath)
         {
             UseShellExecute = true, Verb = "runas", WorkingDirectory = AppContext.BaseDirectory,
             // 只隐藏后台热键进程的窗口。是否弹出提权确认由 Windows 的 UAC 策略决定。
             WindowStyle = ProcessWindowStyle.Hidden,
             ArgumentList = { Argument, name, key.ToString() }
         };
-        return ConnectAsync(key, name, start);
     }
 
     private static async Task<ElevatedScreenshotHotKey> ConnectAsync(Shortcut key, string name, ProcessStartInfo start)
@@ -205,6 +240,8 @@ internal sealed class ElevatedScreenshotHotKey : IDisposable
         }
     }
 
+    [DllImport("advapi32.dll")] private static extern bool GetTokenInformation(SafeAccessTokenHandle token,
+        int informationClass, out int value, int size, out int returned);
     [DllImport("kernel32.dll")] private static extern bool GetNamedPipeClientProcessId(SafePipeHandle pipe, out int id);
     [DllImport("kernel32.dll")] private static extern bool GetNamedPipeServerProcessId(SafePipeHandle pipe, out int id);
     [DllImport("user32.dll")] private static extern bool AllowSetForegroundWindow(int processId);

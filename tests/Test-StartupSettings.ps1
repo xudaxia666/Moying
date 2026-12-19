@@ -39,8 +39,17 @@ try {
         }
         Assert-LauncherTest (!$legacy) "独立输出不含旧程序或经典截图组件 $dir"
         Assert-LauncherTest (Test-Path -LiteralPath (Join-Path $dir 'moying_search.dll')) "x64 输出包含原生搜索引擎 $dir"
-        $version = (Get-Item -LiteralPath (Join-Path $dir 'Moying.exe')).VersionInfo
+        $exe = Get-Item -LiteralPath (Join-Path $dir 'Moying.exe')
+        $version = $exe.VersionInfo
         Assert-LauncherTest ($version.ProductName -ceq '墨影' -and $version.FileDescription -ceq '墨影 · 截图与录屏') "墨影程序名称 $dir"
+        # 托盘和管理员快捷键共用此入口。检查实际发布的 PE，防止误打成会分配命令行窗口的控制台程序。
+        $stream = $exe.OpenRead()
+        try {
+            $pe = [System.Reflection.PortableExecutable.PEReader]::new($stream)
+            try { Assert-LauncherTest ($pe.PEHeaders.PEHeader.Subsystem -eq 'WindowsGui') "启动入口使用 Windows 图形子系统 $dir" }
+            finally { $pe.Dispose() }
+        }
+        finally { $stream.Dispose() }
         $file = Join-Path $dir 'config.ini'
         Assert-LauncherTest ((Get-FileHash -LiteralPath $file).Hash -eq $template) "空目录初始化 $dir"
         Set-Content -LiteralPath $file -Value "[Screenshot]`r`nTextSize=30"

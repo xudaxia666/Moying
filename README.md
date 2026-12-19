@@ -78,10 +78,14 @@ Windows x64 版使用 Rust 保存和查询索引，.NET 继续处理用户授权
 
 如果切到以管理员身份运行的 PowerShell 等窗口后按 F1 等截图键没有反应，可以按需开启以下选项。请先启用截图和全局快捷键，并设置可用的截图键。
 
-- **每次启动自动申请**　进入「通用设置 → 快捷键」，打开「自动启用管理员窗口截图快捷键」并保存。墨影在开启时和以后每次启动时向 Windows 申请授权，授权成功后继续使用原来的截图键。新安装默认关闭。
+- **每次启动自动申请**　进入「通用设置 → 快捷键」，打开「自动启用管理员窗口截图快捷键」并保存。开启时和以后每次启动时，墨影会先注册普通截图键，注册成功后再按需申请授权。新安装默认关闭。
 - **仅本次使用**　右键单击系统托盘中的墨影，选择「管理员窗口截图快捷键」。勾选表示本次已开启，再次点击即可关闭，已保存的启动偏好保持不变。
 
-托盘启动时主窗口保持隐藏，只有注册截图键的后台辅助进程请求管理员权限。是否弹出 UAC 确认框取决于 [Windows 授权策略](https://learn.microsoft.com/zh-cn/windows/security/application-security/application-control/user-account-control/settings-and-configuration)。如果系统允许无提示提升，可通过托盘菜单的勾选状态确认是否已启用。
+开机启动时，墨影主窗口保持隐藏。只有截图快捷键助手需要管理员权限，墨影通过 Windows 的 `runas` 直接启动它，不经过命令行解释器。
+
+- 如果 [Windows 授权策略](https://learn.microsoft.com/zh-cn/windows/security/application-security/application-control/user-account-control/settings-and-configuration)要求确认或输入凭据，按系统 UAC 提示操作。
+- 如果管理员可以无提示提升，墨影会先显示「墨影 · 启动确认」。选择「是」才向 Windows 申请权限。选择「否」只跳过本次授权，不改变下次开机的偏好。
+- 如果墨影已在管理员权限下运行，可直接使用已注册的截图键。此时托盘中的「管理员窗口截图快捷键」显示为已勾选，无法单独关闭。
 
 截图、录屏和翻译仍由原进程处理。取消授权后仍可在普通窗口使用快捷键，也可从托盘重试。开启自动申请后，更换截图键并保存会重新申请授权。禁用截图或退出墨影会结束辅助进程。此功能不适用于 Windows 安全桌面上的授权提示。
 
@@ -184,7 +188,7 @@ pwsh -File .\scripts\Build-Installer.ps1
 pwsh -NoProfile -STA -File .\tests\Test-LauncherUI.ps1 -ProgramDirectory .\NTLauncher\bin\x64\Release\net10.0-windows\win-x64 -CheckCapture
 ~~~
 
-截图快捷键回归使用两个普通权限进程临时注册 F20–F23，检查热键交接、断线恢复、改键和退出。加上 `-CheckCapture` 会在测试窗口发送 F23 并取消选区。此测试不弹出管理员授权提示，跨权限场景需另行在管理员窗口实测。
+截图快捷键回归使用两个普通权限进程临时注册 F20–F23，模拟开机确认、取消 UAC 和已有管理员权限，检查热键交接、断线恢复、改键和退出。加上 `-CheckCapture` 会在测试窗口发送 F23 并取消选区。此测试不弹出管理员授权提示，跨权限场景需另行在管理员窗口实测。
 
 ~~~powershell
 pwsh -NoProfile -STA -File .\tests\Test-ScreenshotHotKey.ps1 -ProgramDirectory .\NTLauncher\bin\x64\Release\net10.0-windows\win-x64 -CheckCapture

@@ -320,7 +320,7 @@ internal sealed class GeneralSettingsPage : UserControl
             !captureEnabled.Checked ? "请先在「启动与托盘」中启用截图。" :
             string.IsNullOrWhiteSpace(shot.Text) ? "请先设置截图快捷键。" : "";
         autoAdminShot.Enabled = reason.Length == 0;
-        adminShotHint.Text = reason.Length > 0 ? reason : "保存和启动时申请授权，是否弹窗由 Windows 决定。";
+        adminShotHint.Text = reason.Length > 0 ? reason : "若 Windows 允许无提示提升，开机时墨影会先询问。";
         autoAdminShot.AccessibleDescription = adminShotHint.Text;
         tips.SetToolTip(adminShotHint, adminShotHint.Text);
     }

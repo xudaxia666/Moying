@@ -20,6 +20,11 @@ internal sealed partial class Form1 : Form
         ToolTipText = "只切换本次运行的授权。自动启用请在「通用设置 → 快捷键」中保存。"
     };
     private readonly Func<Shortcut, Task<ElevatedScreenshotHotKey>> startAdminShot = ElevatedScreenshotHotKey.StartAsync;
+    private readonly ScreenshotElevation elevation;
+    private readonly Func<Shortcut, bool> confirmAdminShot = key => MessageBox.Show(
+        $"是否允许墨影以管理员权限启动截图快捷键助手（{key}）？\n\nWindows 可能不会再次提示。选择“否”仍可在普通窗口截图。",
+        AppIdentity.Caption("启动确认"), MessageBoxButtons.YesNo, MessageBoxIcon.Question,
+        MessageBoxDefaultButton.Button2) == DialogResult.Yes;
     private bool requestingAdminShot;
     private Shortcut requestedAdminKey;
     private readonly LauncherHeader header;
@@ -48,6 +53,7 @@ internal sealed partial class Form1 : Form
         searchSession = session;
         prefs = settingsFile.Read();
         startInTray = silent;
+        elevation = ElevatedScreenshotHotKey.GetElevationMode(startInTray && prefs.AutoElevateScreenshotHotKey);
         Text = AppIdentity.Title;
         AccessibleName = Text;
         Font = menu.Font = UiFonts.For(prefs.UiFontSize).Body;
@@ -156,8 +162,16 @@ internal sealed partial class Form1 : Form
             tray.ShowBalloonTip(1800, AppIdentity.Title, hotkeyError.Length == 0 ? "已在系统托盘就绪" : hotkeyError, hotkeyError.Length == 0 ? ToolTipIcon.Info : ToolTipIcon.Warning);
         }
         // 普通快捷键和托盘就绪后再申请权限，拒绝授权不影响主程序启动。
-        if (prefs.AutoElevateScreenshotHotKey)
+        if (prefs.AutoElevateScreenshotHotKey && shortcuts is { ScreenshotKey.Empty: false, Elevated: null })
         {
+            // 仅托盘自动启动且系统可能无提示提升时先询问。拒绝不改配置，也不释放已经注册的普通键。
+            var key = shortcuts.ScreenshotKey;
+            if (elevation == ScreenshotElevation.ConfirmFirst && !confirmAdminShot(key))
+            {
+                return;
+            }
+            // 确认框会运行嵌套消息循环，不能把刚才的同意用于已变更的快捷键。
+            if (shortcuts.ScreenshotKey != key || !prefs.AutoElevateScreenshotHotKey) { return; }
             SetAdminShot(true);
         }
     }
@@ -303,8 +317,11 @@ internal sealed partial class Form1 : Form
         shotTile.Invalidate();
         recordTile.Invalidate();
         trayShot.ShortcutKeyDisplayString = shortcuts?.Active(CaptureAction.Screenshot) == true ? prefs.ScreenshotKey : "";
-        trayAdminShot.Checked = shortcuts?.Elevated != null;
-        trayAdminShot.Enabled = !requestingAdminShot && shortcuts?.Active(CaptureAction.Screenshot) == true;
+        bool activeShot = shortcuts?.Active(CaptureAction.Screenshot) == true;
+        // 主程序本身已提升时，原注册已经适用于管理员窗口，无需再启动同权限的助手。
+        bool alreadyAdmin = elevation == ScreenshotElevation.AlreadyAdministrator;
+        trayAdminShot.Checked = shortcuts?.Elevated != null || (alreadyAdmin && activeShot);
+        trayAdminShot.Enabled = !alreadyAdmin && !requestingAdminShot && activeShot;
         trayRecord.ShortcutKeyDisplayString = shortcuts?.Active(CaptureAction.Record) == true ? prefs.RecordKey : "";
         trayPause.ShortcutKeyDisplayString = shortcuts?.Active(CaptureAction.Pause) == true ? prefs.PauseKey : "";
         traySearch.ShortcutKeyDisplayString = shortcuts?.Active(CaptureAction.Search) == true ? prefs.SearchKey : "";
@@ -548,7 +565,7 @@ internal sealed partial class Form1 : Form
     }
     private void SetAdminShot(bool enable)
     {
-        if (shortcuts == null || exiting)
+        if (shortcuts == null || exiting || elevation == ScreenshotElevation.AlreadyAdministrator)
         {
             return;
         }
