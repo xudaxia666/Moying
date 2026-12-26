@@ -43,14 +43,15 @@ internal static partial class Program
             panel.Opacity = 0;
             panel.Show(form);
             Application.DoEvents();
-            var mode = Field<ComboBox>(panel, "mode");
-            var unit = Field<ComboBox>(panel, "unit");
+            Field<Button>(panel, "updateTab").PerformClick();
+            var mode = Field<SettingsChoice<SearchPreferences.UpdateMode>>(panel, "mode");
+            var unit = Field<SettingsChoice<SearchPreferences.IntervalUnit>>(panel, "unit");
             var interval = Field<NumericUpDown>(panel, "interval");
-            Check(mode.SelectedIndex == 0 && !interval.Visible, "实时模式隐藏时间输入");
-            mode.SelectedIndex = 1;
-            unit.SelectedIndex = 2;
+            Check(mode.Value == SearchPreferences.UpdateMode.Realtime && !interval.Visible, "实时模式隐藏时间输入");
+            mode.Value = SearchPreferences.UpdateMode.Periodic;
+            unit.Value = SearchPreferences.IntervalUnit.Hours;
             Check(interval.Maximum == 24 && interval.Visible, "小时上限为一天");
-            unit.SelectedIndex = 1;
+            unit.Value = SearchPreferences.IntervalUnit.Minutes;
             interval.Value = 17;
             SaveImage(panel, imageDir, "interval");
             Field<Button>(panel, "save").PerformClick();
@@ -64,7 +65,8 @@ internal static partial class Program
             panel.Opacity = 0;
             panel.Show(form);
             Application.DoEvents();
-            Check(Field<ComboBox>(panel, "unit").Text == "分钟" && Field<NumericUpDown>(panel, "interval").Value == 17,
+            Field<Button>(panel, "updateTab").PerformClick();
+            Check(Field<Button>(panel, "unit").Text == "分钟" && Field<NumericUpDown>(panel, "interval").Value == 17,
                 "重开设置还原自定义周期");
             SaveImage(panel, imageDir, "interval-xl");
             panel.Close();

@@ -18,7 +18,10 @@ internal sealed class SearchForm : Form
     private readonly SearchSession session;
     private readonly UiFonts fonts;
     private readonly SearchBox input = new() { BorderStyle = BorderStyle.None, PlaceholderText = "搜索文件名、文件夹或路径", AccessibleName = "文件搜索" };
-    private readonly ComboBox kind = new() { DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat, AccessibleName = "搜索类型" };
+    private SearchKind kind;
+    private readonly FilterTab[] filters = [new("全部", SearchKind.All), new("文件夹", SearchKind.Folder),
+        new("文档", SearchKind.Document), new("PDF", SearchKind.Pdf), new("图片", SearchKind.Image),
+        new("视频", SearchKind.Video), new("音频", SearchKind.Audio), new("压缩包", SearchKind.Archive)];
     private readonly Button clear = ActionButton("×"), configure = ActionButton("索引设置"), locate = ActionButton("定位"),
         copy = ActionButton("复制路径"), open = ActionButton("打开", true);
     private readonly Label status = new() { TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true, UseMnemonic = false };
@@ -38,22 +41,58 @@ internal sealed class SearchForm : Form
     private bool waiting;
     private long showWaitingAt;
 
-    internal static Button ActionButton(string title, bool main = false)
+    private sealed class FilterTab : RadioButton
     {
-        var b = new Button
+        internal SearchKind Kind { get; }
+        internal FilterTab(string text, SearchKind kind)
         {
-            Text = title,
-            AccessibleName = title,
-            FlatStyle = FlatStyle.Flat,
-            Cursor = Cursors.Hand,
-            BackColor = main ? Color.FromArgb(29, 102, 220) : Color.Transparent,
-            ForeColor = main ? Color.White : CaptureStyle.Muted,
-            UseVisualStyleBackColor = false
-        };
-        b.FlatAppearance.BorderSize = 0;
-        b.FlatAppearance.MouseOverBackColor = main ? Color.FromArgb(22, 85, 190) : Color.FromArgb(231, 240, 254);
-        return b;
+            Kind = kind;
+            Text = AccessibleName = text;
+            Cursor = Cursors.Hand;
+            DoubleBuffered = ResizeRedraw = true;
+        }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.Clear(LauncherStyle.Paper);
+            int P(int n) => LogicalToDeviceUnits(n);
+            bool hot = ClientRectangle.Contains(PointToClient(MousePosition));
+            using var label = this.Typeface(0, Checked);
+            TextRenderer.DrawText(g, Text, label, ClientRectangle, Checked || hot ? LauncherStyle.Red : LauncherStyle.Muted,
+                LauncherStyle.Line | TextFormatFlags.HorizontalCenter);
+            if (Checked)
+            {
+                LauncherStyle.Box(g, new Rectangle(Width / 2 - P(13), Height - P(3), P(26), P(3)), P(1),
+                    LauncherStyle.Red, Color.Empty, 0);
+            }
+            if (Focused && ShowFocusCues) { ControlPaint.DrawFocusRectangle(g, ClientRectangle); }
+        }
     }
+
+    private sealed class SearchButton(string title, bool main) : LauncherButton(title)
+    {
+        protected override void PaintButton(Graphics g, float d)
+        {
+            g.Clear(BackColor);
+            if (main || Hot)
+            {
+                LauncherStyle.Box(g, ClientRectangle, Px(7), main ?
+                    !Enabled ? LauncherStyle.Divider : Hot ? LauncherStyle.Muted : LauncherStyle.Dark : LauncherStyle.Hover,
+                    Color.Empty, 0);
+            }
+            var area = ClientRectangle;
+            var color = main ? Color.White : !Enabled ? LauncherStyle.Edge : LauncherStyle.Ink;
+            if (Text == "索引设置")
+            {
+                LauncherStyle.Icon(g, LauncherStyle.Glyph.Settings, Px(16), Height / 2f, Px(16), color);
+                area.X += Px(24);
+                area.Width -= Px(24);
+            }
+            TextRenderer.DrawText(g, Text, Font, area, color, LauncherStyle.Line | TextFormatFlags.HorizontalCenter);
+        }
+    }
+
+    internal static Button ActionButton(string title, bool main = false) => new SearchButton(title, main);
 
     public SearchForm(SearchSession session, UiFontSize size)
     {
@@ -61,21 +100,35 @@ internal sealed class SearchForm : Form
         fonts = UiFonts.For(size);
         Text = AppIdentity.Caption("文件搜索");
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath) ?? SystemIcons.Application;
-        BackColor = Color.White;
+        BackColor = LauncherStyle.Paper;
         Font = fonts.Secondary;
         AutoScaleMode = AutoScaleMode.None;
         DoubleBuffered = ResizeRedraw = true;
         StartPosition = FormStartPosition.Manual;
         list = new SearchList(fonts);
         input.Font = fonts.Reading;
+        input.ForeColor = LauncherStyle.Ink;
+        input.GotFocus += (_, _) => Invalidate();
+        input.LostFocus += (_, _) => Invalidate();
         clear.Font = fonts.Reading;
+        clear.BackColor = Color.White;
         clear.AccessibleName = "清空搜索";
         status.Font = fonts.Compact;
-        status.ForeColor = CaptureStyle.Muted;
+        status.ForeColor = LauncherStyle.Muted;
         status.BackColor = Color.Transparent;
-        kind.Items.AddRange(["全部类型", "文件夹", "文档", "PDF", "图片"]);
-        kind.SelectedIndex = 0;
-        Controls.AddRange([input, clear, kind, configure, list, status, locate, copy, open]);
+        Controls.AddRange([input, clear, configure, list, status, locate, copy, open]);
+        filters[0].Checked = true;
+        foreach (var filter in filters)
+        {
+            Controls.Add(filter);
+            filter.CheckedChanged += (_, _) =>
+            {
+                if (!filter.Checked) { return; }
+                kind = filter.Kind;
+                Query(false);
+                input.Focus();
+            };
+        }
         tips.SetToolTip(locate, "在文件资源管理器中选中（Ctrl + Enter）");
         tips.SetToolTip(open, "打开（Enter）");
         tips.SetToolTip(copy, "复制完整路径（Ctrl + Shift + C）");
@@ -105,7 +158,6 @@ internal sealed class SearchForm : Form
             input.Focus();
         };
         input.TextChanged += (_, _) => Query(false);
-        kind.SelectedIndexChanged += (_, _) => { Query(false); input.Focus(); };
         updates.Tick += (_, _) =>
         {
             if (pending == null && revision != session.Revision) { Query(true); }
@@ -126,8 +178,8 @@ internal sealed class SearchForm : Form
         Resize += (_, _) => Arrange();
         DpiChanged += (_, _) => BeginInvoke(new Action(Arrange));
         var area = Screen.FromPoint(MousePosition).WorkingArea;
-        MinimumSize = new(Math.Min(area.Width, LogicalToDeviceUnits(405)), Math.Min(area.Height, LogicalToDeviceUnits(280)));
-        Size = new(Math.Min(area.Width, LogicalToDeviceUnits(660)), Math.Min(area.Height, LogicalToDeviceUnits(494)));
+        MinimumSize = new(Math.Min(area.Width, LogicalToDeviceUnits(405)), Math.Min(area.Height, LogicalToDeviceUnits(344)));
+        Size = new(Math.Min(area.Width, LogicalToDeviceUnits(728)), Math.Min(area.Height, LogicalToDeviceUnits(566)));
         Location = new Point(area.Left + (area.Width - Width) / 2, area.Top + (area.Height - Height) / 3);
         Arrange();
     }
@@ -149,17 +201,38 @@ internal sealed class SearchForm : Form
     {
         if (WindowState == FormWindowState.Minimized) { return; }
         int P(int n) => LogicalToDeviceUnits(n);
-        int w = ClientSize.Width, h = ClientSize.Height, top = P(52), bottom = h - P(44);
-        int actionWidth = Math.Max(P(76), TextRenderer.MeasureText("复制路径", Font).Width + P(12));
-        configure.SetBounds(w - actionWidth - P(6), P(10), actionWidth, P(32));
-        kind.SetBounds(configure.Left - P(104), (top - kind.PreferredHeight) / 2, P(99), kind.PreferredHeight);
-        clear.SetBounds(kind.Left - P(34), P(9), P(31), P(34));
-        input.SetBounds(P(41), (top - input.PreferredHeight) / 2, Math.Max(P(60), clear.Left - P(43)), input.PreferredHeight);
+        int w = ClientSize.Width, h = ClientSize.Height, top = P(100), bottom = h - P(54);
+        int actionWidth = Math.Max(P(78), TextRenderer.MeasureText("复制路径", Font).Width + P(12));
+        configure.SetBounds(w - actionWidth - P(38), P(15), actionWidth + P(24), P(38));
+        clear.SetBounds(configure.Left - P(52), P(18), P(33), P(32));
+        input.SetBounds(P(56), P(34) - input.PreferredHeight / 2, Math.Max(P(60), clear.Left - P(60)), input.PreferredHeight);
+        // 按选中时的粗体预留宽度，切换类型不移动其它标签。窄窗口先收紧间距。
+        int[] MeasureTabs(Font font)
+        {
+            using var bold = new Font(font, FontStyle.Bold);
+            return filters.Select(t => TextRenderer.MeasureText(t.Text, bold, Size.Empty, LauncherStyle.Line).Width).ToArray();
+        }
+        int start = P(10), available = w - 2 * start;
+        var tabFont = Font;
+        var widths = MeasureTabs(tabFont);
+        if (available - widths.Sum() < P(10) * filters.Length)
+        {
+            tabFont = fonts.Compact;
+            widths = MeasureTabs(tabFont);
+        }
+        int extra = Math.Min(P(37), (available - widths.Sum()) / filters.Length);
+        for (int i = 0; i < filters.Length; i++)
+        {
+            int width = widths[i] + extra;
+            filters[i].Font = tabFont;
+            filters[i].SetBounds(start, P(59), width, top - P(59));
+            start += width;
+        }
         list.SetBounds(0, top, w, Math.Max(1, bottom - top));
-        open.SetBounds(w - P(77), bottom + P(6), P(67), P(32));
+        open.SetBounds(w - P(96), bottom + P(9), P(82), P(36));
         copy.SetBounds(open.Left - actionWidth - P(5), open.Top, actionWidth, open.Height);
         locate.SetBounds(copy.Left - P(55), open.Top, P(55), open.Height);
-        status.SetBounds(P(12), bottom, Math.Max(1, locate.Left - P(12)), h - bottom);
+        status.SetBounds(P(19), bottom, Math.Max(1, locate.Left - P(20)), h - bottom);
         Invalidate();
     }
 
@@ -169,11 +242,12 @@ internal sealed class SearchForm : Form
         var g = e.Graphics;
         int P(int n) => LogicalToDeviceUnits(n);
         g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-        using var pen = new Pen(Color.FromArgb(29, 102, 220), P(2));
-        g.DrawEllipse(pen, P(13), P(17), P(14), P(14));
-        g.DrawLine(pen, P(25), P(29), P(31), P(35));
-        g.DrawLine(Pens.Gainsboro, 0, list.Top - 1, ClientSize.Width, list.Top - 1);
-        g.DrawLine(Pens.Gainsboro, 0, list.Bottom, ClientSize.Width, list.Bottom);
+        LauncherStyle.Box(g, new Rectangle(P(16), P(12), configure.Left - P(28), P(44)), P(10),
+            Color.White, input.Focused ? LauncherStyle.Red : LauncherStyle.Divider, DeviceDpi / 96f);
+        LauncherStyle.Icon(g, LauncherStyle.Glyph.Search, P(36), P(34), P(17), input.Focused ? LauncherStyle.Red : LauncherStyle.Muted);
+        using var line = new Pen(LauncherStyle.Divider);
+        g.DrawLine(line, 0, list.Top - 1, ClientSize.Width, list.Top - 1);
+        g.DrawLine(line, 0, list.Bottom, ClientSize.Width, list.Bottom);
     }
 
     private void ShowStatus()
@@ -265,7 +339,7 @@ internal sealed class SearchForm : Form
         Func<ISearchRows> run;
         try
         {
-            run = session.PrepareQuery(text, (SearchKind)kind.SelectedIndex, token,
+            run = session.PrepareQuery(text, kind, token,
                 first => { if (!preserve) { Deliver(first, false); } });
         }
         catch (Exception e) { Deliver(null, true, "搜索失败：" + e.GetBaseException().Message); return; }
@@ -341,7 +415,7 @@ internal sealed class SearchForm : Form
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
-        if (!input.Composing && !kind.DroppedDown)
+        if (!input.Composing)
         {
             if (keyData == Keys.Escape) { Hide(); return true; }
             if (keyData == (Keys.Control | Keys.Shift | Keys.C)) { CopySelection(list.Selected, false); return true; }

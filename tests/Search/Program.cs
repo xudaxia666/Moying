@@ -35,7 +35,7 @@ internal static partial class Program
     [STAThread]
     public static int Main(string[] args)
     {
-        Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
+        Application.SetHighDpiMode(args.Contains("--dpi96") ? HighDpiMode.DpiUnaware : HighDpiMode.PerMonitorV2);
         Application.EnableVisualStyles();
         string work = Directory.CreateTempSubdirectory("MoyingSearchTest-").FullName;
         string before = AppContext.BaseDirectory;
@@ -48,6 +48,13 @@ internal static partial class Program
             AppContext.SetData("APP_CONTEXT_BASE_DIRECTORY", work + "\\");
             File.WriteAllText(Path.Combine(work, "config.ini"),
                 "[General]\r\nEnableHotKey=true\r\nHotKey=\r\n[Recording]\r\nHotKey=\r\nPauseHotKey=\r\n[FileSearch]\r\nHotKey=Ctrl+Alt+F18\r\n");
+            if (args.FirstOrDefault() == "--history") { HistoryTests(work, args.ElementAtOrDefault(1)); return 0; }
+            if (args.FirstOrDefault() == "--history-preview") { HistoryPreviewTests(work, args.ElementAtOrDefault(1)); return 0; }
+            if (args.FirstOrDefault() == "--pin-zoom") { PinZoomTests(work, args.ElementAtOrDefault(1)); return 0; }
+            if (args.FirstOrDefault() == "--zoom-motion") { ZoomMotion(); return 0; }
+            if (args.FirstOrDefault() == "--history-scroll") { HistoryScroll(work, args.ElementAtOrDefault(1)); return 0; }
+            if (args.FirstOrDefault() == "--date-rail") { TestDateRail(work, args.ElementAtOrDefault(1)); return 0; }
+            if (args.FirstOrDefault() == "--video-filter") { VideoFilter(work, args.ElementAtOrDefault(1)); return 0; }
             if (args.Contains("--first-search")) { VerifyFirstSearch(work, args.Contains("--settings")); return 0; }
             if (args.Contains("--key-conflict")) { VerifyConflicts(work, args.Contains("--press-conflict")); return 0; }
             if (args.FirstOrDefault() == "--search-switch") { SearchSwitch(work, args.ElementAtOrDefault(1)); return 0; }
@@ -57,6 +64,7 @@ internal static partial class Program
             if (args.FirstOrDefault() == "--index-updates") { IndexUpdates(work, args.ElementAtOrDefault(1)); return 0; }
             if (!args.Contains("--managed")) { NativeIndex(work); }
             SearchSwitch(work, null);
+            VideoFilter(work);
             SearchExclusionTests(work);
             IndexUpdates(work);
             CheckHiddenSearchStartup();

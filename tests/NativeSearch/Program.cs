@@ -230,7 +230,8 @@ internal static class Program
         foreach (var c in Cases.Concat(Extra())) { Compare(a, b, c); }
     }
     private static Case[] Extra() => [new("","",SearchKind.Folder),new("","",SearchKind.Document),
-        new("","",SearchKind.Pdf),new("","",SearchKind.Image),new("c:/windows",""),new("D:/",""),
+        new("","",SearchKind.Pdf),new("","",SearchKind.Image),new("","",SearchKind.Video),
+        new("","",SearchKind.Audio),new("","",SearchKind.Archive),new("c:/windows",""),new("D:/",""),
         new("src *.cs",""),new("a","",SearchKind.Image),new("*.TXT",""),new("目录",""),new("É","")];
     private static void SelfTest()
     {

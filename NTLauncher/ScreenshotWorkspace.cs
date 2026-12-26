@@ -26,6 +26,7 @@ internal sealed partial class RecordingAreaForm
     private readonly CaptureSwitch hideWindow = new(false) { Text = "隐藏当前窗口", AutoSize = true };
     private ScreenshotCanvas? editing;
     private ScreenshotSettings screenshotSettings;
+    internal ScreenshotArchive? Archive { get; init; }
     internal ScreenshotSettings? FinishedSettings { get; private set; }
     private Bitmap? output;
     private WindowHideLease? hiddenWindow;
@@ -566,14 +567,14 @@ internal sealed partial class RecordingAreaForm
             }
             if (action == ImageAction.Save || action == ImageAction.ShareFile)
             {
-                if (!await ImageFinish.SaveAsync(this, image, action == ImageAction.ShareFile))
+                if (!await ImageFinish.SaveAsync(this, image, action == ImageAction.ShareFile, Archive))
                 {
                     return;
                 }
             }
             else if (action == ImageAction.Copy)
             {
-                if (!await ImageFinish.CopyAsync(this, image)) { return; }
+                if (!await ImageFinish.CopyAsync(this, image, Archive)) { return; }
             }
             else
             {
@@ -581,6 +582,7 @@ internal sealed partial class RecordingAreaForm
                 {
                     OutputBounds = GetPinBounds(editing);
                 }
+                if (!await ImageFinish.ArchiveAsync(this, image, Archive)) { return; }
                 output = image;
                 image = null;
             }

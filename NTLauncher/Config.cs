@@ -15,6 +15,11 @@ internal enum WindowFrameRateMode
     Auto = 0, Fixed = 1, Variable = 2
 }
 
+internal enum HistoryLayout
+{
+    Vertical = 0, Horizontal = 1
+}
+
 internal enum MosaicMode
 {
     Brush = 0, Rectangle = 1
@@ -65,6 +70,15 @@ internal sealed record LauncherSettings
     public bool AutoElevateScreenshotHotKey { get; init; }
     public bool ScreenshotEnabled { get; init; } = true;
     public string ScreenshotKey { get; init; } = "Ctrl+Alt+A";
+    // 保存位置只属于专用快捷键，不随画笔参数写回，也不复用录屏目录。
+    public string AutoSaveKey { get; init; } = "";
+    public string ScreenshotFolder { get; init; } = "";
+    public string HistoryKey { get; init; } = "";
+    public HistoryLayout HistoryLayout { get; init; } = HistoryLayout.Vertical;
+    // 贴图原本只支持移动，旧配置和新安装均不主动接管滚轮。
+    public bool PinnedZoomEnabled { get; init; }
+    // 大图预览和桌面贴图共用的单格滚轮放大百分比，反向滚动按同一倍率的倒数缩小。
+    public int ZoomStepPercent { get; init; } = ImageZoom.DefaultStep;
     public string RecordKey { get; init; } = "Ctrl+Alt+S";
     public string PauseKey { get; init; } = "Ctrl+Alt+P";
     // 仅新安装模板预填搜索键。旧配置缺少此字段时不抢占用户的现有组合键。
@@ -103,6 +117,12 @@ internal sealed record LauncherSettings
         [("General", "AutoElevateScreenshotHotKey")] = Flag(AutoElevateScreenshotHotKey),
         [("General", "EnableScreenShot")] = Flag(ScreenshotEnabled),
         [("General", "HotKey")] = ScreenshotKey,
+        [("Screenshot", "AutoSaveHotKey")] = AutoSaveKey,
+        [("Screenshot", "Folder")] = ScreenshotFolder,
+        [("Screenshot", "HistoryHotKey")] = HistoryKey,
+        [("Screenshot", "HistoryLayout")] = HistoryLayout.ToString(),
+        [("Screenshot", "PinnedZoomEnabled")] = Flag(PinnedZoomEnabled),
+        [("Screenshot", "ZoomStepPercent")] = ZoomStepPercent.ToString(CultureInfo.InvariantCulture),
         [("Recording", "HotKey")] = RecordKey,
         [("Recording", "PauseHotKey")] = PauseKey,
         [("FileSearch", "HotKey")] = SearchKey,
@@ -150,7 +170,14 @@ internal sealed class SettingsFile
     {
         var doc = ReadDocument();
         var previous = before.Values();
-        var disk = doc.Settings().Values();
+        var current = doc.Settings();
+        // 快捷键和目录一起决定截图的去向，不能把本次的新快捷键拼到外部刚改过的目录上。
+        static (string, string, string) Archive(LauncherSettings s) => (s.AutoSaveKey, s.ScreenshotFolder, s.HistoryKey);
+        if (Archive(edited) != Archive(before) && Archive(current) != Archive(before) && Archive(current) != Archive(edited))
+        {
+            throw new IOException("截图与历史设置刚被修改，请重新打开通用设置。");
+        }
+        var disk = current.Values();
         bool dirty = false;
         foreach (var entry in edited.Values())
         {
@@ -314,6 +341,13 @@ internal sealed class SettingsFile
                 AutoElevateScreenshotHotKey = Bool("General", "AutoElevateScreenshotHotKey", d.AutoElevateScreenshotHotKey),
                 ScreenshotEnabled = Bool("General", "EnableScreenShot", d.ScreenshotEnabled),
                 ScreenshotKey = hotkey("General", "HotKey", d.ScreenshotKey),
+                AutoSaveKey = hotkey("Screenshot", "AutoSaveHotKey", d.AutoSaveKey),
+                ScreenshotFolder = Get("Screenshot", "Folder", d.ScreenshotFolder),
+                HistoryKey = hotkey("Screenshot", "HistoryHotKey", d.HistoryKey),
+                HistoryLayout = Enum.TryParse<HistoryLayout>(Get("Screenshot", "HistoryLayout", ""), true, out var layout)
+                    && Enum.IsDefined(layout) ? layout : d.HistoryLayout,
+                PinnedZoomEnabled = Bool("Screenshot", "PinnedZoomEnabled", d.PinnedZoomEnabled),
+                ZoomStepPercent = screenshotNumber("ZoomStepPercent", d.ZoomStepPercent, ImageZoom.MinStep, ImageZoom.MaxStep),
                 RecordKey = hotkey("Recording", "HotKey", d.RecordKey),
                 PauseKey = hotkey("Recording", "PauseHotKey", d.PauseKey),
                 SearchKey = hotkey("FileSearch", "HotKey", d.SearchKey),

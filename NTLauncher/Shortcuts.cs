@@ -4,7 +4,7 @@ namespace NTLauncher;
 
 internal enum CaptureAction
 {
-    Screenshot = 1, Record = 2, Pause = 3, Search = 4
+    Screenshot = 1, Record = 2, Pause = 3, Search = 4, AutoSave = 5, History = 6
 }
 
 internal readonly record struct Shortcut(KeyModifiers Modifiers, Keys Key)
@@ -13,6 +13,8 @@ internal readonly record struct Shortcut(KeyModifiers Modifiers, Keys Key)
     public static string Caption(CaptureAction action) => action switch
     {
         CaptureAction.Screenshot => "截图",
+        CaptureAction.AutoSave => "截图并保存",
+        CaptureAction.History => "历史图片组",
         CaptureAction.Record => "录屏 / 开始 / 停止",
         CaptureAction.Search => "文件搜索",
         _ => "暂停 / 继续"
@@ -283,7 +285,11 @@ internal sealed class ShortcutRegistry : IDisposable
         window = windowHandle;
     }
     public bool Resolve(int id, out (CaptureAction Action, Shortcut Key) result) => dispatch.TryGetValue(id, out result);
-    public bool Active(CaptureAction action) => dispatch.Values.Any(v => v.Action == action);
+    private bool sharedScreenshotKey;
+    public bool Active(CaptureAction action) => dispatch.Values.Any(v => v.Action == action ||
+        action == CaptureAction.AutoSave && sharedScreenshotKey && v.Action == CaptureAction.Screenshot);
+    public bool SavesScreenshot(CaptureAction action) =>
+        action == CaptureAction.AutoSave || action == CaptureAction.Screenshot && sharedScreenshotKey;
 
     // 仅在录入新键时短暂试注册。已归本实例持有的键（含管理员截图键）可以在动作之间互换。
     public string? CheckAvailability(Shortcut key)
@@ -338,7 +344,7 @@ internal sealed class ShortcutRegistry : IDisposable
         }
     }
 
-    private static IEnumerable<(CaptureAction Action, string Key)> Bindings(LauncherSettings p)
+    private static IEnumerable<(CaptureAction Action, string Key)> Bindings(LauncherSettings p, bool archive, bool shared)
     {
         if (!p.HotkeysEnabled)
         {
@@ -351,15 +357,26 @@ internal sealed class ShortcutRegistry : IDisposable
         yield return (CaptureAction.Record, p.RecordKey);
         yield return (CaptureAction.Pause, p.PauseKey);
         if (p.FileSearchEnabled) { yield return (CaptureAction.Search, p.SearchKey); }
+        // 普通截图先注册，同键时沿用它的消息和管理员助手，绝不重复向 Windows 注册。
+        if (archive)
+        {
+            if (p.ScreenshotEnabled && !shared) { yield return (CaptureAction.AutoSave, p.AutoSaveKey); }
+            yield return (CaptureAction.History, p.HistoryKey);
+        }
     }
     public List<string> Apply(LauncherSettings prefs, Action commit, bool startup = false)
     {
         var desired = new Dictionary<int, (CaptureAction, Shortcut)>();
         var reserved = new List<Shortcut>();
         var errors = new List<string>();
+        string? problem = ScreenshotArchive.ConfigurationError(prefs);
+        if (problem != null) { errors.Add(problem); }
+        bool archive = problem == null && prefs.AutoSaveKey.Length != 0;
+        bool shared = archive && Shortcut.TryParse(prefs.ScreenshotKey, out var regular) &&
+            Shortcut.TryParse(prefs.AutoSaveKey, out var save) && regular == save;
         try
         {
-            foreach (var (action, text) in Bindings(prefs))
+            foreach (var (action, text) in Bindings(prefs, archive, shared))
             {
                 if (string.IsNullOrWhiteSpace(text))
                 {
@@ -404,6 +421,7 @@ internal sealed class ShortcutRegistry : IDisposable
             }
         }
         dispatch = desired;
+        sharedScreenshotKey = shared;
         if (Elevated is { } worker && worker.Key != ScreenshotKey)
         {
             // 截图键和录屏键互换时旧键仍在 desired 内。保存成功后把它还给普通注册，不能让辅助进程触发录屏。

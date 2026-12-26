@@ -93,7 +93,8 @@ internal static partial class Program
                 if (Environment.CurrentManagedThreadId != ui) { throw new Exception("写回未回到 UI 线程"); }
                 order.Add(id);
             };
-            return (Task<bool>)export.Invoke(null, [owner, (Func<Task>)(() => encode), write])!;
+            object?[] inputs = [owner, (Func<Task>)(() => encode), write];
+            return (Task<bool>)export.Invoke(null, export.GetParameters().Length == 3 ? inputs : [.. inputs, null])!;
         }
         static bool Wait(Task<bool> job)
         {

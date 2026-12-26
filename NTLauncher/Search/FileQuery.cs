@@ -1,6 +1,7 @@
 namespace NTLauncher.Search;
 
-internal enum SearchKind { All = 0, Folder = 1, Document = 2, Pdf = 3, Image = 4 }
+// 数值通过 my_query 传给 Rust，与 SearchEngine/src/query.rs 的 Kind 一一对应。
+internal enum SearchKind { All = 0, Folder = 1, Document = 2, Pdf = 3, Image = 4, Video = 5, Audio = 6, Archive = 7 }
 
 // 目录内的每个条目只保存名称和 UTC ticks，符号位表示目录，0 表示时间待补齐。
 internal readonly record struct IndexedName(string Name, long Data)
@@ -184,8 +185,27 @@ internal sealed class FileQuery
             SearchKind.Pdf => ext.Equals(".pdf", StringComparison.OrdinalIgnoreCase),
             SearchKind.Document => InList(ext, ".doc|.docx|.xls|.xlsx|.ppt|.pptx|.pdf|.txt|.rtf|.md|.csv|.odt|.wps"),
             SearchKind.Image => InList(ext, ".jpg|.jpeg|.bmp|.png|.gif|.webp|.tif|.tiff|.heic|.svg|.avif|.ico"),
+            SearchKind.Video => IsVideo(ext),
+            SearchKind.Audio => IsAudio(ext),
+            SearchKind.Archive => IsArchive(entry.Name, ext),
             _ => false
         };
+    }
+
+    internal static bool IsVideo(ReadOnlySpan<char> ext) => InList(ext,
+        ".mp4|.mkv|.mov|.avi|.webm|.wmv|.flv|.m4v|.mpg|.mpeg|.m2v|.ts|.mts|.m2ts|.3gp|.3g2|.rm|.rmvb|.asf|.vob|.ogv|.f4v|.mxf|.divx");
+
+    internal static bool IsAudio(ReadOnlySpan<char> ext) => InList(ext,
+        ".mp3|.wav|.flac|.aac|.m4a|.ogg|.wma|.opus|.ape|.aiff|.aif|.alac|.ac3|.dts|.amr|.mid|.midi|.mka|.oga|.m4b|.wv|.au|.mp2|.caf|.dsf|.dff|.aifc|.m4r|.tta|.weba");
+
+    internal static bool IsArchive(ReadOnlySpan<char> name, ReadOnlySpan<char> ext)
+    {
+        // .tar.gz 等用最后一段即可识别。分卷必须有明确的压缩格式，避免把普通 .001 文件收进来。
+        if (ext.Length == 4 && !ext[1..].ContainsAnyExceptInRange('0', '9'))
+        {
+            return InList(Path.GetExtension(name[..^ext.Length]), ".7z|.zip|.rar");
+        }
+        return InList(ext, ".zip|.7z|.rar|.tar|.gz|.tgz|.bz2|.tbz|.tbz2|.xz|.txz|.zst|.tzst|.lz|.lzma|.lz4|.cab|.arj|.ace|.zipx|.z|.lzh|.lha|.cpio|.bz|.tlz");
     }
 
     private static bool InList(ReadOnlySpan<char> value, ReadOnlySpan<char> list)

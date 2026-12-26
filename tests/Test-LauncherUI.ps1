@@ -343,9 +343,9 @@ Preserve=hello
     $open.PerformClick()
     $tray.PerformClick()
     $tray.PerformClick()
-    Assert-LauncherUI (!$tray.Expanded -and $save.Bottom -le $settings.Height -and $aboutButton.Visible -and
-        $aboutButton.Top -ge (Get-LauncherField $settings 'scrolling').Bottom) '折叠后保留关于和保存入口'
-    Assert-TitleBarPaint $header '设置全部折叠'
+    Assert-LauncherUI ($tray.Expanded -and $save.Bottom -le $settings.Height -and $aboutButton.Visible -and
+        $aboutButton.Top -ge (Get-LauncherField $settings 'scrolling').Bottom) '重复点击当前导航保留分组及固定底栏'
+    Assert-TitleBarPaint $header '切换设置分组'
     (Get-LauncherField $header 'back').PerformClick()
     Assert-TitleBarPaint $header '返回首页'
     (Get-LauncherField $header 'minimize').PerformClick()
@@ -411,7 +411,7 @@ Preserve=hello
         # 用合成长图走编辑器的钉图入口，验证整张图能放进显示器工作区。
         $area = [Windows.Forms.Screen]::FromPoint([Windows.Forms.Cursor]::Position).WorkingArea
         $sample = [Drawing.Bitmap]::new(240, $area.Height * 2)
-        $type.GetMethod('EditLongScreenshot', $flags).Invoke($window, @($sample))
+        $type.GetMethod('EditLongScreenshot', $flags).Invoke($window, @($sample, $null))
         $editor = Get-LauncherField $window 'longEditor'
         try {
             [Windows.Forms.Application]::DoEvents()

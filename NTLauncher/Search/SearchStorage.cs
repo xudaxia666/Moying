@@ -151,6 +151,25 @@ internal sealed partial class SearchStorage(string directory)
     }
 
     private string Cache(SearchVolume volume) => Path.Combine(DirectoryPath, volume.Id + ".idx");
+
+    // 只认本安装目录使用的卷 GUID 快照及其临时文件。保留范围设置、备份、诊断日志和未知文件。
+    internal long CacheBytes(bool remove = false)
+    {
+        var directory = new DirectoryInfo(DirectoryPath);
+        if (!directory.Exists) { return 0; }
+        if (directory.Attributes.HasFlag(FileAttributes.ReparsePoint)) { throw new IOException("索引目录为链接，已跳过清理。"); }
+        long bytes = 0;
+        foreach (var file in directory.EnumerateFiles("*.idx*"))
+        {
+            var parts = file.Name.Split('.');
+            if ((parts is not [_, "idx"] && !(parts is [_, "idx", _, "tmp"] && Guid.TryParseExact(parts[2], "N", out _))) ||
+                !Guid.TryParseExact(parts[0], "N", out _) || file.Attributes.HasFlag(FileAttributes.ReparsePoint)) { continue; }
+            long size = file.Length;
+            if (remove) { file.Delete(); }
+            bytes += size;
+        }
+        return bytes;
+    }
     private const int Format = 0x4D590201;
     private static string Scope(SearchOptions value) => string.Join('|', value.ExclusionPaths());
 

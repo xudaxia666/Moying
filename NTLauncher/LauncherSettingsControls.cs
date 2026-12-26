@@ -104,24 +104,19 @@ internal sealed class FontSizePicker : Panel
 
 internal sealed class SettingsSection(string title, LauncherStyle.Glyph glyph) : LauncherButton(title)
 {
-    public string Detail { get; set; } = "";
     public bool Expanded { get; set; }
 
     protected override void PaintButton(Graphics g, float d)
     {
-        g.Clear(Hot ? Hover : Paper);
-        using var pen = new Pen(Divider);
-        g.DrawLine(pen, 0, 0, Width, 0);
-        float cy = Height / 2f;
-        LauncherStyle.Icon(g, glyph, Px(25), cy, Px(24), Ink);
-        LauncherStyle.Icon(g, Expanded ? Glyph.Up : Glyph.Down, Width - Px(22), cy, Px(14), Ink);
-        using var font = this.Typeface(2, true);
-        TextRenderer.DrawText(g, Text, font, new Rectangle(Px(55), 0, Width - Px(90), Height), Ink, Line);
-        if (Detail.Length > 0 && !Expanded)
+        g.Clear(Paper);
+        if (Expanded || Hot)
         {
-            TextRenderer.DrawText(g, Detail, Font, new Rectangle(Px(161), 0, Width - Px(215), Height),
-                Muted, Line | TextFormatFlags.Right | TextFormatFlags.EndEllipsis);
+            Box(g, ClientRectangle, Px(9), Expanded ? Color.FromArgb(250, 235, 230) : Hover, Color.Empty, 0);
         }
+        Color ink = Expanded ? Red : Ink;
+        LauncherStyle.Icon(g, glyph, Px(23), Height / 2f, Px(18), ink);
+        using var font = this.Typeface(0, Expanded);
+        TextRenderer.DrawText(g, Text, font, new Rectangle(Px(43), 0, Width - Px(45), Height), ink, Line);
     }
 }
 
@@ -180,6 +175,7 @@ internal sealed class SettingsChoice<T> : LauncherButton where T : struct
 
 internal sealed class FolderField : Panel
 {
+    public bool ShowSearchIcon { get; init; }
     public TextBox Editor { get; } = new()
     {
         BorderStyle = BorderStyle.None, BackColor = Color.White, ForeColor = LauncherStyle.Ink,
@@ -201,7 +197,8 @@ internal sealed class FolderField : Panel
     {
         base.OnLayout(e);
         int pad = LogicalToDeviceUnits(9);
-        Editor.SetBounds(pad, (Height - Editor.PreferredHeight) / 2, Math.Max(1, Width - 2 * pad), Editor.PreferredHeight);
+        int left = ShowSearchIcon ? LogicalToDeviceUnits(34) : pad;
+        Editor.SetBounds(left, (Height - Editor.PreferredHeight) / 2, Math.Max(1, Width - left - pad), Editor.PreferredHeight);
     }
 
     protected override void OnPaint(PaintEventArgs e)
@@ -211,5 +208,9 @@ internal sealed class FolderField : Panel
         float d = DeviceDpi / 96f;
         LauncherStyle.Box(g, new RectangleF(d, d, Width - 2 * d, Height - 2 * d), 5 * d, Color.White,
             Editor.Focused ? LauncherStyle.Red : Edge, d);
+        if (ShowSearchIcon)
+        {
+            LauncherStyle.Icon(g, Glyph.Search, 17 * d, Height / 2f, 14 * d, Editor.Focused ? Red : Muted);
+        }
     }
 }

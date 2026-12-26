@@ -13,7 +13,7 @@ internal sealed class SearchList : Control
     private int current = -1, hovered = -1;
     private string[] words = [];
     private string empty = "正在检索…";
-    private static readonly Color Blue = Color.FromArgb(28, 96, 204), Muted = Color.FromArgb(83, 99, 122);
+    private static readonly Color Accent = LauncherStyle.Red, Muted = LauncherStyle.Muted;
     private const TextFormatFlags Format = TextFormatFlags.NoPrefix | TextFormatFlags.VerticalCenter |
         TextFormatFlags.NoPadding | TextFormatFlags.SingleLine;
     public event Action? SelectionChanged;
@@ -23,9 +23,9 @@ internal sealed class SearchList : Control
     public int ResultCount => rows?.Count ?? 0;
     public int NameCount => rows?.NameCount ?? 0;
     internal int PageSize => Math.Max(1, (Height - Heading) / LineHeight);
-    private int Heading => LogicalToDeviceUnits(28);
+    private int Heading => LogicalToDeviceUnits(32);
     private bool Narrow => ClientSize.Width < LogicalToDeviceUnits(520);
-    private int LineHeight => Math.Max(LogicalToDeviceUnits(Narrow ? 70 : 53),
+    private int LineHeight => Math.Max(LogicalToDeviceUnits(Narrow ? 74 : 56),
         fonts.Body.Height + fonts.Compact.Height * (Narrow ? 2 : 1) + LogicalToDeviceUnits(12));
 
     public SearchList(UiFonts fonts)
@@ -147,19 +147,30 @@ internal sealed class SearchList : Control
         {
             hovered = row;
             tips.SetToolTip(this, rows != null && row >= 0 && row < rows.Count ? rows[row].FullPath : "");
+            Invalidate();
         }
+    }
+
+    protected override void OnMouseLeave(EventArgs e)
+    {
+        hovered = -1;
+        Invalidate();
+        base.OnMouseLeave(e);
     }
 
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics;
+        g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
         int P(int n) => LogicalToDeviceUnits(n);
-        int right = Width - (scroll.Visible ? scroll.Width : 0) - P(14), line = LineHeight;
+        int right = Width - (scroll.Visible ? scroll.Width : 0) - P(21), line = LineHeight;
         int dateWidth = TextRenderer.MeasureText(g, "0000-00-00 00:00:00", fonts.Secondary, Size.Empty, Format).Width + P(10);
         void Draw(string text, Font font, Rectangle rect, Color color, TextFormatFlags extra = 0) =>
             TextRenderer.DrawText(g, text, font, rect, color, Format | extra | TextFormatFlags.EndEllipsis);
         string header = !Narrow && NameCount < ResultCount ? $"名称与位置    名称匹配 {NameCount:N0} · 路径匹配 {ResultCount - NameCount:N0}" : "名称与位置";
-        Draw(header, fonts.Compact, new(P(14), 0, right - (Narrow ? P(14) : dateWidth), Heading), Muted);
+        using var heading = new SolidBrush(LauncherStyle.Hover);
+        g.FillRectangle(heading, 0, 0, Width, Heading);
+        Draw(header, fonts.Compact, new(P(20), 0, right - P(20) - (Narrow ? 0 : dateWidth), Heading), Muted);
         if (!Narrow) { Draw("修改日期", fonts.Compact, new(right - dateWidth, 0, dateWidth, Heading), Muted, TextFormatFlags.Right); }
         if (rows == null || rows.Count == 0)
         {
@@ -170,30 +181,54 @@ internal sealed class SearchList : Control
         {
             if (top + line < e.ClipRectangle.Top || top > e.ClipRectangle.Bottom) { continue; }
             var hit = rows[i];
-            if (i == current)
+            if (i == current || i == hovered)
             {
-                LauncherStyle.Box(g, new RectangleF(P(5), top, right + P(4), line), P(5), Color.FromArgb(232, 241, 255), Color.Empty, 0);
-                using var bar = new SolidBrush(Blue);
-                g.FillRectangle(bar, P(5), top + P(3), P(3), line - P(6));
+                LauncherStyle.Box(g, new RectangleF(P(7), top + P(1), right + P(7), line - P(2)), P(8),
+                    i == current ? Color.FromArgb(252, 238, 232) : LauncherStyle.Paper, Color.Empty, 0);
+                if (i == current)
+                {
+                    LauncherStyle.Box(g, new Rectangle(P(8), top + P(12), P(3), line - P(24)), P(2), Accent, Color.Empty, 0);
+                }
             }
             var file = hit.Entry;
             string stamp = file.Ticks == 0 ? "—" : new DateTime(file.Ticks, DateTimeKind.Utc).ToLocalTime()
                 .ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
-            int left = P(52), width = Math.Max(1, right - left - (Narrow ? 0 : dateWidth + P(8)));
-            int rowY = top + P(5);
+            int left = P(65), width = Math.Max(1, right - left - (Narrow ? 0 : dateWidth + P(8)));
+            int rowY = top + (line - fonts.Body.Height - fonts.Compact.Height * (Narrow ? 2 : 1) - P(Narrow ? 6 : 3)) / 2;
             if (file.IsDirectory)
             {
-                LauncherStyle.Icon(g, LauncherStyle.Glyph.Folder, P(29), top + line / 2f, P(22), Color.DarkGoldenrod);
+                LauncherStyle.Icon(g, LauncherStyle.Glyph.Folder, P(37), top + line / 2f, P(23), Color.DarkGoldenrod);
             }
             else
             {
-                var suffix = Path.GetExtension(file.Name).TrimStart('.').ToUpperInvariant();
-                var ink = suffix switch { "PDF" => Color.Firebrick, "XLS" or "XLSX" => Color.SeaGreen, _ => Blue };
-                string tag = suffix.Length == 0 ? "文件" : suffix[..Math.Min(3, suffix.Length)];
-                LauncherStyle.Box(g, new RectangleF(P(13), top + (line - P(30)) / 2, P(33), P(30)), P(4), Color.FromArgb(22, ink), Color.Empty, 0);
-                Draw(tag, fonts.Compact, new(P(13), top, P(33), line), ink, TextFormatFlags.HorizontalCenter);
+                var ext = Path.GetExtension(file.Name.AsSpan());
+                LauncherStyle.Glyph? icon = FileQuery.IsVideo(ext) ? LauncherStyle.Glyph.Video :
+                    FileQuery.IsAudio(ext) ? LauncherStyle.Glyph.Audio :
+                    FileQuery.IsArchive(file.Name, ext) ? LauncherStyle.Glyph.Archive : null;
+                string suffix = icon == null ? ext.TrimStart('.').ToString().ToUpperInvariant() : "";
+                var ink = icon switch
+                {
+                    LauncherStyle.Glyph.Video => Accent,
+                    LauncherStyle.Glyph.Audio => Color.Teal,
+                    LauncherStyle.Glyph.Archive => Color.DarkGoldenrod,
+                    _ => suffix switch
+                    {
+                        "PDF" or "PPT" or "PPTX" => Accent, "XLS" or "XLSX" or "CSV" => Color.SeaGreen,
+                        "DOC" or "DOCX" => Color.SteelBlue, "PNG" or "JPG" or "JPEG" or "BMP" => Color.Teal, _ => Muted
+                    }
+                };
+                LauncherStyle.Box(g, new RectangleF(P(18), top + (line - P(32)) / 2, P(38), P(32)), P(7), Color.FromArgb(22, ink), Color.Empty, 0);
+                if (icon.HasValue)
+                {
+                    LauncherStyle.Icon(g, icon.Value, P(37), top + line / 2f, P(20), ink);
+                }
+                else
+                {
+                    string tag = suffix.Length == 0 ? "文件" : suffix[..Math.Min(3, suffix.Length)];
+                    Draw(tag, fonts.Compact, new(P(18), top, P(38), line), ink, TextFormatFlags.HorizontalCenter);
+                }
             }
-            DrawMatch(g, file.Name, new(left, rowY, width, fonts.Body.Height + P(1)), fonts.Body, CaptureStyle.Ink);
+            DrawMatch(g, file.Name, new(left, rowY, width, fonts.Body.Height + P(1)), fonts.Body, LauncherStyle.Ink);
             var folderArea = new Rectangle(left, rowY + fonts.Body.Height + P(3), width, fonts.Compact.Height);
             if (TextRenderer.MeasureText(g, hit.Folder, fonts.Compact, Size.Empty, Format).Width > width)
             {
@@ -220,7 +255,7 @@ internal sealed class SearchList : Control
             if (end > area.Width - 4) { continue; }
             var state = g.Save();
             g.SetClip(new Rectangle(area.Left + start, area.Top, end - start, area.Height));
-            TextRenderer.DrawText(g, text, font, area, Blue, Format | TextFormatFlags.EndEllipsis | TextFormatFlags.PreserveGraphicsClipping);
+            TextRenderer.DrawText(g, text, font, area, Accent, Format | TextFormatFlags.EndEllipsis | TextFormatFlags.PreserveGraphicsClipping);
             g.Restore(state);
         }
     }

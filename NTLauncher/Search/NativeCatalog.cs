@@ -40,7 +40,7 @@ internal sealed class NativeCatalog : SafeHandleZeroOrMinusOneIsInvalid
                 "my_release_signal", "my_query", "my_page", "my_locate"];
             if (exports.Any(name => !NativeLibrary.TryGetExport(library, name, out _)) ||
                 !NativeLibrary.TryGetExport(library, "my_abi", out var version) ||
-                Marshal.GetDelegateForFunctionPointer<VersionFunction>(version)() != 0x4d590201)
+                Marshal.GetDelegateForFunctionPointer<VersionFunction>(version)() != 0x4d590203)
             {
                 NativeLibrary.Free(library);
                 return false;

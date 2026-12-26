@@ -1,5 +1,6 @@
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
+using System.Runtime.InteropServices;
 
 namespace NTLauncher;
 
@@ -111,39 +112,76 @@ internal static class ImageFinish
     internal static bool HasPendingOutput => pending != 0;
 
     // 调用方持有独立快照直至完成。编码在后台执行，剪贴板操作按请求顺序回到原 STA 线程。
-    private static async Task<bool> ExportAsync(Form owner, Func<Task> encode, Action? publish)
+    private static async Task<bool> ExportAsync(Form owner, Func<Task> encode, Action? publish, Func<Task>? archive = null)
     {
         if (owner.IsDisposed || owner.Disposing || !owner.Enabled) { return false; }
         pending++;
-        var turn = publish == null ? null : ClipboardQueue.WaitAsync();
+        bool hideSelection = archive != null && owner is RecordingAreaForm { Visible: true };
+        bool completed = false;
         try
         {
+            // 选区已合成为独立快照。先收起全屏层再锁定输入，避免编码和归档之间重绘遮罩及工具条。
+            if (hideSelection) { owner.Hide(); }
             owner.Enabled = false;
-            await encode();
-            if (turn != null) { await turn; }
-            if (owner.IsDisposed || owner.Disposing) { return false; }
-            publish?.Invoke();
-            return true;
+            var turn = publish == null ? null : ClipboardQueue.WaitAsync();
+            try
+            {
+                await encode();
+                if (turn != null) { await turn; }
+                if (owner.IsDisposed || owner.Disposing) { return false; }
+                publish?.Invoke();
+            }
+            finally
+            {
+                // 编码失败也须交还自己的顺序。磁盘写入和重试不能阻塞其它窗口使用剪贴板。
+                if (turn != null) { await turn; ClipboardQueue.Release(); }
+            }
+            if (archive != null) { await archive(); }
+            completed = !owner.IsDisposed && !owner.Disposing;
+            return completed;
         }
         finally
         {
-            if (turn != null)
-            {
-                // 编码失败也须交还自己的顺序，不能提前释放其他窗口正在使用的剪贴板。
-                await turn;
-                ClipboardQueue.Release();
-            }
             pending--;
-            if (!owner.IsDisposed && !owner.Disposing) { owner.Enabled = true; }
+            if (!owner.IsDisposed && !owner.Disposing)
+            {
+                owner.Enabled = true;
+                if (hideSelection && !completed) { owner.Show(); owner.Activate(); }
+            }
         }
     }
 
-    public static async Task<bool> CopyAsync(Form owner, Bitmap image)
+    public static async Task<bool> CopyAsync(Form owner, Bitmap image, ScreenshotArchive? archive = null,
+        Action<DataObject>? writeClipboard = null)
     {
         ArgumentNullException.ThrowIfNull(image);
         using var png = new MemoryStream();
-        return await ExportAsync(owner, () => EncodePngAsync(image, png),
-            () => Clipboard.SetDataObject(ImageData(image, png), true, 6, 80));
+        writeClipboard ??= data => Clipboard.SetDataObject(data, true, 6, 80);
+        return await ExportAsync(owner, () => EncodePngAsync(image, png), () => writeClipboard(ImageData(image, png)),
+            archive == null ? null : () => WriteArchiveAsync(owner, image, archive, png));
+    }
+
+    internal static Task<bool> ArchiveAsync(Form owner, Bitmap image, ScreenshotArchive? archive) =>
+        archive == null ? Task.FromResult(true) : ExportAsync(owner, () => Task.CompletedTask, null,
+            () => WriteArchiveAsync(owner, image, archive));
+
+    private static async Task WriteArchiveAsync(Form owner, Bitmap image, ScreenshotArchive archive, MemoryStream? encoded = null)
+    {
+        // 复制时直接复用 PNG。保存失败只重试磁盘写入，不重新显示选区或再次覆盖剪贴板。
+        while (!owner.IsDisposed && !owner.Disposing)
+        {
+            try
+            {
+                await Task.Run(() => archive.Save(image, archive.CapturedAt, encoded));
+                return;
+            }
+            catch (Exception ex)
+            {
+                if (owner.IsDisposed || owner.Disposing) { return; }
+                if (MessageBox.Show(owner.Visible ? owner : null, "自动保存失败，取消将跳过本次自动保存。\n" + ex.GetBaseException().Message,
+                    "截图并保存", MessageBoxButtons.RetryCancel, MessageBoxIcon.Warning) != DialogResult.Retry) { return; }
+            }
+        }
     }
 
     private static Task EncodePngAsync(Bitmap image, Stream stream) =>
@@ -159,7 +197,7 @@ internal static class ImageFinish
         return content;
     }
 
-    public static async Task<bool> SaveAsync(Form owner, Bitmap image, bool copyAttachment)
+    public static async Task<bool> SaveAsync(Form owner, Bitmap image, bool copyAttachment, ScreenshotArchive? archive = null)
     {
         using var dialog = new SaveFileDialog
         {
@@ -176,7 +214,8 @@ internal static class ImageFinish
             return false;
         }
         string destination = Path.GetFullPath(dialog.FileName);
-        return await ExportAsync(owner, () => SavePngAsync(image, destination), copyAttachment ? CopyAttachment : null);
+        return await ExportAsync(owner, () => SavePngAsync(image, destination), copyAttachment ? CopyAttachment : null,
+            archive == null ? null : () => WriteArchiveAsync(owner, image, archive));
 
         void CopyAttachment()
         {
@@ -230,14 +269,36 @@ internal static class ImageFinish
 
 internal sealed class PinnedCaptureForm : Form
 {
+    internal Func<int> ReadZoomStep { get; init; } = static () => ImageZoom.DefaultStep;
+
+    [DllImport("user32.dll")]
+    private static extern bool SetWindowPos(nint window, nint after, int x, int y, int width, int height, uint flags);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MinMaxInfo
+    {
+        public Point Reserved, MaxSize, MaxPosition, MinTrackSize, MaxTrackSize;
+    }
+
     private readonly Bitmap image;
     private readonly ContextMenuStrip menu = new();
+    private readonly Size initialSize;
+    private readonly double maximumZoom;
+    private readonly ImageZoom zoomHint;
+    private readonly ZoomRaster raster = new();
+    private bool zoomEnabled;
+    private double zoom = 1;
+    private Point anchorScreen;
+    private PointF anchorFraction;
+    private Rectangle lastVisible;
     private Point? grab;
+    private Rectangle VisibleArea => Rectangle.Intersect(ClientRectangle, RectangleToClient(Screen.FromControl(this).WorkingArea));
 
-    public PinnedCaptureForm(Bitmap source, Rectangle bounds)
+    public PinnedCaptureForm(Bitmap source, Rectangle bounds, bool zoomEnabled = false, UiFontSize size = UiFontSize.Standard)
     {
         ArgumentNullException.ThrowIfNull(source);
         image = (Bitmap)source.Clone();
+        zoomHint = new ImageZoom(this, UiFonts.For(size).Secondary, ApplyZoom);
         Text = AppIdentity.Caption("截图贴图");
         AccessibleName = Text;
         AutoScaleMode = AutoScaleMode.None;
@@ -247,15 +308,95 @@ internal sealed class PinnedCaptureForm : Form
         ShowInTaskbar = false;
         BackColor = Color.FromArgb(39, 42, 49);
         DoubleBuffered = true;
+        ResizeRedraw = true;
+        SetStyle(ControlStyles.StandardClick | ControlStyles.StandardDoubleClick, true);
         Cursor = Cursors.SizeAll;
         // 显式允许小贴图，避免 Windows 首次显示时按系统最小窗口尺寸拉伸选区。
         MinimumSize = new Size(1, 1);
         Bounds = bounds;
+        initialSize = Size;
+        // 整窗双缓冲需要与显示尺寸相同的像素空间，限制单帧内存及超长图单边尺寸。
+        maximumZoom = Math.Clamp(Math.Min(Math.Sqrt(32_000_000d / Width / Height), 32760d / Math.Max(Width, Height)), 1, 8);
+        SetZoomEnabled(zoomEnabled);
         menu.Items.Add("复制图片", null, (_, _) => Run(false));
         menu.Items.Add("另存为…", null, (_, _) => Run(true));
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("关闭贴图", null, (_, _) => Close());
         ContextMenuStrip = menu;
+    }
+
+    internal void SetZoomEnabled(bool enabled)
+    {
+        if (IsDisposed || zoomEnabled == enabled) { return; }
+        zoomEnabled = enabled;
+        if (!enabled)
+        {
+            // 大贴图可能只有角落留在当前工作区，关闭开关时从可见区域还原，避免整张贴图移到屏幕外。
+            var visible = VisibleArea;
+            ResetZoom(new Point(visible.Left + visible.Width / 2, visible.Top + visible.Height / 2));
+            zoomHint.Clear();
+        }
+    }
+
+    private Size ScaledSize(double factor) => new(Math.Max(1, (int)Math.Round(initialSize.Width * factor)),
+        Math.Max(1, (int)Math.Round(initialSize.Height * factor)));
+
+    protected override void WndProc(ref Message m)
+    {
+        base.WndProc(ref m);
+        const int WM_GETMINMAXINFO = 0x0024;
+        if (m.Msg == WM_GETMINMAXINFO && zoomEnabled)
+        {
+            // 系统默认分别按屏幕限制窗口的宽和高，超宽截图会被压扁。只放宽本贴图的尺寸上限。
+            var info = Marshal.PtrToStructure<MinMaxInfo>(m.LParam);
+            var limit = ScaledSize(maximumZoom);
+            info.MaxTrackSize = new Point(Math.Max(info.MaxTrackSize.X, limit.Width), Math.Max(info.MaxTrackSize.Y, limit.Height));
+            Marshal.StructureToPtr(info, m.LParam, false);
+        }
+    }
+
+    private void SetAnchor(Point point)
+    {
+        var screen = PointToScreen(point);
+        if (anchorScreen == screen && point.X == (int)Math.Round(anchorFraction.X * Width) &&
+            point.Y == (int)Math.Round(anchorFraction.Y * Height)) { return; }
+        // 相同指针位置复用起始相对坐标，避免连续调整窗口时逐帧取整造成贴图漂移。
+        anchorScreen = screen;
+        anchorFraction = new PointF((float)point.X / Width, (float)point.Y / Height);
+    }
+
+    private void ResetZoom(Point point)
+    {
+        zoomHint.Stop();
+        SetAnchor(point);
+        ApplyZoom(1);
+    }
+
+    private void ApplyZoom(double factor)
+    {
+        var size = ScaledSize(factor);
+        var at = new Point((int)Math.Round(anchorFraction.X * size.Width), (int)Math.Round(anchorFraction.Y * size.Height));
+        // 直接定位避免 WinForms 在 WM_GETMINMAXINFO 之前先按桌面宽高截断目标尺寸。
+        const uint keepZOrderAndFocus = 0x0004 | 0x0010;
+        if (size != Size && !SetWindowPos(Handle, 0, anchorScreen.X - at.X, anchorScreen.Y - at.Y,
+            size.Width, size.Height, keepZOrderAndFocus)) { zoomHint.Stop(); return; }
+        zoom = factor;
+        if (grab.HasValue) { grab = at; }
+        zoomHint.Show(zoom, persistent: zoom > 1);
+    }
+
+    protected override void OnMouseWheel(MouseEventArgs e)
+    {
+        if (!zoomEnabled || !Enabled || e.Delta == 0 || !ClientRectangle.Contains(e.Location)) { base.OnMouseWheel(e); return; }
+        SetAnchor(e.Location);
+        zoomHint.Wheel(zoom, e.Delta, maximumZoom, ReadZoomStep());
+        if (e is HandledMouseEventArgs handled) { handled.Handled = true; }
+    }
+
+    protected override void OnLocationChanged(EventArgs e)
+    {
+        base.OnLocationChanged(e);
+        if (zoomHint?.Text.Length > 0 && IsHandleCreated && VisibleArea != lastVisible) { Invalidate(); }
     }
     private async void Run(bool save)
     {
@@ -274,8 +415,19 @@ internal sealed class PinnedCaptureForm : Form
     }
     protected override void OnPaint(PaintEventArgs e)
     {
-        e.Graphics.InterpolationMode = InterpolationMode.HighQualityBilinear;
-        e.Graphics.DrawImage(image, ClientRectangle, new Rectangle(Point.Empty, image.Size), GraphicsUnit.Pixel);
+        if (!zoomHint.Moving) { raster.Release(); }
+        if (!zoomHint.Moving || !raster.Draw(e.Graphics, image, BackColor, ClientRectangle))
+        {
+            e.Graphics.InterpolationMode = zoomHint.Moving ? InterpolationMode.Bilinear : InterpolationMode.HighQualityBilinear;
+            e.Graphics.PixelOffsetMode = PixelOffsetMode.Half;
+            e.Graphics.DrawImage(image, ClientRectangle, new Rectangle(Point.Empty, image.Size), GraphicsUnit.Pixel);
+        }
+        if (zoomHint.Text.Length > 0)
+        {
+            // 贴图可能部分移出工作区，比例提示仍放在可见部分的右下角。复制和另存为只读取原图。
+            lastVisible = VisibleArea;
+            zoomHint.Draw(e.Graphics, lastVisible);
+        }
         base.OnPaint(e);
     }
     protected override void OnMouseDown(MouseEventArgs e)
@@ -283,6 +435,14 @@ internal sealed class PinnedCaptureForm : Form
         base.OnMouseDown(e);
         if (e.Button == MouseButtons.Left)
         {
+            if (zoomEnabled && e.Clicks == 2)
+            {
+                grab = null;
+                Capture = false;
+                ResetZoom(e.Location);
+                return;
+            }
+            if (zoomHint.Stop()) { zoomHint.Show(zoom, zoom > 1); }
             grab = e.Location;
             Capture = true;
         }
@@ -293,6 +453,7 @@ internal sealed class PinnedCaptureForm : Form
         if (grab is Point p)
         {
             var cursor = MousePosition;
+            if (zoomHint.Moving) { anchorScreen = cursor; }
             Location = new Point(cursor.X - p.X, cursor.Y - p.Y);
         }
     }
@@ -337,6 +498,8 @@ internal sealed class PinnedCaptureForm : Form
         if (disposing)
         {
             menu.Dispose();
+            raster.Dispose();
+            zoomHint.Dispose();
             image.Dispose();
         }
         base.Dispose(disposing);

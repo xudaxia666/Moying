@@ -1,0 +1,202 @@
+namespace NTLauncher;
+
+internal sealed partial class GeneralSettingsPage
+{
+    private readonly SettingsSection archiveHeader = new("截图与历史", LauncherStyle.Glyph.Picture);
+    private readonly SettingsSection cacheHeader = new("缓存清理", LauncherStyle.Glyph.Storage);
+    private readonly Panel archive = new(), cache = new();
+    private readonly ShortcutEditor autoSave = new(), history = new();
+    private readonly Label layoutLabel = Caption("图片排版");
+    private readonly LauncherSwitch pinnedZoom = new("贴图滚轮缩放") { Name = "pinnedZoom" };
+    private readonly CaptureValueSlider zoomStep = new(ImageZoom.MinStep, ImageZoom.MaxStep)
+    {
+        Name = "zoomStep", AccessibleName = "每格缩放百分比", Value = ImageZoom.DefaultStep,
+        SettingsStyle = true, BackColor = LauncherStyle.Paper
+    };
+    private readonly Label zoomLabel = Caption("缩放速度"), zoomValue = Caption(""),
+        zoomHelp = Caption($"大图预览和桌面贴图共用，每格可调 {ImageZoom.MinStep}%～{ImageZoom.MaxStep}%。");
+    private readonly LauncherButton resetZoomStep = new($"默认 {ImageZoom.DefaultStep}%") { AccessibleName = "恢复默认缩放速度" };
+    private readonly SettingsChoice<HistoryLayout> historyLayout = new("历史图片排版", Enum.GetValues<HistoryLayout>(),
+        layout => layout == HistoryLayout.Vertical ? "纵向" : "横向");
+    private readonly FolderField screenshotField = new();
+    private TextBox screenshotFolder => screenshotField.Editor;
+    private readonly LauncherButton browseScreenshots = new("浏览…"), clearArchive = new("清空存储设置");
+    private readonly Label archiveHint = Caption(""), screenshotLabel = Caption("截图目录"), sample = Caption("");
+    private readonly LauncherButton clean = new("清理缓存");
+    private readonly Label cacheTitle = Caption("文件搜索索引"), cacheSize = Caption(""),
+        cacheHint = Caption("清理将关闭搜索窗口并释放索引。下次打开搜索或启动墨影时重新建库。"),
+        previewTitle = Caption("历史图片缩略图"),
+        previewHint = Caption("缩略图只保存在内存中，关闭历史图片组后自动释放。"),
+        keepHint = Caption("保留截图、录屏、个人设置、搜索范围和离线模型。");
+    internal Func<Task<long>>? ReadCacheSize, ClearCache;
+
+    internal void ShowArchiveSettings()
+    {
+        Expand(archiveHeader);
+        if (autoSave.Text.Length == 0) { autoSave.Focus(); }
+        else if (screenshotFolder.TextLength == 0) { screenshotFolder.Focus(); }
+        else { history.Focus(); }
+    }
+
+    private void ChooseFolder(TextBox target, string title)
+    {
+        using var dialog = new FolderBrowserDialog { Description = title, UseDescriptionForTitle = true };
+        if (Directory.Exists(target.Text)) { dialog.SelectedPath = target.Text; }
+        if (dialog.ShowDialog(FindForm()) == DialogResult.OK) { target.Text = dialog.SelectedPath; }
+    }
+
+    private void BuildStorage()
+    {
+        screenshotFolder.AccessibleName = "截图目录";
+        screenshotFolder.PlaceholderText = "选择截图保存位置";
+        browseScreenshots.AccessibleName = "浏览截图目录";
+        browseScreenshots.Click += (_, _) => ChooseFolder(screenshotFolder, "选择截图保存目录");
+        clearArchive.Click += (_, _) =>
+        {
+            autoSave.CaptureShortcut(default);
+            history.CaptureShortcut(default);
+            screenshotFolder.Clear();
+            historyLayout.Value = HistoryLayout.Vertical;
+        };
+        tips.SetToolTip(clearArchive, "清空两个快捷键和目录设置，保存后停用。已保存的图片不会删除。");
+        foreach (var control in new Control[] { autoSave, shot, history, screenshotFolder, historyLayout })
+        {
+            control.TextChanged += (_, _) => UpdateArchiveHint();
+        }
+        enable.CheckedChanged += (_, _) => UpdateArchiveHint();
+        captureEnabled.CheckedChanged += (_, _) => UpdateArchiveHint();
+        tips.SetToolTip(pinnedZoom, "保存后对所有桌面贴图生效。双击左键恢复初始大小，关闭后保留普通拖动。");
+        pinnedZoom.CheckedChanged += (_, _) => { if (feedback.Text == "设置已保存") { feedback.Text = ""; } };
+        history.AccessibleDescription = "按快捷键浏览已保存的图片，滚动可跨天查看。" + history.AccessibleDescription;
+        zoomValue.ForeColor = LauncherStyle.Red;
+        zoomValue.TextAlign = ContentAlignment.MiddleCenter;
+        tips.SetToolTip(zoomStep, $"每格 {ImageZoom.MinStep}%～{ImageZoom.MaxStep}%，可用左右方向键微调。");
+        resetZoomStep.Click += (_, _) => zoomStep.Value = ImageZoom.DefaultStep;
+        void RefreshZoomValue()
+        {
+            zoomValue.Text = zoomStep.Value + "%";
+            zoomStep.AccessibleDescription = "滚轮每格缩放 " + zoomValue.Text;
+        }
+        zoomStep.ValueChanged += (_, _) =>
+        {
+            RefreshZoomValue();
+            if (feedback.Text == "设置已保存") { feedback.Text = ""; }
+        };
+        RefreshZoomValue();
+        archive.Controls.AddRange([archiveHint, screenshotLabel, screenshotField, browseScreenshots, sample, layoutLabel, historyLayout,
+            clearArchive, zoomLabel, zoomStep, zoomValue, resetZoomStep, zoomHelp, pinnedZoom]);
+        archive.Paint += (_, e) =>
+        {
+            using var pen = new Pen(LauncherStyle.Divider);
+            foreach (int y in new[] { LogicalToDeviceUnits(134), LogicalToDeviceUnits(225) })
+            {
+                e.Graphics.DrawLine(pen, 0, y, archive.Width, y);
+            }
+        };
+        cache.Controls.AddRange([cacheTitle, cacheSize, cacheHint, previewTitle, previewHint, keepHint, clean]);
+        clean.Click += async (_, _) => await CleanAsync();
+        cacheSize.TextAlign = ContentAlignment.MiddleRight;
+        foreach (var hint in new[] { zoomHelp, sample, cacheHint, previewHint, keepHint }) { hint.ForeColor = LauncherStyle.Muted; }
+    }
+
+    private void UpdateArchiveHint()
+    {
+        bool key = autoSave.Text.Length > 0, path = !string.IsNullOrWhiteSpace(screenshotFolder.Text);
+        bool incomplete = key != path || !key && history.Text.Length > 0;
+        archiveHint.ForeColor = incomplete ? LauncherStyle.Red : LauncherStyle.Muted;
+        archiveHint.Text = incomplete ? key ? "还需选择截图目录，保存后才能生效。" : "还需设置「截图并保存」快捷键。"
+            : !key ? "快捷键与目录需同时设置，可与普通截图使用同一个键。"
+            : !enable.Checked ? "全局快捷键已关闭，请在「快捷键」中启用。"
+            : !captureEnabled.Checked ? "请先在「启动与托盘」中启用截图。"
+            : autoSave.Text == shot.Text ? "与普通截图同键，按键完成截图时会同时保存。"
+            : "仅使用此快捷键截图时保存，普通截图保持不变。";
+        clearArchive.Enabled = key || path || history.Text.Length > 0 || historyLayout.Value != HistoryLayout.Vertical;
+        tips.SetToolTip(screenshotFolder, screenshotFolder.Text);
+        if (feedback.Text == "设置已保存" || feedback.Text.StartsWith("请选择可访问的截图目录") ||
+            feedback.Text.StartsWith("请同时设置「截图并保存」")) { feedback.Text = ""; }
+    }
+
+    private void ArrangeStorage(int w, UiFonts fonts)
+    {
+        int P(int n) => LogicalToDeviceUnits(n);
+        foreach (var hint in new[] { archiveHint, sample, zoomHelp, cacheHint, previewHint, keepHint }) { hint.Font = fonts.Compact; }
+        screenshotFolder.Font = clearArchive.Font = resetZoomStep.Font = fonts.Secondary;
+        archiveHint.SetBounds(0, P(35), w, P(26));
+        screenshotLabel.SetBounds(0, P(65), P(90), P(34));
+        screenshotField.SetBounds(P(92), P(65), w - P(179), P(34));
+        browseScreenshots.SetBounds(w - P(79), P(65), P(79), P(34));
+        sample.SetBounds(0, P(100), w, P(29));
+        layoutLabel.SetBounds(0, P(180), P(90), P(36));
+        historyLayout.SetBounds(P(92), P(180), P(105), P(36));
+        clearArchive.SetBounds(w - P(137), P(180), P(137), P(36));
+        zoomLabel.SetBounds(0, P(234), P(90), P(36));
+        zoomStep.SetBounds(P(92), P(234), w - P(248), P(36));
+        zoomValue.SetBounds(w - P(153), P(234), P(55), P(36));
+        resetZoomStep.SetBounds(w - P(93), P(234), P(93), P(36));
+        zoomHelp.SetBounds(0, P(269), w, P(26));
+        pinnedZoom.SetBounds(0, P(296), w, P(40));
+        cacheTitle.Font = previewTitle.Font = fonts.Heading;
+        cacheSize.Font = fonts.Body;
+        cacheTitle.SetBounds(0, 0, w / 2, P(38));
+        cacheSize.SetBounds(w / 2, 0, w / 2, P(38));
+        cacheHint.SetBounds(0, P(40), w, P(52));
+        previewTitle.SetBounds(0, P(108), w, P(38));
+        previewHint.SetBounds(0, P(146), w, P(46));
+        keepHint.SetBounds(0, P(218), w, P(44));
+        clean.SetBounds(0, P(270), P(124), P(38));
+    }
+
+    internal void SyncHistoryLayout(HistoryLayout layout)
+    {
+        // 弹窗改方向后，只同步还没有编辑过的选项，不覆盖设置页中其它未保存的草稿。
+        if (historyLayout.Value == original.HistoryLayout)
+        {
+            historyLayout.Value = layout;
+            original = original with { HistoryLayout = layout };
+        }
+    }
+
+    private static string SizeCaption(long bytes) => bytes >= 1024 * 1024 ?
+        $"{bytes / 1048576d:N1} MB" : bytes >= 1024 ? $"{bytes / 1024d:N1} KB" : $"{bytes:N0} B";
+
+    private int cacheRequest;
+    private async Task ShowCacheSizeAsync()
+    {
+        if (ReadCacheSize == null || !clean.Enabled) { return; }
+        int version = ++cacheRequest;
+        cacheSize.Text = "正在计算…";
+        string size;
+        try { size = SizeCaption(await ReadCacheSize()); }
+        catch (Exception) { size = "无法读取大小"; }
+        if (version == cacheRequest && !IsDisposed) { cacheSize.Text = size; }
+    }
+
+    private async Task CleanAsync()
+    {
+        if (ClearCache == null || !clean.Enabled) { return; }
+        if (MessageBox.Show(FindForm(), "立即清理此副本的搜索索引和缩略图缓存？\n搜索和历史图片组会关闭，截图与录屏会保留。",
+            "清理缓存", MessageBoxButtons.OKCancel, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.OK) { return; }
+        cacheRequest++;
+        clean.Enabled = false;
+        clean.Text = "清理中…";
+        try
+        {
+            long bytes = await ClearCache();
+            if (IsDisposed) { return; }
+            cacheSize.Text = "0 B";
+            feedback.ForeColor = CaptureStyle.Teal;
+            feedback.Text = "缓存已清理，释放 " + SizeCaption(bytes);
+        }
+        catch (Exception ex)
+        {
+            if (IsDisposed) { return; }
+            feedback.ForeColor = LauncherStyle.Red;
+            feedback.Text = "清理未完成，" + ex.GetBaseException().Message;
+            cacheSize.Text = "清理未完成";
+        }
+        finally
+        {
+            if (!IsDisposed) { clean.Text = "清理缓存"; clean.Enabled = true; }
+        }
+    }
+}

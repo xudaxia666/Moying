@@ -7,7 +7,7 @@ namespace NTLauncher;
 internal static partial class LongScreenshot
 {
     internal static void Start(Rectangle region, Bitmap first, Action<Bitmap> completed, Action? closed = null,
-        Action<Bitmap>? edit = null, UiFontSize uiFontSize = UiFontSize.Standard)
+        Action<Bitmap>? edit = null, UiFontSize uiFontSize = UiFontSize.Standard, ScreenshotArchive? archive = null)
     {
         ScrollWindow? window = null;
         try
@@ -16,7 +16,7 @@ internal static partial class LongScreenshot
             {
                 throw new ArgumentException("选区像素尺寸已变化，请重新框选。");
             }
-            window = new ScrollWindow(region, first, completed, closed, edit, UiFonts.For(uiFontSize));
+            window = new ScrollWindow(region, first, completed, closed, edit, UiFonts.For(uiFontSize)) { Archive = archive };
             window.Show();
         }
         catch

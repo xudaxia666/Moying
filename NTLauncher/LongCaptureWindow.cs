@@ -7,6 +7,7 @@ internal static partial class LongScreenshot
 {
     private sealed class ScrollWindow : Form
     {
+        internal ScreenshotArchive? Archive { get; init; }
         private Rectangle region;
         private ScrollDocument document;
         private readonly Action<Bitmap> completed;
@@ -622,7 +623,7 @@ internal static partial class LongScreenshot
                 return;
             }
             using var image = document.Render();
-            if (await ImageFinish.SaveAsync(this, image, attachment))
+            if (await ImageFinish.SaveAsync(this, image, attachment, Archive))
             {
                 Close();
             }
@@ -654,7 +655,7 @@ internal static partial class LongScreenshot
             {
                 // 写入失败时保留整份拼接和重试入口；系统接管图片成功后再退出。
                 image = document.Render();
-                if (!await ImageFinish.CopyAsync(this, image)) { return; }
+                if (!await ImageFinish.CopyAsync(this, image, Archive)) { return; }
                 Close();
                 completed(image);
                 image = null;

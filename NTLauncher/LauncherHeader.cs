@@ -4,7 +4,7 @@ using static NTLauncher.LauncherStyle;
 
 namespace NTLauncher;
 
-internal enum LauncherPage { Home = 0, Settings = 1, About = 2 }
+internal enum LauncherPage { Home = 0, Settings = 1, About = 2, IndexSettings = 3 }
 
 internal sealed class LauncherHeader : Panel
 {
@@ -47,7 +47,14 @@ internal sealed class LauncherHeader : Panel
         page = current;
         int P(int v) => LogicalToDeviceUnits(v);
         back.Visible = page != LauncherPage.Home;
-        back.AccessibleName = back.Text = page == LauncherPage.About ? "返回通用设置" : "返回快捷操作";
+        back.AccessibleName = back.Text = page switch
+        {
+            LauncherPage.IndexSettings => "返回文件搜索",
+            LauncherPage.About => "返回通用设置",
+            _ => "返回快捷操作"
+        };
+        minimize.Visible = page != LauncherPage.IndexSettings;
+        close.AccessibleName = close.Text = page == LauncherPage.IndexSettings ? "关闭索引设置" : "关闭到托盘";
         back.SetBounds(P(9), 0, P(41), Height);
         minimize.SetBounds(Width - P(79), 0, P(36), P(41));
         close.SetBounds(Width - P(43), 0, P(36), P(41));
@@ -91,6 +98,7 @@ internal sealed class LauncherHeader : Panel
         {
             LauncherPage.About => "关于墨影",
             LauncherPage.Settings => "通用设置",
+            LauncherPage.IndexSettings => "索引设置",
             _ => AppIdentity.Name
         };
         TextRenderer.DrawText(g, title, font,
@@ -133,36 +141,53 @@ internal sealed class LauncherHeader : Panel
     }
 }
 
-internal enum LaunchAction { Screenshot = 1, Record = 2, Folder = 3, Settings = 4 }
+internal enum LaunchAction { Screenshot = 1, Record = 2, Folder = 3, Settings = 4, History = 5, Search = 6 }
 
 internal sealed class LaunchTile(string title, LaunchAction action) : LauncherButton(title)
 {
     public string Detail { get; set; } = "";
+    public string Subtitle { get; set; } = "";
 
     protected override void PaintButton(Graphics g, float d)
     {
         bool settings = action == LaunchAction.Settings, folder = action == LaunchAction.Folder;
         var ink = settings ? Color.White : Enabled ? Ink : Muted;
         g.Clear(settings ? Hot ? Color.FromArgb(55, 53, 53) : Dark : Hot ? Hover : Paper);
-        using var font = this.Typeface(settings || folder ? 0 : 3, !settings && !folder);
         float cy = Height / 2f;
+        using var divider = new Pen(Divider);
+        if (action is LaunchAction.History or LaunchAction.Search)
+        {
+            bool history = action == LaunchAction.History;
+            LauncherStyle.Icon(g, history ? Glyph.Picture : Glyph.Search, Px(33), cy, Px(21), ink);
+            using var titleFont = this.Typeface(1, true);
+            using var small = this.Typeface(-2);
+            TextRenderer.DrawText(g, Text, titleFont, new Rectangle(Px(57), 0, Width - Px(65), Height / 2),
+                ink, (Line & ~TextFormatFlags.VerticalCenter) | TextFormatFlags.Bottom);
+            TextRenderer.DrawText(g, Detail, small, new Rectangle(Px(57), Height / 2 + Px(3), Width - Px(65), Height / 2),
+                Muted, (Line & ~TextFormatFlags.VerticalCenter) | TextFormatFlags.EndEllipsis);
+            if (history) { g.DrawLine(divider, Width - 1, Px(16), Width - 1, Height - Px(16)); }
+            g.DrawLine(divider, 0, Height - 1, Width, Height - 1);
+            return;
+        }
+        using var font = this.Typeface(settings || folder ? 0 : 3, !settings && !folder);
         if (settings || folder)
         {
             LauncherStyle.Icon(g, settings ? Glyph.Settings : Glyph.Folder, 34 * d, cy, (settings ? 22 : 20) * d, ink);
         }
         else
         {
-            PaintCaptureIcon(g, 38 * d, cy, d, ink);
+            PaintCaptureIcon(g, 34 * d, cy, d * .88f, ink);
         }
-        int x = Px(folder || settings ? 60 : 72);
-        TextRenderer.DrawText(g, Text, font, new Rectangle(x, 0, Width - x, Height), ink, Line);
+        int x = Px(60);
+        bool caption = Subtitle.Length > 0 && Height >= Px(54);
+        TextRenderer.DrawText(g, Text, font, new Rectangle(x, caption ? -Px(10) : 0, Width - x, Height), ink, Line);
         if (settings)
         {
             LauncherStyle.Icon(g, Glyph.Next, Width - Px(25), cy, Px(14), Color.White);
             return;
         }
-        using var divider = new Pen(Divider);
-        g.DrawLine(divider, 0, Height - 1, Width, Height - 1);
+        g.DrawLine(divider, action == LaunchAction.Screenshot ? Px(20) : 0, Height - 1,
+            Width - (action == LaunchAction.Screenshot ? Px(20) : 0), Height - 1);
         if (folder)
         {
             int start = x + TextRenderer.MeasureText(g, Text, font, Size.Empty, Line).Width + Px(16);
@@ -175,6 +200,12 @@ internal sealed class LaunchTile(string title, LaunchAction action) : LauncherBu
             return;
         }
         int keys = x + TextRenderer.MeasureText(g, Text, font, Size.Empty, Line).Width + Px(12);
+        if (caption)
+        {
+            using var sub = this.Typeface(-2);
+            TextRenderer.DrawText(g, Subtitle, sub, new Rectangle(x, Px(13), Width - x - Px(198), Height),
+                Muted, Line | TextFormatFlags.EndEllipsis);
+        }
         this.DrawKeys(g, Detail, new Rectangle(keys, 0, Width - keys - Px(19), Height), d, true, false, Enabled);
     }
 

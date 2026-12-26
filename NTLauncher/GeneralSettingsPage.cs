@@ -1,6 +1,6 @@
 namespace NTLauncher;
 
-internal sealed class GeneralSettingsPage : UserControl
+internal sealed partial class GeneralSettingsPage : UserControl
 {
     private LauncherSettings original = new();
     private readonly FontSizePicker fontSize = new();
@@ -48,10 +48,12 @@ internal sealed class GeneralSettingsPage : UserControl
     public event Action? SectionChanged;
     public event Action? AboutRequested;
 
-    // 只展开一组，保留其它分组的编辑控件及草稿。小屏时只滚动中间区域，操作栏始终固定。
-    private int BodyHeight => keysHeader.Expanded ? 132 + shortcuts.Length * 36 : recordHeader.Expanded ? 286 : trayHeader.Expanded ? 243 : 0;
-    private int ContentHeight => FontSizePicker.LogicalHeight + 150 + BodyHeight;
+    // 分组之间切换不改变窗口尺寸，保留其它分组的草稿。小屏时只滚动中间区域。
+    private const int BodyHeight = 336;
+    private const int ContentHeight = FontSizePicker.LogicalHeight + 32 + BodyHeight;
     public int LogicalHeight => ContentHeight + 82;
+    private (SettingsSection Header, Panel Page)[] Sections =>
+        [(keysHeader, keyboard), (archiveHeader, archive), (recordHeader, recording), (trayHeader, tray), (cacheHeader, cache)];
 
     public GeneralSettingsPage(Action<LauncherSettings, LauncherSettings, StartupRegistration> persist, Action cancel)
     {
@@ -60,7 +62,8 @@ internal sealed class GeneralSettingsPage : UserControl
         DoubleBuffered = true;
         ResizeRedraw = true;
         shortcuts = [(Caption("截图"), shot), (Caption("录屏 / 停止"), record),
-            (Caption("暂停 / 继续"), pause), (Caption("文件搜索"), search), (Caption("选区复制色值"), copyColor)];
+            (Caption("暂停 / 继续"), pause), (Caption("文件搜索"), search), (Caption("选区复制色值"), copyColor),
+            (Caption("截图并保存"), autoSave), (Caption("历史图片组"), history)];
         keyboard.Controls.AddRange([enable, autoAdminShot, adminShotHint, grantShot, revokeShot]);
         grantShot.Click += (_, _) => AuthorizeRequested?.Invoke();
         revokeShot.Click += (_, _) => RevokeRequested?.Invoke();
@@ -81,28 +84,13 @@ internal sealed class GeneralSettingsPage : UserControl
                 ValidateShortcuts(edited);
             };
             tips.SetToolTip(editor, editor.AccessibleDescription);
-            keyboard.Controls.AddRange([label, editor]);
+            (editor == autoSave || editor == history ? archive : keyboard).Controls.AddRange([label, editor]);
         }
+        BuildStorage();
 
         recording.Controls.AddRange([pathLabel, folderField, browse, fpsLabel, fps, modeLabel, windowFrameRate,
             speaker, mic, pointer, clicks, autoCopyVideo, hideToolbarAfterCopy]);
-        browse.Click += (_, _) =>
-        {
-            using var d = new FolderBrowserDialog { Description = "选择默认保存目录", UseDescriptionForTitle = true };
-            if (Directory.Exists(folder.Text))
-            {
-                d.SelectedPath = folder.Text;
-            }
-            if (d.ShowDialog(FindForm()) == DialogResult.OK)
-            {
-                folder.Text = d.SelectedPath;
-            }
-        };
-        fps.TextChanged += (_, _) =>
-        {
-            recordHeader.Detail = fps.Text;
-            recordHeader.Invalidate();
-        };
+        browse.Click += (_, _) => ChooseFolder(folder, "选择默认保存目录");
         tray.Controls.AddRange([auto, startupHint, trayShot, tip, captureEnabled, searchEnabled]);
         tips.SetToolTip(searchEnabled, "关闭后停止索引和搜索并释放内存，保留磁盘缓存、搜索范围和快捷键设置。");
         searchEnabled.CheckedChanged += (_, _) =>
@@ -120,12 +108,20 @@ internal sealed class GeneralSettingsPage : UserControl
             }
             SectionChanged?.Invoke();
         };
-        foreach (var header in new[] { keysHeader, recordHeader, trayHeader })
+        page.Controls.Add(fontSize);
+        foreach (var (header, body) in Sections)
         {
-            header.Click += (_, _) => Expand(header.Expanded ? null : header);
+            header.Click += (_, _) => Expand(header);
+            page.Controls.AddRange([header, body]);
         }
-        page.Controls.AddRange([fontSize, keysHeader, keyboard, recordHeader, recording, trayHeader, tray]);
         scrolling.Controls.Add(page);
+        page.Paint += (_, e) =>
+        {
+            using var line = new Pen(LauncherStyle.Divider);
+            e.Graphics.DrawLine(line, fontSize.Left, fontSize.Bottom, fontSize.Right, fontSize.Bottom);
+            int x = keysHeader.Right + LogicalToDeviceUnits(16);
+            e.Graphics.DrawLine(line, x, keysHeader.Top, x, page.Height - LogicalToDeviceUnits(16));
+        };
         aboutButton.Click += (_, _) => AboutRequested?.Invoke();
         feedback.AccessibleName = "保存反馈";
         feedback.TextChanged += (_, _) =>
@@ -168,21 +164,19 @@ internal sealed class GeneralSettingsPage : UserControl
         AutoEllipsis = true, ForeColor = LauncherStyle.Ink, UseMnemonic = false
     };
 
-    private void Expand(SettingsSection? current)
+    private void Expand(SettingsSection current)
     {
         scrolling.AutoScrollPosition = Point.Empty;
-        foreach (var (header, body) in new[] { (keysHeader, keyboard), (recordHeader, recording), (trayHeader, tray) })
+        foreach (var (header, body) in Sections)
         {
             header.Expanded = header == current;
-            header.AccessibleDescription = header.Expanded ? "已展开" : "已折叠";
+            header.AccessibleDescription = header.Expanded ? "当前分组" : "切换分组";
             body.Visible = header.Expanded;
             header.Invalidate();
         }
         SectionChanged?.Invoke();
-        if (current != null && current.Bottom > scrolling.Height)
-        {
-            scrolling.AutoScrollPosition = new Point(0, current.Top);
-        }
+        if (current == cacheHeader) { _ = ShowCacheSizeAsync(); }
+        if (current.Bottom > scrolling.Height) { scrolling.ScrollControlIntoView(current); }
     }
 
     public void UpdateMetrics()
@@ -194,35 +188,35 @@ internal sealed class GeneralSettingsPage : UserControl
         int footer = P(82), margin = P(20), gap = P(10);
         scrolling.SetBounds(0, 0, Width, Math.Max(1, Height - footer));
         int bar = scrolling.Height < P(ContentHeight) ? SystemInformation.VerticalScrollBarWidth : 0;
-        int w = Math.Max(P(340), Width - bar - margin * 2);
+        int w = Math.Max(P(562), Width - bar - margin * 2);
         int top = FontSizePicker.LogicalHeight;
         page.SetBounds(scrolling.AutoScrollPosition.X, scrolling.AutoScrollPosition.Y, w + margin * 2, P(ContentHeight));
         fontSize.SetBounds(margin, 0, w, P(top));
-        foreach (var (header, body) in new[] { (keysHeader, keyboard), (recordHeader, recording), (trayHeader, tray) })
+        int bodyLeft = P(208), index = 0;
+        foreach (var (header, body) in Sections)
         {
-            header.SetBounds(margin, P(top), w, P(top + 50) - P(top));
-            top += 50;
+            header.SetBounds(P(16), P(top + 16 + index++ * 50), P(148), P(44));
             if (header.Expanded)
             {
-                body.SetBounds(margin * 2, P(top), w - margin * 2, P(BodyHeight));
-                top += BodyHeight;
+                body.SetBounds(bodyLeft, P(top + 16), w + margin - bodyLeft, P(BodyHeight));
             }
         }
-        w -= margin * 2;
+        w += margin - bodyLeft;
+        int x = Math.Min(P(165), w - P(148));
+        int row = 0;
+        foreach (var (label, editor) in shortcuts)
+        {
+            int y = P(editor == autoSave ? 0 : editor == history ? 141 : 118 + row++ * 38);
+            label.SetBounds(0, y, x, P(36));
+            editor.SetBounds(x, y, w - x, P(36));
+        }
+        ArrangeStorage(w, fonts);
         if (keysHeader.Expanded)
         {
             enable.SetBounds(0, P(3), w, P(39));
             autoAdminShot.SetBounds(0, P(42), w, P(38));
             grantShot.Font = revokeShot.Font = fonts.Compact;
             ArrangeGrant(w);
-            int x = Math.Min(P(175), w - P(148));
-            for (int i = 0; i < shortcuts.Length; i++)
-            {
-                var (label, editor) = shortcuts[i];
-                int y = P(118 + i * 36);
-                label.SetBounds(0, y, x, P(34));
-                editor.SetBounds(x, y, w - x, P(34));
-            }
         }
         if (recordHeader.Expanded)
         {
@@ -306,7 +300,15 @@ internal sealed class GeneralSettingsPage : UserControl
         hideToolbarAfterCopy.Checked = p.HideToolbarAfterCopy;
         folder.Text = p.Folder;
         fps.Value = p.Fps;
-        recordHeader.Detail = fps.Text;
+        autoSave.Text = p.AutoSaveKey;
+        history.Text = p.HistoryKey;
+        historyLayout.Value = p.HistoryLayout;
+        pinnedZoom.Checked = p.PinnedZoomEnabled;
+        zoomStep.Value = p.ZoomStepPercent;
+        var now = DateTime.Now;
+        sample.Text = $"按天保存  ·  {now:yyyy-MM-dd}\\墨影-{now:yyyy-MM-dd HH-mm-ss}.png";
+        screenshotFolder.Text = p.ScreenshotFolder;
+        UpdateArchiveHint();
         windowFrameRate.Value = p.WindowFrameRate;
         speaker.Checked = p.Speaker;
         mic.Checked = p.Mic;
@@ -391,7 +393,7 @@ internal sealed class GeneralSettingsPage : UserControl
     private ArgumentException ValidationError(Control field, string message)
     {
         // 校验覆盖所有分组，要把被折叠的错误项带回视野，不能重新读盘丢掉其它草稿。
-        var header = field == folder ? recordHeader : keysHeader;
+        var header = field == folder ? recordHeader : archive.Contains(field) ? archiveHeader : keysHeader;
         if (!header.Expanded)
         {
             Expand(header);
@@ -423,9 +425,10 @@ internal sealed class GeneralSettingsPage : UserControl
             foreach (var (label, other) in shortcuts)
             {
                 if (box == other || other == search && !searchEnabled.Checked) { continue; }
+                if (box == shot && other == autoSave || box == autoSave && other == shot) { continue; }
                 // 选区取色是局部键，只和实际启用的全局动作互斥。
                 if ((box.ForSelection || other.ForSelection) &&
-                    (!enable.Checked || (box == shot || other == shot) && !captureEnabled.Checked)) { continue; }
+                    (!enable.Checked || (box == shot || other == shot || box == autoSave || other == autoSave) && !captureEnabled.Checked)) { continue; }
                 if (Shortcut.TryParse(other.Text, out var peer, other.ForSelection) && peer == parsed)
                 {
                     error = $"{parsed} 与「{label.Text}」相同，请换键。";
@@ -464,11 +467,17 @@ internal sealed class GeneralSettingsPage : UserControl
         {
             throw ValidationError(folder, "请选择完整的保存目录。");
         }
-        return original with
+        var draft = original with
         {
             UiFontSize = fontSize.Value,
             Screenshot = original.Screenshot with { CopyColorKey = colorKey },
             ScreenshotKey = shot.Text,
+            AutoSaveKey = autoSave.Text,
+            HistoryKey = history.Text,
+            HistoryLayout = historyLayout.Value,
+            PinnedZoomEnabled = pinnedZoom.Checked,
+            ZoomStepPercent = zoomStep.Value,
+            ScreenshotFolder = screenshotFolder.Text.Trim(),
             RecordKey = record.Text,
             PauseKey = pause.Text,
             SearchKey = search.Text,
@@ -489,5 +498,10 @@ internal sealed class GeneralSettingsPage : UserControl
             TrayClickScreenshot = trayShot.Checked,
             ScreenshotEnabled = captureEnabled.Checked
         };
+        if (ScreenshotArchive.ConfigurationError(draft) is string error)
+        {
+            throw ValidationError(string.IsNullOrEmpty(draft.AutoSaveKey) ? autoSave : screenshotFolder, error);
+        }
+        return draft;
     }
 }

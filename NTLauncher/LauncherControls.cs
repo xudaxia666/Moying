@@ -2,7 +2,7 @@ using System.Drawing.Drawing2D;
 
 namespace NTLauncher;
 
-// 仅启动器使用暖白与朱红。截图、录屏工具条继续使用 CaptureStyle 的原有配色。
+// 启动器和文件搜索共用暖白与朱红。截图、录屏工具条继续使用 CaptureStyle 的原有配色。
 internal static class LauncherStyle
 {
     public static readonly Color Paper = Color.FromArgb(252, 251, 249), Ink = Color.FromArgb(28, 27, 27),
@@ -18,7 +18,9 @@ internal static class LauncherStyle
     {
         Down = 0xE70D, Up = 0xE70E, Close = 0xE711, Settings = 0xE713, Video = 0xE714,
         Forward = 0xE72A, Back = 0xE72B, Minimize = 0xE738, Keyboard = 0xE765, Next = 0xE76C,
-        Power = 0xE7E8, Folder = 0xE8B7, Info = 0xE946
+        Power = 0xE7E8, Folder = 0xE8B7, Info = 0xE946, Picture = 0xE91B,
+        Search = 0xE721, Pin = 0xE718, Delete = 0xE74D, Storage = 0xEDA2, Refresh = 0xE72C,
+        Audio = 0xE8D6, Archive = 0xE7B8
     }
 
     public static void Icon(Graphics g, Glyph icon, float cx, float cy, float size, Color color)

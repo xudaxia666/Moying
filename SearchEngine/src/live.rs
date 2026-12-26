@@ -21,7 +21,8 @@ unsafe fn string<'a>(bytes: *const u8, len: i32) -> Result<&'a str, ()> {
 
 #[no_mangle]
 pub extern "C" fn my_abi() -> u32 {
-    0x4d590201
+    // 查询支持音频和压缩包。磁盘快照格式独立，现有索引可直接复用。
+    0x4d590203
 }
 #[no_mangle]
 pub extern "C" fn my_store() -> *mut Store {

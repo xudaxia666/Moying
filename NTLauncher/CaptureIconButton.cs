@@ -50,6 +50,7 @@ internal sealed class CaptureSwitch : CheckBox
 
 internal sealed class CaptureValueSlider : Control
 {
+    internal bool SettingsStyle { get; init; }
     private int value;
     private int minimum, maximum;
     public event EventHandler? ValueChanged;
@@ -141,6 +142,20 @@ internal sealed class CaptureValueSlider : Control
         g.SmoothingMode = SmoothingMode.AntiAlias;
         int mid = Height / 2;
         int x = Pad + (int)Math.Round((Width - 2 * Pad) * (value - minimum) / (double)(maximum - minimum)), r = Math.Max(3, Pad - 2);
+        if (SettingsStyle)
+        {
+            // 设置页沿用滑杆的鼠标和键盘操作，仅在浅色纸面上采用朱红进度与焦点样式。
+            float d = DeviceDpi / 96f;
+            using var rail = new Pen(LauncherStyle.Divider, 4 * d) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+            g.DrawLine(rail, Pad, mid, Width - Pad, mid);
+            rail.Color = LauncherStyle.Red;
+            g.DrawLine(rail, Pad, mid, x, mid);
+            using var ring = new Pen(LauncherStyle.Red, 2 * d);
+            g.FillEllipse(Brushes.White, x - r, mid - r, 2 * r, 2 * r);
+            g.DrawEllipse(ring, x - r, mid - r, 2 * r, 2 * r);
+            if (Focused && ShowFocusCues) { ControlPaint.DrawFocusRectangle(g, ClientRectangle); }
+            return;
+        }
         using var track = new Pen(Color.Gray, LogicalToDeviceUnits(2)) { StartCap = LineCap.Round, EndCap = LineCap.Round };
         g.DrawLine(track, Pad, mid, Width - Pad, mid);
         using var accent = new Pen(Color.DodgerBlue, Math.Max(1, DeviceDpi / 96f));

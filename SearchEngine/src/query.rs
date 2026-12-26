@@ -13,6 +13,9 @@ pub enum Kind {
     Document = 2,
     Pdf = 3,
     Image = 4,
+    Video = 5,
+    Audio = 6,
+    Archive = 7,
 }
 impl TryFrom<i32> for Kind {
     type Error = ();
@@ -23,6 +26,9 @@ impl TryFrom<i32> for Kind {
             2 => Self::Document,
             3 => Self::Pdf,
             4 => Self::Image,
+            5 => Self::Video,
+            6 => Self::Audio,
+            7 => Self::Archive,
             _ => return Err(()),
         })
     }
@@ -35,7 +41,8 @@ impl Kind {
         if dir {
             return self == Self::Folder;
         }
-        let ext = name.rsplit(|b| *b == b'.').next().unwrap_or_default();
+        let mut parts = name.rsplit(|b| *b == b'.');
+        let ext = parts.next().unwrap_or_default();
         if ext.len() == name.len() {
             return false;
         }
@@ -70,6 +77,100 @@ impl Kind {
                     | b"svg"
                     | b"avif"
                     | b"ico"
+            ),
+            // 名称键已在入库时统一小写，类型筛选不读文件内容。扩展名与 FileQuery 保持一致。
+            Self::Video => matches!(
+                ext,
+                b"mp4"
+                    | b"mkv"
+                    | b"mov"
+                    | b"avi"
+                    | b"webm"
+                    | b"wmv"
+                    | b"flv"
+                    | b"m4v"
+                    | b"mpg"
+                    | b"mpeg"
+                    | b"m2v"
+                    | b"ts"
+                    | b"mts"
+                    | b"m2ts"
+                    | b"3gp"
+                    | b"3g2"
+                    | b"rm"
+                    | b"rmvb"
+                    | b"asf"
+                    | b"vob"
+                    | b"ogv"
+                    | b"f4v"
+                    | b"mxf"
+                    | b"divx"
+            ),
+            Self::Audio => matches!(
+                ext,
+                b"mp3"
+                    | b"wav"
+                    | b"flac"
+                    | b"aac"
+                    | b"m4a"
+                    | b"ogg"
+                    | b"wma"
+                    | b"opus"
+                    | b"ape"
+                    | b"aiff"
+                    | b"aif"
+                    | b"alac"
+                    | b"ac3"
+                    | b"dts"
+                    | b"amr"
+                    | b"mid"
+                    | b"midi"
+                    | b"mka"
+                    | b"oga"
+                    | b"m4b"
+                    | b"wv"
+                    | b"au"
+                    | b"mp2"
+                    | b"caf"
+                    | b"dsf"
+                    | b"dff"
+                    | b"aifc"
+                    | b"m4r"
+                    | b"tta"
+                    | b"weba"
+            ),
+            // 区分有压缩后缀的数字分卷和普通编号文件，如 data.7z.001 和 data.001。
+            Self::Archive if ext.len() == 3 && ext.iter().all(u8::is_ascii_digit) => {
+                matches!(parts.next(), Some(b"7z" | b"zip" | b"rar")) && parts.next().is_some()
+            }
+            Self::Archive => matches!(
+                ext,
+                b"zip"
+                    | b"7z"
+                    | b"rar"
+                    | b"tar"
+                    | b"gz"
+                    | b"tgz"
+                    | b"bz2"
+                    | b"tbz"
+                    | b"tbz2"
+                    | b"xz"
+                    | b"txz"
+                    | b"zst"
+                    | b"tzst"
+                    | b"lz"
+                    | b"lzma"
+                    | b"lz4"
+                    | b"cab"
+                    | b"arj"
+                    | b"ace"
+                    | b"zipx"
+                    | b"z"
+                    | b"lzh"
+                    | b"lha"
+                    | b"cpio"
+                    | b"bz"
+                    | b"tlz"
             ),
             Self::Pdf => ext == b"pdf",
             _ => false,

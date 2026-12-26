@@ -27,6 +27,22 @@ internal sealed class SearchSession(SearchStorage storage, Func<SearchVolume[]> 
     internal bool HasHistory => storage.Started;
     internal long Generation => generation;
     internal bool Started => started;
+    internal bool Clearing { get; private set; }
+    internal Task<long> CacheSizeAsync() => Task.Run(() => storage.CacheBytes());
+
+    internal async Task<long> ClearCacheAsync()
+    {
+        if (Clearing || disposed) { throw new InvalidOperationException("当前无法清理索引。"); }
+        Clearing = true;
+        try
+        {
+            // 必须等已取消的卷扫描和写盘任务全部退出，否则旧快照可能在清理后再次写回。
+            Disable();
+            await Task.WhenAll(stopping);
+            return await Task.Run(() => storage.CacheBytes(remove: true));
+        }
+        finally { Clearing = false; }
+    }
     internal bool Scanning => !started || polling && active.Length == 0 || active.Any(i => i.Scanning);
     internal long Count => active.Sum(i => i.Count);
     internal long Revision => active.Aggregate(generation, (n, i) => n + i.Revision);
@@ -43,12 +59,22 @@ internal sealed class SearchSession(SearchStorage storage, Func<SearchVolume[]> 
             return (active.Any(i => i.Method == "NTFS") ? "NTFS 加速" : "本地索引") + $" · {Count:N0} 项";
         }
     }
-    internal string Details => string.Join(Environment.NewLine, active.Select(i =>
-        $"{i.Volume.Root}   {i.Method} · {(i.Native != null ? "Rust" : "兼容模式")}   {i.Count:N0} 项   {(i.Scanning ? "索引中" : i.Warning.Length > 0 ? i.Warning : "就绪")}" +
-        (i.Restricted == 0 ? "" : $" · 已跳过不可访问目录 {i.Restricted:N0} 次")));
+    internal readonly record struct VolumeStatus(string Root, string Engine, long Count, string State, bool Ready)
+    {
+        public override string ToString() => $"{Root}   {Engine}   {Count:N0} 项   {State}";
+    }
+
+    // 只把当前可显示的卷状态交给窗口，不让设置页持有已拔出磁盘的索引句柄。
+    internal IEnumerable<VolumeStatus> VolumeStatuses => active.Select(i => new VolumeStatus(
+        i.Volume.Root, $"{i.Method} · {(i.Native != null ? "Rust" : "兼容模式")}", i.Count,
+        (i.Scanning ? "索引中" : i.Warning.Length > 0 ? i.Warning : "就绪") +
+        (i.Restricted == 0 ? "" : $" · 已跳过不可访问目录 {i.Restricted:N0} 次"),
+        !i.Scanning && i.Warning.Length == 0));
+    internal string Details => string.Join(Environment.NewLine, VolumeStatuses);
 
     internal void Start()
     {
+        if (Clearing) { throw new InvalidOperationException("正在清理索引，请稍后打开文件搜索。"); }
         if (disposed || started) { return; }
         Options = storage.Load();
         if (defaults != null && !Options.ExclusionsInitialized && !Options.ExclusionPaths().Any())

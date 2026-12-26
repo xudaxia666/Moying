@@ -6,6 +6,20 @@ internal sealed partial class Form1
     private WindowHideLease? longHidden;
     private RecordingAreaForm? longEditor;
     private bool longActive, recordingStarted;
+    private readonly HashSet<PinnedCaptureForm> pinned = [];
+
+    // 每次滚轮输入取已提交的值，现有窗口无需重建，也不会让未保存的草稿提前生效。
+    private int CurrentZoomStep() => prefs.ZoomStepPercent;
+
+    // 截图、长图编辑和历史图片共用贴图入口，现有贴图只在配置保存成功后同步开关。
+    private void ShowPin(Bitmap image, Rectangle bounds)
+    {
+        var pin = new PinnedCaptureForm(image, bounds, prefs.PinnedZoomEnabled, prefs.UiFontSize) { ReadZoomStep = CurrentZoomStep };
+        pinned.Add(pin);
+        pin.Disposed += (_, _) => pinned.Remove(pin);
+        try { pin.Show(); }
+        catch { pin.Dispose(); throw; }
+    }
 
     private void RememberScreenshotSettings(LauncherSettings before, RecordingAreaForm form)
     {
@@ -30,7 +44,8 @@ internal sealed partial class Form1
         recordingHidden = null;
     }
 
-    private void CompleteScreenshotAction(ImageAction action, Rectangle bounds, Bitmap? result, WindowHideLease? lease, Action restorePending)
+    private void CompleteScreenshotAction(ImageAction action, Rectangle bounds, Bitmap? result, WindowHideLease? lease,
+        Action restorePending, ScreenshotArchive? archive)
     {
         try
         {
@@ -45,7 +60,7 @@ internal sealed partial class Form1
             switch (action)
             {
                 case ImageAction.Pin:
-                    new PinnedCaptureForm(result, bounds).Show();
+                    ShowPin(result, bounds);
                     break;
                 case ImageAction.Extract:
                 case ImageAction.Translate:
@@ -68,7 +83,7 @@ internal sealed partial class Form1
                     longHidden = lease;
                     LongScreenshot.Start(bounds, result, image => image.Dispose(),
                         () => { longActive = false; longHidden?.Dispose(); longHidden = null; restorePending(); },
-                        EditLongScreenshot, prefs.UiFontSize);
+                        image => EditLongScreenshot(image, archive), prefs.UiFontSize, archive);
                     break;
             }
         }
@@ -88,7 +103,7 @@ internal sealed partial class Form1
         }
     }
 
-    private void EditLongScreenshot(Bitmap image)
+    private void EditLongScreenshot(Bitmap image, ScreenshotArchive? archive)
     {
         using (image)
         {
@@ -97,7 +112,7 @@ internal sealed partial class Form1
                 return;
             }
             var before = prefs;
-            var form = new RecordingAreaForm(image, before.Screenshot, before.UiFontSize);
+            var form = new RecordingAreaForm(image, before.Screenshot, before.UiFontSize) { Archive = archive };
             longEditor = form;
             form.FormClosed += (_, _) =>
             {
@@ -106,7 +121,7 @@ internal sealed partial class Form1
                 using var result = form.TakeOutput();
                 if (!exiting && result != null)
                 {
-                    CompleteScreenshotAction(form.ActionTaken, form.OutputBounds, result, null, () => { });
+                    CompleteScreenshotAction(form.ActionTaken, form.OutputBounds, result, null, () => { }, archive);
                 }
             };
             try
