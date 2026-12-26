@@ -200,7 +200,7 @@ internal sealed partial class RecordingAreaForm : Form, IMessageFilter
         }
         var display = Screen.FromPoint(screenPoint).Bounds;
         var point = new Point(screenPoint.X - desktop.Left, screenPoint.Y - desktop.Top);
-        if (!Visible || Mode == CaptureMode.Recording || !display.Contains(screenPoint) || !ClientRectangle.Contains(point))
+        if (!Visible || annotationMenu != null || Mode == CaptureMode.Recording || !display.Contains(screenPoint) || !ClientRectangle.Contains(point))
         {
             pixelLoupe.Hide();
             return false;
@@ -212,9 +212,19 @@ internal sealed partial class RecordingAreaForm : Form, IMessageFilter
 
     bool IMessageFilter.PreFilterMessage(ref Message m)
     {
-        const int wmMouseMove = 0x0200;
+        const int wmMouseMove = 0x0200, wmLeftDown = 0x0201;
+        // 菜单打开时再点入口只收起，点画布不穿透画下一笔。点别的工具仍然一次切换。
+        if (m.Msg == wmLeftDown && (annotationMenu?.Trigger ?? dismissedTrigger) is { } trigger)
+        {
+            dismissedTrigger = null;
+            if (m.HWnd == trigger.Handle || m.HWnd == editing?.Handle)
+            {
+                annotationMenu?.Close();
+                return true;
+            }
+        }
         // 子画布和工具条各自接收鼠标消息，光标经过它们时也要更新取色，同时让原控件继续处理操作。
-        if (m.Msg == wmMouseMove && Visible && Mode != CaptureMode.Recording && m.HWnd != Handle &&
+        if (m.Msg == wmMouseMove && pixelLoupe != null && Visible && Mode != CaptureMode.Recording && m.HWnd != Handle &&
             Control.FromChildHandle(m.HWnd) is Control child && Contains(child))
         {
             TrackSelectionPointer(MousePosition);
@@ -371,6 +381,11 @@ internal sealed partial class RecordingAreaForm : Form, IMessageFilter
     }
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
+        if (annotationMenu is { Visible: true } menu && keyData == Keys.Escape)
+        {
+            menu.Close(ToolStripDropDownCloseReason.Keyboard);
+            return true;
+        }
         if (Control.FromChildHandle(msg.HWnd) is TextBoxBase || ContainsEditingText())
         {
             return base.ProcessCmdKey(ref msg, keyData);
@@ -499,10 +514,8 @@ internal sealed partial class RecordingAreaForm : Form, IMessageFilter
     {
         if (disposing)
         {
-            if (pixelLoupe != null)
-            {
-                Application.RemoveMessageFilter(this);
-            }
+            Application.RemoveMessageFilter(this);
+            annotationMenu?.Close();
             redacting?.Cancel();
             hiddenWindow?.Dispose();
             output?.Dispose();

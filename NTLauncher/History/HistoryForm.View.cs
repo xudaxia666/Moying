@@ -85,7 +85,8 @@ internal sealed partial class HistoryForm
             TextRenderer.DrawText(g, label, fonts.Secondary, button, active || hover == target ? Red : Ink,
                 Line | TextFormatFlags.HorizontalCenter);
         }
-        DrawButton(g, new Rectangle(Width - P(69), P(12), P(31), P(32)), Glyph.Folder, new(Command.Folder), "打开截图目录");
+        string folderHint = ActiveDay >= 0 && days[ActiveDay].Error is string issue ? $"打开截图目录（{issue}）" : "打开截图目录";
+        DrawButton(g, new Rectangle(Width - P(69), P(12), P(31), P(32)), Glyph.Folder, new(Command.Folder), folderHint);
         DrawButton(g, new Rectangle(Width - P(36), P(12), P(31), P(32)), Glyph.Close, new(Command.Close), "关闭（Esc）");
     }
 
@@ -179,9 +180,9 @@ internal sealed partial class HistoryForm
             int y = area.Y + (area.Height - thumbnail.Height) / 2;
             g.DrawImageUnscaled(thumbnail, x, y);
             bool isToday = DateOnly.FromDateTime(item.Time) == today;
-            if (hovered || !isToday)
+            if (hovered || TimeDisplay == HistoryTimeDisplay.Always || (TimeDisplay == HistoryTimeDisplay.PastDays && !isToday))
             {
-                // 今天只在悬停时显示时分秒，往日常显月日和时间。标签叠在图内，不占布局或点击区域。
+                // 时间标签只改变可见性，今天省略月日。图钉和删除的热区仍然只在悬停时出现。
                 if (!stamps.TryGetValue(item, out var stamp))
                 {
                     string text = item.Time.ToString(isToday ? "HH:mm:ss" : "MM-dd  HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture);

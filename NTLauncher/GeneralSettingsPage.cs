@@ -206,7 +206,7 @@ internal sealed partial class GeneralSettingsPage : UserControl
         int row = 0;
         foreach (var (label, editor) in shortcuts)
         {
-            int y = P(editor == autoSave ? 0 : editor == history ? 141 : 118 + row++ * 38);
+            int y = P(editor == autoSave ? 0 : editor == history ? 161 : 118 + row++ * 38);
             label.SetBounds(0, y, x, P(36));
             editor.SetBounds(x, y, w - x, P(36));
         }
@@ -302,11 +302,11 @@ internal sealed partial class GeneralSettingsPage : UserControl
         fps.Value = p.Fps;
         autoSave.Text = p.AutoSaveKey;
         history.Text = p.HistoryKey;
+        folderGrouping.Value = p.FolderGrouping;
         historyLayout.Value = p.HistoryLayout;
+        historyTime.Value = p.HistoryTime;
         pinnedZoom.Checked = p.PinnedZoomEnabled;
         zoomStep.Value = p.ZoomStepPercent;
-        var now = DateTime.Now;
-        sample.Text = $"按天保存  ·  {now:yyyy-MM-dd}\\墨影-{now:yyyy-MM-dd HH-mm-ss}.png";
         screenshotFolder.Text = p.ScreenshotFolder;
         UpdateArchiveHint();
         windowFrameRate.Value = p.WindowFrameRate;
@@ -474,7 +474,9 @@ internal sealed partial class GeneralSettingsPage : UserControl
             ScreenshotKey = shot.Text,
             AutoSaveKey = autoSave.Text,
             HistoryKey = history.Text,
+            FolderGrouping = folderGrouping.Value,
             HistoryLayout = historyLayout.Value,
+            HistoryTime = historyTime.Value,
             PinnedZoomEnabled = pinnedZoom.Checked,
             ZoomStepPercent = zoomStep.Value,
             ScreenshotFolder = screenshotFolder.Text.Trim(),

@@ -4,9 +4,35 @@ using System.Globalization;
 namespace NTLauncher;
 
 // 仅由专用热键创建。一次选区、长截图及其编辑器共享同一个目标，途中改设置也不改变本次去向。
-internal sealed class ScreenshotArchive(string folder)
+internal sealed class ScreenshotArchive(string folder, ArchiveGrouping grouping = ArchiveGrouping.Day)
 {
     internal DateTime CapturedAt { get; } = DateTime.Now;
+    internal ArchiveGrouping Grouping { get; } = grouping;
+
+    // 只允许一级目录。设置预览、实际保存和历史发现使用同一组日期格式。
+    private const string Day = "yyyy-MM-dd", CompactDay = "yyyyMMdd", ChineseDay = "yyyy年MM月dd日",
+        Month = "yyyy-MM", Year = "yyyy年";
+    private static readonly string[] DayFormats = [Day, CompactDay, ChineseDay];
+    private static readonly string[] PeriodFormats = [Month, Year];
+
+    internal static bool TryReadDay(string name, out DateOnly day) =>
+        DateOnly.TryParseExact(name, DayFormats, CultureInfo.InvariantCulture, DateTimeStyles.None, out day);
+
+    internal static bool IsPeriod(string name) =>
+        DateOnly.TryParseExact(name, PeriodFormats, CultureInfo.InvariantCulture, DateTimeStyles.None, out _);
+
+    internal static string Subfolder(ArchiveGrouping mode, DateTime time) => mode == ArchiveGrouping.Direct ? "" :
+        time.ToString(mode switch
+        {
+            ArchiveGrouping.CompactDay => CompactDay,
+            ArchiveGrouping.ChineseDay => ChineseDay,
+            ArchiveGrouping.Month => Month,
+            ArchiveGrouping.Year => Year,
+            _ => Day
+        }, CultureInfo.InvariantCulture);
+
+    internal static string RelativePath(ArchiveGrouping mode, DateTime time) => Path.Combine(Subfolder(mode, time),
+        AppIdentity.Name + "-" + time.ToString("yyyy-MM-dd HH-mm-ss", CultureInfo.InvariantCulture) + ".png");
 
     internal static string? ConfigurationError(LauncherSettings settings)
     {
@@ -24,12 +50,12 @@ internal sealed class ScreenshotArchive(string folder)
     internal string Save(Bitmap image, DateTime time, MemoryStream? encoded = null)
     {
         if (!Path.IsPathFullyQualified(folder) || !Directory.Exists(folder)) { throw new DirectoryNotFoundException("截图目录不可用。"); }
-        string date = time.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
         // Windows 文件名不允许半角冒号。文件夹与文件名只取同一次本地时间，避免跨午夜拆分。
-        string stem = AppIdentity.Name + "-" + time.ToString("yyyy-MM-dd HH-mm-ss", CultureInfo.InvariantCulture);
-        var day = Directory.CreateDirectory(Path.Combine(folder, date));
-        if (day.Attributes.HasFlag(FileAttributes.ReparsePoint)) { throw new IOException("截图日期目录是链接，请检查保存位置。"); }
-        string temp = Path.Combine(day.FullName, $".screenshot-{Guid.NewGuid():N}.tmp");
+        string target = Path.Combine(folder, RelativePath(Grouping, time));
+        string stem = Path.GetFileNameWithoutExtension(target);
+        var directory = Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+        if (directory.Attributes.HasFlag(FileAttributes.ReparsePoint)) { throw new IOException("截图目录是链接，请检查保存位置。"); }
+        string temp = Path.Combine(directory.FullName, $".screenshot-{Guid.NewGuid():N}.tmp");
         try
         {
             using (var file = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
@@ -41,7 +67,7 @@ internal sealed class ScreenshotArchive(string folder)
             // 同目录原子发布。只在目标确实重名时换序号，权限、空间等错误原样交给调用方。
             for (int i = 0; ; i++)
             {
-                string path = Path.Combine(day.FullName, stem + (i == 0 ? "" : "-" + i.ToString(CultureInfo.InvariantCulture)) + ".png");
+                string path = Path.Combine(directory.FullName, stem + (i == 0 ? "" : "-" + i.ToString(CultureInfo.InvariantCulture)) + ".png");
                 try
                 {
                     File.Move(temp, path, false);

@@ -10,6 +10,7 @@ internal static partial class Program
 {
     private static void HistoryTests(string work, string? images)
     {
+        CheckArchiveGrouping(work);
         CheckArchiveWindow(work);
         var root = Directory.CreateDirectory(Path.Combine(work, "截图 保存")).FullName;
         var now = DateTime.Today.AddHours(18).AddMinutes(15).AddSeconds(7);
@@ -64,7 +65,8 @@ internal static partial class Program
 
         var folder = Directory.CreateDirectory(Path.Combine(work, "图片组")).FullName;
         var store = new SettingsFile(Path.Combine(work, "config.ini"));
-        Check(store.Read() is { ScreenshotFolder: "", AutoSaveKey: "", HistoryKey: "" }, "旧配置不添加快捷键或自动落盘");
+        Check(store.Read() is { ScreenshotFolder: "", AutoSaveKey: "", HistoryKey: "", FolderGrouping: ArchiveGrouping.Day,
+            HistoryTime: HistoryTimeDisplay.PastDays }, "旧配置保留按天分类和往日常驻，不添加快捷键或自动落盘");
         var pair = new SettingsFile(Path.Combine(work, "pair.ini"));
         var snapshot = pair.Read() with { AutoSaveKey = "Ctrl+Alt+F13", ScreenshotFolder = root };
         pair.Prepare(pair.Read(), snapshot).Commit();
@@ -74,6 +76,10 @@ internal static partial class Program
         catch (IOException) { conflict = true; }
         Check(conflict && pair.Read().ScreenshotFolder == folder && pair.Read().AutoSaveKey == snapshot.AutoSaveKey,
             "目录并发变化时不把新的保存快捷键绑定到未确认的目录");
+        conflict = false;
+        try { pair.Prepare(snapshot, snapshot with { FolderGrouping = ArchiveGrouping.Direct }).Commit(); }
+        catch (IOException) { conflict = true; }
+        Check(conflict && pair.Read().FolderGrouping == ArchiveGrouping.Day, "分类与目录并发变更不会意外直存");
         var disk = new SearchStorage(Path.Combine(work, "index"));
         var volume = new SearchVolume(folder, Guid.NewGuid().ToString("N"), false, false);
         var session = new SearchSession(disk, () => [volume]);
@@ -89,6 +95,8 @@ internal static partial class Program
         var special = Field<ShortcutEditor>(settings, "autoSave");
         var key = Field<ShortcutEditor>(settings, "history");
         var field = Field<FolderField>(settings, "screenshotField").Editor;
+        var grouping = Field<SettingsChoice<ArchiveGrouping>>(settings, "folderGrouping");
+        var timeDisplay = Field<SettingsChoice<HistoryTimeDisplay>>(settings, "historyTime");
         var registry = Field<ShortcutRegistry>(home, "shortcuts");
         var regular = new Shortcut(KeyModifiers.Ctrl | KeyModifiers.Alt, Keys.F14);
         var hotkey = new Shortcut(KeyModifiers.Ctrl | KeyModifiers.Alt, Keys.F15);
@@ -120,10 +128,11 @@ internal static partial class Program
             SendMessageTimeout(home.Handle, HotKey.WM_HOTKEY, id, null, 2, 3000, out _);
             Application.DoEvents();
         }
-        void CheckPicker(bool expectsSave)
+        void CheckPicker(bool expectsSave, ArchiveGrouping mode = ArchiveGrouping.Day)
         {
             var editor = Field<RecordingAreaForm>(home, "picker");
-            Check((editor.Archive != null) == expectsSave, "原入口选区自动保存状态 " + expectsSave);
+            Check(expectsSave ? editor.Archive?.Grouping == mode : editor.Archive == null,
+                "原入口选区自动保存状态 " + (expectsSave ? mode.ToString() : "关闭"));
             editor.Close();
             Application.DoEvents();
         }
@@ -135,15 +144,34 @@ internal static partial class Program
         CheckPicker(false);
         home.ShowPage(true);
         settings.ShowArchiveSettings();
+        foreach (var dropdown in new Button[] { grouping, timeDisplay })
+        {
+            dropdown.Focus();
+            dropdown.PerformClick();
+            Application.DoEvents();
+            PressTestKey(dropdown, Keys.End);
+            PressTestKey(dropdown, Keys.Enter);
+        }
+        Check(grouping.Value == ArchiveGrouping.Direct && timeDisplay.Value == HistoryTimeDisplay.OnHover,
+            "两个下拉菜单均可用键盘选到最后一项");
+        Check(!Field<Label>(settings, "sample").Text.Contains(Path.DirectorySeparatorChar), "直接保存的路径预览没有子目录");
+        Field<Button>(settings, "cancelButton").PerformClick();
+        home.ShowPage(true);
+        settings.ShowArchiveSettings();
+        Check(grouping.Value == ArchiveGrouping.Day && timeDisplay.Value == HistoryTimeDisplay.PastDays, "取消不改变分类和时间偏好");
         special.CaptureShortcut(hotkey);
+        grouping.Value = ArchiveGrouping.Month;
+        timeDisplay.Value = HistoryTimeDisplay.Always;
         Field<LauncherSwitch>(settings, "pinnedZoom").Checked = true;
         Field<CaptureValueSlider>(settings, "zoomStep").Value = 12;
         save.PerformClick();
+        Check(store.Read() is { FolderGrouping: ArchiveGrouping.Month, HistoryTime: HistoryTimeDisplay.Always },
+            "保存后分类和时间可从配置恢复");
         home.ShowPage(false);
         Press(CaptureAction.Screenshot);
         CheckPicker(false);
         Press(CaptureAction.AutoSave);
-        CheckPicker(true);
+        CheckPicker(true, ArchiveGrouping.Month);
         Check(!Directory.EnumerateFileSystemEntries(folder).Any(), "取消以上选区没有写入任何图片");
         SaveImage(home, images, "home");
         home.ShowPage(true);
@@ -157,6 +185,12 @@ internal static partial class Program
         SaveImage(home, images, "archive");
         var font = Field<FontSizePicker>(settings, "fontSize");
         font.Value = UiFontSize.ExtraLarge;
+        grouping.Value = ArchiveGrouping.ChineseDay;
+        timeDisplay.Value = HistoryTimeDisplay.OnHover;
+        var timeLabel = Field<Label>(settings, "timeLabel");
+        Check(timeLabel.Width >= timeLabel.PreferredWidth && timeLabel.Right <= timeDisplay.Left &&
+            timeDisplay.Right <= timeDisplay.Parent!.Width && grouping.Bottom <= Field<Label>(settings, "sample").Top &&
+            Field<Button>(settings, "clearArchive").Bottom <= grouping.Parent!.Height, "特大字号分组内的时间、预览和操作不截断");
         SaveImage(home, images, "archive-xl");
         font.Value = UiFontSize.Standard;
         field.Text = folder;
@@ -197,6 +231,7 @@ internal static partial class Program
             Active(popup) == 0 && Days(popup)[0].Items!.Count == 2 && Days(popup)[^1].Items == null,
             "真实热键唤起无边框历史图片组，首屏为当天，没有打开远期文件夹");
         Check(popup.ReadZoomStep() == 12, "历史图片组读取通用设置保存的缩放速度");
+        Check(popup.TimeDisplay == HistoryTimeDisplay.Always, "从历史快捷键打开的窗口采用已保存的常驻设置");
         MoveOver(popup, 1, 1);
         SaveImage(popup, images, "history");
         if (images != null && background.Visible) { SaveFloatingPreview(popup, background, images, "vertical"); }
@@ -282,10 +317,46 @@ internal static partial class Program
         Check(registry.Active(CaptureAction.History), "清空草稿不立即改变已注册的历史快捷键");
         save.PerformClick();
         Check(!registry.Active(CaptureAction.AutoSave) && !registry.Active(CaptureAction.History) &&
-            registry.Active(CaptureAction.Screenshot) && store.Read() is { ScreenshotFolder: "", AutoSaveKey: "", HistoryKey: "", PinnedZoomEnabled: true, ZoomStepPercent: 12 },
+            registry.Active(CaptureAction.Screenshot) && store.Read() is { ScreenshotFolder: "", AutoSaveKey: "", HistoryKey: "",
+                FolderGrouping: ArchiveGrouping.Day, HistoryTime: HistoryTimeDisplay.PastDays, PinnedZoomEnabled: true, ZoomStepPercent: 12 },
             "清空并保存后撤销两个新按键，保留普通截图和贴图缩放");
         TestLargeDay(work, bytes, images);
         CheckFloatingActions(work);
+    }
+
+    private static void CheckArchiveGrouping(string work)
+    {
+        var root = Directory.CreateDirectory(Path.Combine(work, "混合分类")).FullName;
+        var now = new DateTime(2024, 2, 29, 23, 59, 59);
+        using var sample = new Bitmap(12, 16);
+        string[] folders = ["2024-02-29", "20240229", "2024年02月29日", "2024-02", "2024年", ""];
+        foreach (var mode in Enum.GetValues<ArchiveGrouping>())
+        {
+            var archive = new ScreenshotArchive(root, mode);
+            string prefix = Path.Combine(root, folders[(int)mode], "墨影-2024-02-29 23-59-59");
+            Check(archive.Save(sample, now) == prefix + ".png" && archive.Save(sample, now) == prefix + "-1.png" &&
+                Path.Combine(root, ScreenshotArchive.RelativePath(mode, now)) == prefix + ".png", $"{mode} 闰日预览、落盘与同秒续号一致");
+        }
+        var next = now.AddSeconds(1);
+        var monthly = new ScreenshotArchive(root, ArchiveGrouping.Month);
+        monthly.Save(sample, next);
+        var imported = Path.Combine(root, "2024年", "外部图片.png");
+        File.Copy(Path.Combine(root, ScreenshotArchive.RelativePath(ArchiveGrouping.Direct, now)), imported);
+        File.SetLastWriteTime(imported, now.AddDays(-1));
+        foreach (var name in new[] { "20240230", "2024-13", "2024年02月30日", "其他", @"2024年\子目录" })
+        {
+            File.Copy(imported, Path.Combine(Directory.CreateDirectory(Path.Combine(root, name)).FullName, "忽略.png"));
+        }
+        var days = HistoryDay.Discover(root, DateOnly.FromDateTime(next), default);
+        var all = days.Select(d => d.Load(default)).ToList();
+        Check(all.Count == 3 && all[0].Single().Time == next && all[1].Count == 12 && all[1].Take(6).All(i => i.Sequence == 1) &&
+            all[2].Single().Path == imported, "多种分类合并到同一天，保留跨月与外部图片，跳过无效日期和更深目录");
+        Directory.Move(Path.Combine(root, "20240229"), Path.Combine(root, "临时移走"));
+        Check(days[1].Load(default).Count == 10 && days[1].Error != null, "日期目录移走后仍能浏览同日其它分类并保留错误提示");
+        var path = Path.Combine(work, "无效分类.ini");
+        File.WriteAllText(path, "[Screenshot]\r\nFolderGrouping=unknown\r\nHistoryTime=99\r\n");
+        Check(new SettingsFile(path).Read() is { FolderGrouping: ArchiveGrouping.Day, HistoryTime: HistoryTimeDisplay.PastDays },
+            "无效分类和时间选项沿用原默认值");
     }
 
     private static void MoveOver(HistoryForm form, int x, int y)
@@ -373,6 +444,16 @@ internal static partial class Program
             SendMouse(popup.Handle, 0x2A3, 0, 0);
             popup.Refresh();
             Check(HiddenAt(0, 0) && HiddenAt(dx, dy), $"{layout} 移出浮窗后隐藏图标和点击区域");
+            popup.TimeDisplay = HistoryTimeDisplay.Always;
+            popup.DrawToBitmap(frame, popup.ClientRectangle);
+            Check(StampVisible(true) && StampVisible(false) && HiddenAt(0, 0) && HiddenAt(dx, dy),
+                $"{layout} 常驻两天的时间，删除和图钉仍隐藏");
+            popup.TimeDisplay = HistoryTimeDisplay.OnHover;
+            popup.DrawToBitmap(frame, popup.ClientRectangle);
+            Check(!StampVisible(true) && !StampVisible(false), $"{layout} 仅悬停模式移出后隐藏所有时间");
+            MoveOver(popup, horizontal ? 344 : 145, horizontal ? 137 : 269);
+            popup.DrawToBitmap(frame, popup.ClientRectangle);
+            Check(!StampVisible(true) && StampVisible(false), $"{layout} 仅悬停模式只显示当前图片时间");
         }
     }
 

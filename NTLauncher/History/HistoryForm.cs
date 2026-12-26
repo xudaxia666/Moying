@@ -11,6 +11,7 @@ internal sealed partial class HistoryForm : Form
     internal Action<string>? RecycleFile { get; init; }
     internal Action<Bitmap, Rectangle> ShowPin { get; init; } = (image, bounds) => new PinnedCaptureForm(image, bounds).Show();
     internal Func<int> ReadZoomStep { get; init; } = static () => ImageZoom.DefaultStep;
+    internal HistoryTimeDisplay TimeDisplay { get; set; } = HistoryTimeDisplay.PastDays;
     internal event Action<HistoryLayout>? LayoutSelected;
     private HistoryLayout layout;
     private bool Horizontal => layout == HistoryLayout.Horizontal;

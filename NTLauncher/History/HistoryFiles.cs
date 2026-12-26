@@ -79,14 +79,24 @@ internal sealed class HistoryDay(DateOnly date)
     internal int Top { get; set; }
     internal List<HistoryEntry>? Items { get; set; }
     internal string? Error { get; set; }
-    private string? directory;
+    private readonly List<string> directories = [];
     private readonly List<HistoryEntry> loose = [];
 
     private static bool Picture(FileSystemInfo file) =>
         !file.Attributes.HasFlag(FileAttributes.ReparsePoint) &&
         file.Extension.ToLowerInvariant() is ".png" or ".jpg" or ".jpeg" or ".bmp" or ".gif";
 
-    // 先列一级目录，按需打开首屏和即将滚入视野的日期，不依赖全盘索引或其排除规则。
+    private static void ReadPictures(DirectoryInfo directory, CancellationToken token, Action<HistoryEntry> add)
+    {
+        if (directory.Attributes.HasFlag(FileAttributes.ReparsePoint)) { throw new IOException("日期目录已变化"); }
+        foreach (var file in directory.EnumerateFiles())
+        {
+            token.ThrowIfCancellationRequested();
+            if (Picture(file)) { add(HistoryEntry.FromFile(file)); }
+        }
+    }
+
+    // 不受当前分类限制。按天的目录延迟到即将显示时再读，根目录及月、年目录按图片时间建日期轴。
     internal static List<HistoryDay> Discover(string folder, DateOnly today, CancellationToken token)
     {
         var days = new Dictionary<DateOnly, HistoryDay>();
@@ -95,20 +105,28 @@ internal sealed class HistoryDay(DateOnly date)
             if (!days.TryGetValue(date, out var day)) { days.Add(date, day = new HistoryDay(date)); }
             return day;
         }
+        void AddPicture(HistoryEntry image) => Group(DateOnly.FromDateTime(image.Time)).loose.Add(image);
         Group(today);
         foreach (var entry in new DirectoryInfo(folder).EnumerateFileSystemInfos())
         {
             token.ThrowIfCancellationRequested();
             if (entry.Attributes.HasFlag(FileAttributes.ReparsePoint)) { continue; }
-            if (entry is DirectoryInfo && DateOnly.TryParseExact(entry.Name, "yyyy-MM-dd", CultureInfo.InvariantCulture,
-                DateTimeStyles.None, out var day))
+            if (entry is FileInfo file)
             {
-                Group(day).directory = entry.FullName;
+                if (Picture(file)) { AddPicture(HistoryEntry.FromFile(file)); }
             }
-            else if (entry is FileInfo file && Picture(file))
+            else if (ScreenshotArchive.TryReadDay(entry.Name, out var day))
             {
-                var image = HistoryEntry.FromFile(file);
-                Group(DateOnly.FromDateTime(image.Time)).loose.Add(image);
+                Group(day).directories.Add(entry.FullName);
+            }
+            else if (entry is DirectoryInfo period && ScreenshotArchive.IsPeriod(entry.Name))
+            {
+                // 个别分类被移走或权限发生变化时，仍保留其它分类中的可用图片。
+                try { ReadPictures(period, token, AddPicture); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    Group(today).Error = "部分截图目录无法读取";
+                }
             }
         }
         return days.Values.OrderByDescending(d => d.Date == today).ThenByDescending(d => d.Date).ToList();
@@ -117,16 +135,16 @@ internal sealed class HistoryDay(DateOnly date)
     internal List<HistoryEntry> Load(CancellationToken token)
     {
         var items = new List<HistoryEntry>(loose);
-        if (directory != null)
+        foreach (string directory in directories)
         {
-            var dir = new DirectoryInfo(directory);
-            if (dir.Attributes.HasFlag(FileAttributes.ReparsePoint)) { throw new IOException("日期目录已变化"); }
-            foreach (var file in dir.EnumerateFiles())
+            try { ReadPictures(new DirectoryInfo(directory), token, items.Add); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                token.ThrowIfCancellationRequested();
-                if (Picture(file)) { items.Add(HistoryEntry.FromFile(file)); }
+                Error = "部分截图目录无法读取";
             }
         }
-        return items.OrderByDescending(i => i.Time).ThenByDescending(i => i.Sequence).ToList();
+        if (items.Count == 0 && directories.Count > 0 && Error != null) { Error = "无法读取这一天的图片"; }
+        return items.OrderByDescending(i => i.Time).ThenByDescending(i => i.Sequence)
+            .ThenBy(i => i.Path, StringComparer.OrdinalIgnoreCase).ToList();
     }
 }

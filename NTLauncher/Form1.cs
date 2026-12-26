@@ -212,7 +212,7 @@ internal sealed partial class Form1 : Form
         if (historyWindow is { IsDisposed: false }) { historyWindow.Close(); return; }
         var popup = new HistoryForm(prefs.ScreenshotFolder, prefs.UiFontSize, prefs.HistoryLayout)
         {
-            ShowPin = ShowPin, ReadZoomStep = CurrentZoomStep
+            ShowPin = ShowPin, ReadZoomStep = CurrentZoomStep, TimeDisplay = prefs.HistoryTime
         };
         popup.LayoutSelected += layout =>
         {
@@ -603,7 +603,7 @@ internal sealed partial class Form1 : Form
             case CaptureAction.Screenshot:
             case CaptureAction.AutoSave:
                 OpenWorkspace(CaptureMode.Screenshot, shortcuts?.SavesScreenshot(action) == true
-                    ? new ScreenshotArchive(prefs.ScreenshotFolder) : null);
+                    ? new ScreenshotArchive(prefs.ScreenshotFolder, prefs.FolderGrouping) : null);
                 break;
             case CaptureAction.History:
                 OpenHistory();

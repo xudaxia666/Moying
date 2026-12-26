@@ -6,7 +6,18 @@ internal sealed partial class GeneralSettingsPage
     private readonly SettingsSection cacheHeader = new("缓存清理", LauncherStyle.Glyph.Storage);
     private readonly Panel archive = new(), cache = new();
     private readonly ShortcutEditor autoSave = new(), history = new();
-    private readonly Label layoutLabel = Caption("图片排版");
+    private readonly Label groupingLabel = Caption("文件分类"), layoutLabel = Caption("图片排版"), timeLabel = Caption("截图时间");
+    private readonly SettingsChoice<ArchiveGrouping> folderGrouping = new("文件分类", Enum.GetValues<ArchiveGrouping>(),
+        mode => mode == ArchiveGrouping.Direct ? "直接保存到截图目录" :
+            (mode switch { ArchiveGrouping.Month => "按月", ArchiveGrouping.Year => "按年", _ => "按天" })
+            + "  ·  " + ScreenshotArchive.Subfolder(mode, DateTime.Today));
+    private readonly SettingsChoice<HistoryTimeDisplay> historyTime = new("截图时间", Enum.GetValues<HistoryTimeDisplay>(),
+        mode => mode switch
+        {
+            HistoryTimeDisplay.Always => "全部常驻",
+            HistoryTimeDisplay.OnHover => "仅悬停显示",
+            _ => "仅往日常驻"
+        });
     private readonly LauncherSwitch pinnedZoom = new("贴图滚轮缩放") { Name = "pinnedZoom" };
     private readonly CaptureValueSlider zoomStep = new(ImageZoom.MinStep, ImageZoom.MaxStep)
     {
@@ -56,10 +67,14 @@ internal sealed partial class GeneralSettingsPage
             autoSave.CaptureShortcut(default);
             history.CaptureShortcut(default);
             screenshotFolder.Clear();
+            folderGrouping.Value = ArchiveGrouping.Day;
             historyLayout.Value = HistoryLayout.Vertical;
+            historyTime.Value = HistoryTimeDisplay.PastDays;
         };
-        tips.SetToolTip(clearArchive, "清空两个快捷键和目录设置，保存后停用。已保存的图片不会删除。");
-        foreach (var control in new Control[] { autoSave, shot, history, screenshotFolder, historyLayout })
+        tips.SetToolTip(clearArchive, "清空两个快捷键和截图目录，恢复默认分类、排版和时间显示。已保存的图片不会删除。");
+        tips.SetToolTip(folderGrouping, "仅影响新截图，历史图片组仍可浏览之前的分类。");
+        tips.SetToolTip(historyTime, "设置缩略图左下角的时间。默认今天悬停显示，往日常驻。");
+        foreach (var control in new Control[] { autoSave, shot, history, screenshotFolder, folderGrouping, historyLayout, historyTime })
         {
             control.TextChanged += (_, _) => UpdateArchiveHint();
         }
@@ -83,12 +98,16 @@ internal sealed partial class GeneralSettingsPage
             if (feedback.Text == "设置已保存") { feedback.Text = ""; }
         };
         RefreshZoomValue();
-        archive.Controls.AddRange([archiveHint, screenshotLabel, screenshotField, browseScreenshots, sample, layoutLabel, historyLayout,
-            clearArchive, zoomLabel, zoomStep, zoomValue, resetZoomStep, zoomHelp, pinnedZoom]);
+        archive.Controls.AddRange([archiveHint, screenshotLabel, screenshotField, browseScreenshots, groupingLabel, folderGrouping,
+            sample, layoutLabel, historyLayout, timeLabel, historyTime, zoomLabel, zoomStep, zoomValue, resetZoomStep, zoomHelp,
+            pinnedZoom, clearArchive]);
+        Control[] order = [autoSave, screenshotField, browseScreenshots, folderGrouping, history, historyLayout, historyTime,
+            zoomStep, resetZoomStep, pinnedZoom, clearArchive];
+        for (int i = 0; i < order.Length; i++) { order[i].TabIndex = i; }
         archive.Paint += (_, e) =>
         {
             using var pen = new Pen(LauncherStyle.Divider);
-            foreach (int y in new[] { LogicalToDeviceUnits(134), LogicalToDeviceUnits(225) })
+            foreach (int y in new[] { LogicalToDeviceUnits(157), LogicalToDeviceUnits(242) })
             {
                 e.Graphics.DrawLine(pen, 0, y, archive.Width, y);
             }
@@ -110,7 +129,10 @@ internal sealed partial class GeneralSettingsPage
             : !captureEnabled.Checked ? "请先在「启动与托盘」中启用截图。"
             : autoSave.Text == shot.Text ? "与普通截图同键，按键完成截图时会同时保存。"
             : "仅使用此快捷键截图时保存，普通截图保持不变。";
-        clearArchive.Enabled = key || path || history.Text.Length > 0 || historyLayout.Value != HistoryLayout.Vertical;
+        clearArchive.Enabled = key || path || history.Text.Length > 0 || historyLayout.Value != HistoryLayout.Vertical ||
+            historyTime.Value != HistoryTimeDisplay.PastDays || folderGrouping.Value != ArchiveGrouping.Day;
+        sample.Text = "示例  " + ScreenshotArchive.RelativePath(folderGrouping.Value, DateTime.Now);
+        tips.SetToolTip(sample, sample.Text);
         tips.SetToolTip(screenshotFolder, screenshotFolder.Text);
         if (feedback.Text == "设置已保存" || feedback.Text.StartsWith("请选择可访问的截图目录") ||
             feedback.Text.StartsWith("请同时设置「截图并保存」")) { feedback.Text = ""; }
@@ -120,21 +142,30 @@ internal sealed partial class GeneralSettingsPage
     {
         int P(int n) => LogicalToDeviceUnits(n);
         foreach (var hint in new[] { archiveHint, sample, zoomHelp, cacheHint, previewHint, keepHint }) { hint.Font = fonts.Compact; }
-        screenshotFolder.Font = clearArchive.Font = resetZoomStep.Font = fonts.Secondary;
-        archiveHint.SetBounds(0, P(35), w, P(26));
-        screenshotLabel.SetBounds(0, P(65), P(90), P(34));
-        screenshotField.SetBounds(P(92), P(65), w - P(179), P(34));
-        browseScreenshots.SetBounds(w - P(79), P(65), P(79), P(34));
-        sample.SetBounds(0, P(100), w, P(29));
-        layoutLabel.SetBounds(0, P(180), P(90), P(36));
-        historyLayout.SetBounds(P(92), P(180), P(105), P(36));
-        clearArchive.SetBounds(w - P(137), P(180), P(137), P(36));
-        zoomLabel.SetBounds(0, P(234), P(90), P(36));
-        zoomStep.SetBounds(P(92), P(234), w - P(248), P(36));
-        zoomValue.SetBounds(w - P(153), P(234), P(55), P(36));
-        resetZoomStep.SetBounds(w - P(93), P(234), P(93), P(36));
-        zoomHelp.SetBounds(0, P(269), w, P(26));
-        pinnedZoom.SetBounds(0, P(296), w, P(40));
+        screenshotFolder.Font = clearArchive.Font = resetZoomStep.Font = folderGrouping.Font =
+            historyLayout.Font = historyTime.Font = fonts.Secondary;
+        archiveHint.SetBounds(0, P(34), w, P(23));
+        screenshotLabel.SetBounds(0, P(59), P(90), P(33));
+        screenshotField.SetBounds(P(92), P(59), w - P(179), P(33));
+        browseScreenshots.SetBounds(w - P(79), P(59), P(79), P(33));
+        groupingLabel.SetBounds(0, P(98), P(90), P(33));
+        folderGrouping.SetBounds(P(92), P(98), w - P(92), P(33));
+        sample.SetBounds(0, P(131), w, P(24));
+        layoutLabel.SetBounds(0, P(202), P(90), P(33));
+        bool narrow = w < P(402);
+        int timeWidth = Math.Clamp(w - P(300), P(130), P(148));
+        int timeLeft = w - timeWidth - P(narrow ? 53 : 92);
+        historyLayout.SetBounds(P(92), P(202), Math.Min(P(105), timeLeft - P(103)), P(33));
+        timeLabel.Text = narrow ? "时间" : "截图时间";
+        timeLabel.SetBounds(timeLeft, P(202), w - timeWidth - timeLeft, P(33));
+        historyTime.SetBounds(w - timeWidth, P(202), timeWidth, P(33));
+        zoomLabel.SetBounds(0, P(248), P(90), P(34));
+        zoomStep.SetBounds(P(92), P(248), w - P(248), P(34));
+        zoomValue.SetBounds(w - P(153), P(248), P(55), P(34));
+        resetZoomStep.SetBounds(w - P(93), P(248), P(93), P(34));
+        zoomHelp.SetBounds(0, P(281), w, P(23));
+        pinnedZoom.SetBounds(0, P(304), w - P(170), P(32));
+        clearArchive.SetBounds(w - P(137), P(304), P(137), P(32));
         cacheTitle.Font = previewTitle.Font = fonts.Heading;
         cacheSize.Font = fonts.Body;
         cacheTitle.SetBounds(0, 0, w / 2, P(38));

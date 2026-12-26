@@ -12,6 +12,16 @@ using Moying.IndexService;
 internal static partial class Program
 {
     private const BindingFlags Hidden = BindingFlags.NonPublic | BindingFlags.Instance;
+    [DllImport("user32.dll", EntryPoint = "PostMessageW")]
+    private static extern bool PostTestMessage(nint handle, int message, nint wParam, nint lParam);
+
+    private static void PressTestKey(Control target, Keys key)
+    {
+        PostTestMessage(target.Handle, 0x100, (int)key, 1);
+        PostTestMessage(target.Handle, 0x101, (int)key, 1);
+        Application.DoEvents();
+    }
+
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern bool CreateHardLink(string path, string existing, nint attributes);
     private static T Field<T>(object owner, string name) => (T)owner.GetType().GetField(name, Hidden)!.GetValue(owner)!;
@@ -49,6 +59,7 @@ internal static partial class Program
             File.WriteAllText(Path.Combine(work, "config.ini"),
                 "[General]\r\nEnableHotKey=true\r\nHotKey=\r\n[Recording]\r\nHotKey=\r\nPauseHotKey=\r\n[FileSearch]\r\nHotKey=Ctrl+Alt+F18\r\n");
             if (args.FirstOrDefault() == "--history") { HistoryTests(work, args.ElementAtOrDefault(1)); return 0; }
+            if (args.FirstOrDefault() == "--annotation") { AnnotationMenus(args.ElementAtOrDefault(1)); return 0; }
             if (args.FirstOrDefault() == "--history-preview") { HistoryPreviewTests(work, args.ElementAtOrDefault(1)); return 0; }
             if (args.FirstOrDefault() == "--pin-zoom") { PinZoomTests(work, args.ElementAtOrDefault(1)); return 0; }
             if (args.FirstOrDefault() == "--zoom-motion") { ZoomMotion(); return 0; }

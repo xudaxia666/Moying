@@ -20,6 +20,8 @@ internal sealed partial class RecordingAreaForm
     private readonly Dictionary<CaptureMode, Button> modeButtons = new();
     private readonly List<(Panel Handle, int X, int Y)> handles = new();
     private readonly Dictionary<CaptureIcon, CaptureIconButton> iconButtons = new();
+    private ToolbarPopup? annotationMenu;
+    private Control? dismissedTrigger;
     private readonly Label dimension = new() { AutoSize = true }, radiusValue = new() { AutoSize = true };
     private readonly CaptureValueSlider radius = new(0, 48) { AccessibleName = "圆角半径" };
     private readonly CaptureSwitch shade = new(true) { Text = "阴影", AutoSize = true };
@@ -142,11 +144,9 @@ internal sealed partial class RecordingAreaForm
         AddIcon(CaptureIcon.Shapes, "形状", _ => Use(lastShape));
         AddIcon(CaptureIcon.Arrow, "箭头", _ => Use(ScreenshotTool.Arrow));
         AddIcon(CaptureIcon.Pen, "画笔", _ => Use(ScreenshotTool.Pen));
-        AddIcon(CaptureIcon.Number, "序号", _ => Use(lastMark));
-        AddIcon(CaptureIcon.Chevron, "文本 / 序号", owner => ShowToolChoices(owner, false));
+        AddToolGroup(CaptureIcon.Number, "序号", "文本 / 序号", () => lastMark);
         Separator();
-        AddIcon(CaptureIcon.Mosaic, "马赛克", _ => Use(lastEffect));
-        AddIcon(CaptureIcon.Chevron, "马赛克 / 高亮 / 水印", owner => ShowToolChoices(owner, true));
+        AddToolGroup(CaptureIcon.Mosaic, "马赛克", "马赛克 / 高亮 / 水印", () => lastEffect);
         Separator();
         AddIcon(CaptureIcon.Pin, "钉在桌面", _ => RunImageAction(ImageAction.Pin));
         AddIcon(CaptureIcon.Long, "长截图", _ => SwitchMode(CaptureMode.Long));
@@ -188,23 +188,45 @@ internal sealed partial class RecordingAreaForm
             item.Value.BackColor = item.Key == Mode ? Color.FromArgb(54, 54, 54) : modeBar.BackColor;
         }
     }
-    private void AddIcon(CaptureIcon icon, string name, Action<Button> action)
+    private CaptureIconButton AddIcon(CaptureIcon icon, string name, Action<Button> action)
     {
         var b = new CaptureIconButton(icon, name, ScalePx(32));
         b.Click += (_, _) => action(b);
         editBar.Controls.Add(b);
         hoverTips.SetToolTip(b, name);
         iconButtons.TryAdd(icon, b);
+        return b;
+    }
+    private void AddToolGroup(CaptureIcon group, string title, string options, Func<ScreenshotTool> current)
+    {
+        var primary = AddIcon(group, title, _ => Use(current()));
+        var arrow = AddIcon(CaptureIcon.Chevron, options, owner => ShowToolChoices(owner, group));
+        arrow.AccessibleRole = AccessibleRole.ButtonDropDown;
+        primary.AccessibleDescription = arrow.AccessibleDescription = "按 ↓ 展开" + options;
+        hoverTips.SetToolTip(arrow, "切换" + options);
+        void OpenChoices(object? sender, KeyEventArgs e)
+        {
+            if (e.KeyData is Keys.Down or (Keys.Alt | Keys.Down) or Keys.F4)
+            {
+                e.SuppressKeyPress = true;
+                ShowToolChoices(arrow, group);
+            }
+        }
+        foreach (var button in new[] { primary, arrow })
+        {
+            button.PreviewKeyDown += (_, e) => { if (e.KeyCode == Keys.Down) { e.IsInputKey = true; } };
+            button.KeyDown += OpenChoices;
+        }
     }
     private void Separator() => editBar.Controls.Add(new Panel { BackColor = Color.FromArgb(82, 82, 82), Size = new Size(ScalePx(1), ScalePx(18)), Anchor = AnchorStyles.Left, Margin = new Padding(ScalePx(3), 0, ScalePx(3), 0) });
     private void MenuAt(Control owner, params (string Text, CaptureIcon Icon, Action Action)[] options)
     {
-        var menu = new ToolbarPopup(owner);
+        var menu = new ToolbarPopup(owner, 150, annotation: true);
         foreach (var option in options)
         {
             menu.AddChoice(option.Text, option.Action, icon: option.Icon);
         }
-        ShowAnnotationMenu(menu, owner);
+        ShowAnnotationMenu(menu);
     }
     private void Use(ScreenshotTool tool, bool toggle = true)
     {
@@ -330,6 +352,7 @@ internal sealed partial class RecordingAreaForm
     }
     private void ResetRange()
     {
+        annotationMenu?.Close();
         redacting?.Cancel();
         if (editing != null)
         {

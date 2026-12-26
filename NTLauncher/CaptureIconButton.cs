@@ -174,12 +174,13 @@ internal sealed class CaptureIconButton : Button
     {
         get; set;
     }
+    internal bool MenuOpen { get; set; }
     public CaptureIconButton(CaptureIcon icon, string name, int size)
     {
         IconKind = icon;
         AccessibleName = name;
         AccessibleRole = AccessibleRole.PushButton;
-        Size = new Size(icon == CaptureIcon.Chevron ? size / 2 : size, size);
+        Size = new Size(icon == CaptureIcon.Chevron ? size * 5 / 8 : size, size);
         Margin = Padding.Empty;
         TabStop = true;
         FlatStyle = FlatStyle.Flat;
@@ -191,18 +192,35 @@ internal sealed class CaptureIconButton : Button
         var g = e.Graphics;
         g.Clear(Parent?.BackColor ?? Color.FromArgb(48, 48, 48));
         g.SmoothingMode = SmoothingMode.AntiAlias;
-        if (Selected || (Enabled && ClientRectangle.Contains(PointToClient(MousePosition))) || (Focused && ShowFocusCues))
+        bool active = Selected || MenuOpen;
+        bool hot = Enabled && ClientRectangle.Contains(PointToClient(MousePosition));
+        var fill = active ? Color.FromArgb(45, 75, 105) : hot || (Focused && ShowFocusCues) ?
+            Color.FromArgb(73, 73, 73) : Parent?.BackColor ?? AnnotationMenuRenderer.Surface;
+        if (active || hot || (Focused && ShowFocusCues))
         {
-            using var shape = CaptureStyle.Rounded(new RectangleF(1, 2, Width - 2, Height - 4), Math.Min(6, Width / 4));
-            using var bg = new SolidBrush(Color.FromArgb(73, 73, 73));
+            float d = DeviceDpi / 96f;
+            using var shape = CaptureStyle.Rounded(new RectangleF(d, d, Width - 2 * d, Height - 2 * d), Math.Min(5 * d, Width / 4f));
+            using var bg = new SolidBrush(fill);
             g.FillPath(bg, shape);
         }
         var color = !Enabled ? Color.FromArgb(102, 102, 102) : IconKind == CaptureIcon.Done ? Color.FromArgb(102, 208, 45) :
-            IconKind == CaptureIcon.Cancel ? Color.FromArgb(247, 81, 83) : Color.FromArgb(220, 220, 220);
-        float s = Math.Min(Width * (IconKind == CaptureIcon.Chevron ? .73f : .56f), Height * .56f) / 20f;
-        g.TranslateTransform((Width - 20 * s) / 2, (Height - 20 * s) / 2);
+            IconKind == CaptureIcon.Cancel ? Color.FromArgb(247, 81, 83) :
+            active ? Color.FromArgb(155, 211, 255) : Color.FromArgb(220, 220, 220);
+        int iconWidth = Text.Length == 0 ? Width : Height;
+        if (Text.Length > 0)
+        {
+            TextRenderer.DrawText(g, Text, Font, new Rectangle(iconWidth, 0, Width - iconWidth, Height), color,
+                TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
+        }
+        float s = Math.Min(iconWidth * (IconKind == CaptureIcon.Chevron ? .66f : .56f), Height * .56f) / 20f;
+        g.TranslateTransform((iconWidth - 20 * s) / 2, (Height - 20 * s) / 2);
         g.ScaleTransform(s, s);
-        DrawGlyph(g, IconKind, color, Selected ? Color.FromArgb(73, 73, 73) : Parent?.BackColor ?? Color.FromArgb(48, 48, 48));
+        if (IconKind == CaptureIcon.Chevron && MenuOpen)
+        {
+            g.TranslateTransform(0, 20);
+            g.ScaleTransform(1, -1);
+        }
+        DrawGlyph(g, IconKind, color, fill);
     }
     internal static void DrawGlyph(Graphics g, CaptureIcon icon, Color color, Color background)
     {

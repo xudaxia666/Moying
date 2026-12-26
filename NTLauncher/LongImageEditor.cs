@@ -48,7 +48,11 @@ internal sealed partial class RecordingAreaForm
         documentZoom.Location = new Point(dimensions.Right + ScalePx(8), ScalePx(4));
         AttachCanvas(image, documentViewport, new Rectangle(Point.Empty, image.Size));
         Use(ScreenshotTool.Select, false);
-        Shown += (_, _) => LayoutDocument();
+        Shown += (_, _) =>
+        {
+            Application.AddMessageFilter(this);
+            LayoutDocument();
+        };
         Resize += (_, _) => LayoutDocument();
         DpiChanged += (_, _) => BeginInvoke(new Action(LayoutDocument));
     }

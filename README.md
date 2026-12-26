@@ -4,11 +4,11 @@
 
 墨影（Moying）是 Windows x64 独立桌面工具，支持截图、标注、滚动长截图、文字识别、翻译、录屏和本地文件搜索。构建与运行均无需安装 QQ 或携带 QQ 截图组件。录屏使用 ScreenRecorderLib 7.0.1 和 Windows Media Foundation 生成 H.264 MP4。[上游启动器](https://github.com/acomma/QQScreenShotLauncher/tree/1.0.3) · [录制交互参考](https://github.com/webadderallorg/Recordly/blob/main/README.zh-CN.md)
 
-**[下载 1.3.0 安装版](https://github.com/xudaxia666/Moying/releases/download/v1.3.0/Moying-1.3.0-win-x64-Setup.exe)** · **[下载 1.3.0 免安装版](https://github.com/xudaxia666/Moying/releases/download/v1.3.0/Moying-1.3.0-win-x64-Portable.zip)** · [版本说明及 SHA-256](https://github.com/xudaxia666/Moying/releases/tag/v1.3.0) · [文件搜索验收](docs/native-search-delivery.md) · [截图与识别性能](docs/performance-2026-12-17.md) · [界面署名许可](LICENSE)
+**[下载 1.4.0 安装版](https://github.com/xudaxia666/Moying/releases/download/v1.4.0/Moying-1.4.0-win-x64-Setup.exe)** · **[下载 1.4.0 免安装版](https://github.com/xudaxia666/Moying/releases/download/v1.4.0/Moying-1.4.0-win-x64-Portable.zip)** · [版本说明及 SHA-256](https://github.com/xudaxia666/Moying/releases/tag/v1.4.0) · [文件搜索验收](docs/native-search-delivery.md) · [截图与识别性能](docs/performance-2026-12-17.md) · [界面署名许可](LICENSE)
 
 <p>
-  <img src="docs/images/history-gallery.png" width="33%" alt="历史图片组按日期浏览，悬停显示图钉和删除按钮" />
-  <img src="docs/images/history-settings.png" width="64%" alt="截图与历史设置，示例中大图预览和桌面贴图共用 12% 缩放速度" />
+  <img src="docs/images/history-gallery.png" width="33%" alt="历史图片组按日期浏览，截图时间全部常驻" />
+  <img src="docs/images/history-settings.png" width="64%" alt="截图与历史设置，示例为按月分类、截图时间全部常驻" />
 </p>
 
 ## 安装与使用
@@ -18,7 +18,7 @@
 - **安装版** 支持开始菜单入口和卸载。安装程序会检查 [Microsoft Visual C++ x64 运行库](https://aka.ms/vs/17/release/vc_redist.x64.exe)。升级前从托盘退出旧版，安装到原目录，原有配置和离线模型将保留。
 - **免安装版** 随附应用本地的 x64 VC++ 运行库。完整解压 ZIP 到当前用户可写的位置，运行 `Moying\Moying.exe`。更新前先退出，解压到空目录，按需迁移旧目录的 `config.ini` 和 `TranslationModels`，避免覆盖个人设置。索引仍存放在当前用户的本地应用数据目录。
 
-安装包未使用 Windows Authenticode 签名。请核对发布页中对应的 `.sha256` 文件，例如在 PowerShell 运行 `Get-FileHash .\Moying-1.3.0-win-x64-Portable.zip -Algorithm SHA256`。
+安装包未使用 Windows Authenticode 签名。请核对发布页中对应的 `.sha256` 文件，例如在 PowerShell 运行 `Get-FileHash .\Moying-1.4.0-win-x64-Portable.zip -Algorithm SHA256`。
 
 双击 `Moying.exe` 或单击托盘图标打开墨影。同一 Windows 用户在同一登录会话中共享一个托盘实例。再次双击其他目录里的墨影会调出已运行的实例，重复以 `--tray` 启动会静默退出。通用设置中可以选择让托盘单击直接截图。
 
@@ -52,12 +52,17 @@
 1. 为「截图并保存」录入快捷键，选择已有的「截图目录」，再点「保存设置」。两项必须同时指定。用这个键进入选区，完成后保留原来的复制、贴图或手动保存操作，并将最终图片自动存成 PNG。取消选区不写文件。长图只保存最终结果。
 2. 普通截图快捷键默认不自动保存。两个截图键可以设成同一个键，此时按键完成截图会自动保存，点击首页或托盘截图仍然只走普通截图流程。管理员窗口助手仍只接管普通截图键，同键时也会自动保存。
 3. 如需浏览历史，再设置「历史图片组」快捷键。按键打开浮窗，也可以点首页「历史图片组」。默认纵向排列，点「横向」可改为横条，方向会自动记住。鼠标停在左侧或上方的时间轴时，滚轮只翻日期，图片保持原位。点选日期后，该日首图会对齐列表顶部或左侧。点「今天」返回，在图片区滚动或使用方向键时，时间轴重新跟随图片点亮。按 Esc 收起浮窗。
-4. 鼠标移入缩略图时，只有当前图片显示两个半透明按钮，移开后自动隐藏。右下角的图钉将原图置顶，右上角的垃圾桶将磁盘文件交给 Windows 回收。点击缩略图其他位置复制原图。今天的截图仅在悬停时显示时分秒，往日截图始终显示月日和时分秒，时间都悬浮在左下角。
+4. 鼠标移入缩略图时，只有当前图片显示两个半透明按钮，移开后自动隐藏。右下角的图钉将原图置顶，右上角的垃圾桶将磁盘文件交给 Windows 回收。点击缩略图其他位置复制原图。
 5. 鼠标停在缩略图上约 0.4 秒，旁边会自动弹出大图。移入大图后用滚轮缩放，右下角会显示当前比例，停止缩放约 1 秒后提示消失。放大或缩小后按住左键可自由拖动，双击左键恢复初始适屏大小（100%）并居中。移回同一张缩略图会保留倍率和位置，离开两处后预览收起。预览不会改动原图或剪贴板。
 
-按下专用截图键的本地时间决定保存路径。Windows 文件名使用连字符分隔时分秒，例如 `2026-12-26\墨影-2026-12-26 18-15-07.png`，同秒重名时依次追加 `-1`、`-2`。更换目录只影响以后的截图和历史浏览范围。「清空存储设置」保存后停用两个新按键，已有图片和贴图缩放偏好仍保留。
+在「通用设置 → 截图与历史」调整以下两项后，点「保存设置」生效。
 
-历史图片组读取所选目录和一级 `YYYY-MM-DD` 日期目录中的 PNG、JPEG、BMP 和 GIF 图片。优先从墨影文件名读取截取时间，其他图片使用文件修改时间。缩略图按可见范围载入，独立于文件搜索。
+- **截图时间**　默认「仅往日常驻」，今天的时间在悬停时显示。选「全部常驻」可随时看到每张图的时间，选「仅悬停显示」只显示指针所在图片的时间。横排和竖排都适用。时间位于缩略图左下角，往日图片还会显示月日。
+- **文件分类**　可按天（`2026-12-26`、`20261226`、`2026年12月26日`）、按月（`2026-12`）、按年（`2026年`）建子文件夹，也可直接保存到截图目录。下方示例跟随选择更新。默认沿用第一种格式，切换分类只影响新截图。
+
+按下专用截图键的本地时间决定保存路径。Windows 文件名使用连字符分隔时分秒，例如 `2026-12-26\墨影-2026-12-26 18-15-07.png`，同秒重名时依次追加 `-1`、`-2`。更换目录只影响以后的截图和历史浏览范围。「清空存储设置」保存后停用两个专用按键，恢复默认分类、排版和时间显示，保留已有图片和贴图缩放偏好。
+
+历史图片组同时读取截图目录和上述格式的一级子目录中的 PNG、JPEG、BMP 和 GIF 图片。同一天不同分类的截图合并显示。根目录和年、月目录优先按墨影文件名中的截图时间分组，其他图片使用文件修改时间。缩略图按可见范围载入，独立于文件搜索。
 
 ### 缓存清理
 
@@ -111,7 +116,9 @@ Windows x64 版使用 Rust 保存和查询索引，.NET 继续处理用户授权
 
 打开截图工作区即可取色。鼠标右侧的放大镜常驻显示选区尺寸、屏幕坐标、十六进制和 RGB 色值，靠近屏幕边缘时会自动换位。黑白框标出鼠标所指的原始像素。按 C 将该点的 `#RRGGBB` 和 `rgb(r, g, b)` 分两行复制，可以连续取色、继续拖框或按 Esc 退出。在「通用设置 → 快捷键 → 选区复制色值」中可更换按键。
 
-截图选区有八个调整点，顶部可设置圆角和阴影。下方单击形状、箭头或画笔即可绘制；贴近当前工具的属性条可调粗细和颜色。序号右侧箭头切换「文本／序号」，马赛克右侧箭头切换「马赛克／高亮／水印」。左侧「截图选项」可识别敏感文字并预览遮盖范围。绿勾或 Enter 复制图片，Ctrl+S 保存 PNG，Esc 取消。转发菜单可复制图片，或将 PNG 保存为文件附件后复制。
+截图选区有八个调整点，顶部可设置圆角和阴影。下方单击形状、箭头或画笔即可绘制，属性条可调粗细和颜色。左侧「截图选项」可识别敏感文字并预览遮盖范围。绿勾或 Enter 复制图片，Ctrl+S 保存 PNG，Esc 取消。转发菜单可复制图片，或将 PNG 保存为文件附件后复制。
+
+点小箭头切换[文本和序号](docs/images/annotation-pen.png)或[马赛克、高亮和水印](docs/images/annotation-effects.png)。每项都标有用途，勾选表示正在使用。主图标保留本次编辑中上次选择的工具，再点一次可停止绘制。菜单展开时，再点小箭头、点画布或按 Esc 可收起菜单。工具按钮获得焦点后也可以按 ↓ 展开，用方向键选择、Enter 确认。点[色块](docs/images/annotation-number-style.png)可选择八种常用颜色或自定义颜色。
 
 点击「钉在桌面」，截图会按当前选区的位置和大小置顶显示。开启阴影时，图片内容仍与选区对齐。按住贴图拖动可调整位置，按 Esc 关闭。
 
@@ -225,6 +232,7 @@ pwsh -NoProfile -STA -File .\tests\Test-LauncherUI.ps1 -ProgramDirectory .\NTLau
 ~~~powershell
 dotnet build .\tests\Search\Moying.SearchTests.csproj -c Release -p:Platform=x64
 .\tests\Search\bin\x64\Release\net10.0-windows\Moying.SearchTests.exe --history
+.\tests\Search\bin\x64\Release\net10.0-windows\Moying.SearchTests.exe --annotation
 ~~~
 
 截图快捷键回归使用两个普通权限进程临时注册 F20–F23，模拟无授权启动、主动授权、取消、静默恢复和已有管理员权限，检查热键交接、断线恢复、改键和退出。加上 `-CheckCapture` 会在测试窗口发送 F23 并取消选区。此测试不创建真实任务或弹出管理员授权提示，跨权限场景需另行实测。

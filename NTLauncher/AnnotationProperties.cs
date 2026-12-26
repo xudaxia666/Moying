@@ -29,7 +29,7 @@ internal sealed partial class RecordingAreaForm
         annotationBar.Name = "annotationBar";
         annotationBar.Visible = false;
         annotationBar.Font = editBar.Font;
-        annotationBar.Padding = new Padding(ScalePx(10), ScalePx(4), ScalePx(6), ScalePx(4));
+        annotationBar.Padding = new Padding(ScalePx(6), ScalePx(5), ScalePx(6), ScalePx(5));
         annotationBar.SizeChanged += (_, _) => RoundControl(annotationBar, ScalePx(8));
         Controls.Add(annotationBar);
         annotationBar.Controls.AddRange([shapeChoices, mosaicBrush, mosaicRectangle, numberDecimal, numberAlphabetic,
@@ -42,6 +42,8 @@ internal sealed partial class RecordingAreaForm
         }
         AddShapeChoice("矩形", CaptureIcon.Rectangle, ScreenshotTool.Rectangle);
         AddShapeChoice("椭圆", CaptureIcon.Ellipse, ScreenshotTool.Ellipse);
+        shapeChoices.BackColor = Color.FromArgb(37, 37, 37);
+        shapeChoices.SizeChanged += (_, _) => RoundControl(shapeChoices, ScalePx(6));
         SetModeChoice(mosaicBrush, ScreenshotTool.Mosaic, "笔刷", "单击或按住左键涂抹，滑杆调整笔刷直径", c => c.MosaicMode = MosaicMode.Brush);
         SetModeChoice(mosaicRectangle, ScreenshotTool.Mosaic, "框选", "按住左键拖出矩形，松开后遮盖整个区域", c => c.MosaicMode = MosaicMode.Rectangle);
         SetModeChoice(numberDecimal, ScreenshotTool.Number, "123", "数字序号（1、2、3…）", c => c.NumberStyle = NumberStyle.Decimal);
@@ -50,6 +52,7 @@ internal sealed partial class RecordingAreaForm
         strokeSlider.Size = new Size(ScalePx(90), ScalePx(30));
         strokeValue.Size = new Size(ScalePx(25), ScalePx(24));
         strokeValue.AccessibleName = "当前标注数值";
+        strokeValue.ForeColor = Color.FromArgb(177, 211, 249);
         strokeSlider.ValueChanged += (_, _) =>
         {
             RefreshStrokeValue();
@@ -177,7 +180,7 @@ internal sealed partial class RecordingAreaForm
 
     private void AddShapeChoice(string name, CaptureIcon icon, ScreenshotTool tool)
     {
-        var b = new CaptureIconButton(icon, name, ScalePx(28));
+        var b = new CaptureIconButton(icon, name, ScalePx(30)) { Text = name, Width = ScalePx(66) };
         b.Click += (_, _) => Use(lastShape = tool, false);
         shapeChoices.Controls.Add(b);
         hoverTips.SetToolTip(b, name);
@@ -191,9 +194,11 @@ internal sealed partial class RecordingAreaForm
         choice.AutoCheck = false;
         choice.TextAlign = ContentAlignment.MiddleCenter;
         choice.Cursor = Cursors.Hand;
-        choice.Size = new Size(ScalePx(48), ScalePx(28));
+        choice.Size = new Size(ScalePx(50), ScalePx(29));
         choice.FlatStyle = FlatStyle.Flat;
         choice.FlatAppearance.BorderSize = 0;
+        choice.BackColor = Color.FromArgb(37, 37, 37);
+        choice.FlatAppearance.MouseOverBackColor = Color.FromArgb(72, 72, 72);
         choice.FlatAppearance.CheckedBackColor = Color.FromArgb(29, 103, 181);
         RoundControl(choice, ScalePx(5));
         hoverTips.SetToolTip(choice, tip);
@@ -210,7 +215,7 @@ internal sealed partial class RecordingAreaForm
 
     private void RefreshStrokeValue()
     {
-        strokeValue.Text = editing?.Tool == ScreenshotTool.Mosaic ? $"{strokeSlider.Value} px" : strokeSlider.Value.ToString();
+        strokeValue.Text = $"{strokeSlider.Value} px";
         strokeSlider.AccessibleDescription = $"{strokeSlider.AccessibleName} {strokeValue.Text}";
     }
 
@@ -237,25 +242,32 @@ internal sealed partial class RecordingAreaForm
                     (b.IconKind == CaptureIcon.Ellipse && tool == ScreenshotTool.Ellipse);
                 b.Invalidate();
             }
-            mosaicBrush.Visible = mosaicRectangle.Visible = mosaic;
+            // 首次显示时按从左到右的顺序创建子控件，避免已展开的属性栏切换工具后选项次序颠倒。
+            mosaicBrush.Visible = mosaic;
+            mosaicRectangle.Visible = mosaic;
             mosaicBrush.Checked = mosaic && !rectangle;
             mosaicRectangle.Checked = rectangle;
-            numberDecimal.Visible = numberAlphabetic.Visible = tool == ScreenshotTool.Number;
+            numberDecimal.Visible = tool == ScreenshotTool.Number;
+            numberAlphabetic.Visible = tool == ScreenshotTool.Number;
             numberDecimal.Checked = tool == ScreenshotTool.Number && editing.NumberStyle == NumberStyle.Decimal;
             numberAlphabetic.Checked = tool == ScreenshotTool.Number && editing.NumberStyle == NumberStyle.Alphabetic;
             strokeCaption.Text = rectangle ? "拖动框选要遮盖的区域" : mosaic ? "直径" : text ? "字号" : "粗细";
             strokeSlider.AccessibleName = mosaic ? "马赛克笔刷直径" : strokeCaption.Text;
             strokeSlider.Width = ScalePx(mosaic ? 142 : 90);
             // 按可能显示的最长值预留宽度，避免大字号下单位换行或拖动时工具条抖动。
-            strokeValue.Width = Math.Max(ScalePx(mosaic ? 50 : 25),
-                TextRenderer.MeasureText(mosaic ? $"{ScreenshotSettings.MaxMosaicBrushSize} px" : "96", strokeValue.Font).Width);
-            hoverTips.SetToolTip(strokeSlider, mosaic ? "拖动调整直径，左右方向键可微调 1 像素" : null);
+            strokeValue.Width = Math.Max(ScalePx(mosaic ? 50 : 38),
+                TextRenderer.MeasureText(mosaic ? $"{ScreenshotSettings.MaxMosaicBrushSize} px" : "96 px", strokeValue.Font).Width);
+            hoverTips.SetToolTip(strokeSlider, $"拖动调整{strokeCaption.Text}，左右方向键可微调 1 像素");
             strokeSlider.SetRange(text ? 12 : 1, mosaic ? ScreenshotSettings.MaxMosaicBrushSize : text ? 96 : 32);
             strokeSlider.Value = mosaic ? editing.MosaicBrushSize : text ? editing.TextSize : editing.StrokeWidth;
             RefreshStrokeValue();
             annotationBar.WrapContents = watermark;
-            watermarkField.Visible = watermarkReset.Visible = watermark;
-            watermarkSize.Visible = watermarkDensity.Visible = watermarkAngle.Visible = watermarkTransparency.Visible = watermark;
+            watermarkField.Visible = watermark;
+            watermarkReset.Visible = watermark;
+            watermarkSize.Visible = watermark;
+            watermarkDensity.Visible = watermark;
+            watermarkAngle.Visible = watermark;
+            watermarkTransparency.Visible = watermark;
             strokeCaption.Visible = !watermark;
             strokeSlider.Visible = strokeValue.Visible = !watermark && !rectangle;
             swatch.Visible = swatchDivider.Visible = !mosaic;
@@ -299,18 +311,21 @@ internal sealed partial class RecordingAreaForm
         annotationBar.BringToFront();
     }
 
-    private void ShowToolChoices(Button owner, bool effects)
+    private void ShowToolChoices(Button owner, CaptureIcon group)
     {
         if (editing == null)
         {
             return;
         }
-        (ScreenshotTool Tool, CaptureIcon Icon, string Name)[] choices = effects
-            ? [(ScreenshotTool.Mosaic, CaptureIcon.Mosaic, "马赛克"), (ScreenshotTool.Highlight, CaptureIcon.Highlight, "高亮"), (ScreenshotTool.Watermark, CaptureIcon.Watermark, "水印")]
-            : [(ScreenshotTool.Text, CaptureIcon.Text, "文本"), (ScreenshotTool.Number, CaptureIcon.Number, "序号")];
-        var group = effects ? CaptureIcon.Mosaic : CaptureIcon.Number;
-        var menu = new ToolbarPopup(owner, effects ? 102 : 90);
-        foreach (var (tool, icon, name) in choices)
+        bool effects = group == CaptureIcon.Mosaic;
+        (ScreenshotTool Tool, CaptureIcon Icon, string Name, string Hint)[] choices = effects
+            ? [(ScreenshotTool.Mosaic, CaptureIcon.Mosaic, "马赛克", "涂抹或框选遮盖"),
+               (ScreenshotTool.Highlight, CaptureIcon.Highlight, "高亮", "划出重点"),
+               (ScreenshotTool.Watermark, CaptureIcon.Watermark, "水印", "添加平铺文字")]
+            : [(ScreenshotTool.Text, CaptureIcon.Text, "文本", "点击输入文字"),
+               (ScreenshotTool.Number, CaptureIcon.Number, "序号", "点击连续编号")];
+        var menu = new ToolbarPopup(owner, 184, annotation: true);
+        foreach (var (tool, icon, name, hint) in choices)
         {
             menu.AddChoice(name, () =>
             {
@@ -327,9 +342,9 @@ internal sealed partial class RecordingAreaForm
                 primary.AccessibleName = name;
                 hoverTips.SetToolTip(primary, name);
                 Use(tool, false);
-            }, tool == (effects ? lastEffect : lastMark), icon);
+            }, editing.Tool == tool, icon, hint: hint);
         }
-        ShowAnnotationMenu(menu, owner);
+        ShowAnnotationMenu(menu);
     }
 
     private void ShowColors()
@@ -338,7 +353,7 @@ internal sealed partial class RecordingAreaForm
         {
             return;
         }
-        var menu = new ToolbarPopup(swatch, 98);
+        var menu = new ToolbarPopup(swatch, 160, annotation: true) { ShowItemToolTips = true };
         var colors = new (string Name, Color Ink)[] {
             ("红色", Color.FromArgb(249,59,58)), ("橙色", Color.Orange), ("黄色", Color.Gold),
             ("绿色", Color.LimeGreen), ("蓝色", Color.DodgerBlue), ("紫色", Color.MediumOrchid), ("白色", Color.White), ("黑色", Color.Black)
@@ -359,8 +374,9 @@ internal sealed partial class RecordingAreaForm
         }
         foreach (var (name, ink) in colors)
         {
-            menu.AddChoice(name, () => Choose(ink), swatch.Ink.ToArgb() == ink.ToArgb(), ink: ink);
+            menu.AddColor(name, ink, swatch.Ink.ToArgb() == ink.ToArgb(), () => Choose(ink));
         }
+        menu.AddDivider();
         menu.AddChoice("自定义…", () =>
         {
             using var d = new ColorDialog { Color = swatch.Ink, FullOpen = true };
@@ -368,26 +384,42 @@ internal sealed partial class RecordingAreaForm
             {
                 Choose(d.Color);
             }
-        });
-        ShowAnnotationMenu(menu, swatch);
+        }, !colors.Any(c => c.Ink.ToArgb() == swatch.Ink.ToArgb()), ink: swatch.Ink);
+        ShowAnnotationMenu(menu);
     }
 
-    private void ShowAnnotationMenu(ToolbarPopup menu, Control owner)
+    private void ShowAnnotationMenu(ToolbarPopup menu)
     {
-        if (owner is CaptureIconButton { IconKind: CaptureIcon.Chevron } arrow)
+        var owner = menu.Trigger;
+        if (annotationMenu is { } previous)
         {
-            arrow.Selected = true;
-            arrow.Invalidate();
-            menu.Closed += (_, _) =>
-            {
-                arrow.Selected = false;
-                arrow.Invalidate();
-            };
+            previous.Close();
+            if (previous.Trigger == owner) { menu.Dispose(); return; }
         }
-        // 色板继续向属性条外侧展开，主栏菜单则优先避开当前属性条。
-        bool below = annotationBar.Visible && (annotationBar.Contains(owner)
+        annotationMenu = menu;
+        hoverTips.Hide(owner);
+        pixelLoupe?.Hide();
+        if (owner is CaptureIconButton button) { button.MenuOpen = true; button.Invalidate(); }
+        menu.Closed += (_, e) =>
+        {
+            annotationMenu = null;
+            if (owner.IsDisposed) { return; }
+            // WinForms 的菜单过滤器可能在工作区收到本次按下消息前就关闭菜单。
+            // 只保留这一轮点击的入口，避免把下一次正常操作当作收起菜单。
+            if (e.CloseReason == ToolStripDropDownCloseReason.AppClicked && !Disposing && IsHandleCreated)
+            {
+                dismissedTrigger = owner;
+                BeginInvoke(new Action(() => dismissedTrigger = null));
+            }
+            if (owner is CaptureIconButton trigger) { trigger.MenuOpen = false; trigger.Invalidate(); }
+            if (e.CloseReason == ToolStripDropDownCloseReason.Keyboard) { owner.Focus(); }
+        };
+        // 未展开属性时优先向选区外侧展开。色板继续向属性条外侧打开，主栏菜单则避开当前属性条。
+        bool onProperties = annotationBar.Contains(owner);
+        bool below = !annotationBar.Visible || (onProperties
             ? annotationBar.Top >= editBar.Bottom : annotationBar.Bottom <= editBar.Top);
-        menu.Open(below);
+        var avoid = onProperties ? Rectangle.Union(annotationBar.Bounds, editBar.Bounds) : editBar.Bounds;
+        menu.Open(below, RectangleToScreen(avoid));
     }
 }
 
