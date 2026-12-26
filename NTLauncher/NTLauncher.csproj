@@ -4,7 +4,7 @@
     <OutputType>WinExe</OutputType>
     <AssemblyName>Moying</AssemblyName>
     <Product>墨影</Product>
-    <Version>1.2.1</Version>
+    <Version>1.2.2</Version>
     <Authors>xudaxia666</Authors>
     <Copyright>Copyright © 2026 xudaxia666</Copyright>
     <RepositoryUrl>https://github.com/xudaxia666/Moying</RepositoryUrl>
@@ -35,8 +35,13 @@
   <!-- 发布、开发和测试都从同一个 Rust crate 生成 DLL。x86 旧开发目标继续使用兼容引擎。 -->
   <PropertyGroup Condition="'$(PlatformTarget)' == 'x64'">
     <SearchEngineDir>$(MSBuildProjectDirectory)\..\SearchEngine</SearchEngineDir>
+    <HotKeyDir>$(MSBuildProjectDirectory)\..\HotKeyHelper</HotKeyDir>
   </PropertyGroup>
   <ItemGroup Condition="'$(SearchEngineDir)' != ''">
+    <!-- 计划任务只运行受保护的独立 Win32 助手，绝不以高权限加载用户安装目录的运行库。 -->
+    <EmbeddedResource Include="$(HotKeyDir)\target\release\moying-hotkey.exe" LogicalName="Moying.HotKey.exe" />
+    <None Include="$(HotKeyDir)\THIRD-PARTY.txt" Link="licenses\Moying-HotKey.txt"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Include="$(SearchEngineDir)\target\release\moying_search.dll" Link="moying_search.dll"
           CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Include="$(SearchEngineDir)\THIRD-PARTY.txt" Link="licenses\Moying-Search.txt"
@@ -45,6 +50,7 @@
   <Target Name="BuildMoyingSearchEngine" BeforeTargets="PrepareForBuild"
           Condition="'$(SearchEngineDir)' != '' and '$(DesignTimeBuild)' != 'true'">
     <Exec WorkingDirectory="$(SearchEngineDir)" Command="cargo build --release --locked --target-dir target" />
+    <Exec WorkingDirectory="$(HotKeyDir)" Command="cargo build --release --locked --target-dir target" />
   </Target>
 
   <ItemGroup>

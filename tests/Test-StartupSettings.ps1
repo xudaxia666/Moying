@@ -28,6 +28,8 @@ try {
     Get-ChildItem -LiteralPath $source -Exclude bin,obj | Copy-Item -Destination $copy.FullName -Recurse
     $engine = New-Item -ItemType Directory -Path (Join-Path $work 'SearchEngine')
     Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '..\SearchEngine') -Exclude target | Copy-Item -Destination $engine.FullName -Recurse
+    $helper = New-Item -ItemType Directory -Path (Join-Path $work 'HotKeyHelper')
+    Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '..\HotKeyHelper') -Exclude target | Copy-Item -Destination $helper.FullName -Recurse
     $project = Join-Path $copy.FullName 'NTLauncher.csproj'
     $build = Join-Path $copy.FullName 'bin\x64\Release\net8.0-windows\win-x64'
     $publish = Join-Path $work 'publish'

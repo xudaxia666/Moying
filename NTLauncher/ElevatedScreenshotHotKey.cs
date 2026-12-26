@@ -3,12 +3,11 @@ using System.Diagnostics;
 using System.IO.Pipes;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
-using Microsoft.Win32;
 using Microsoft.Win32.SafeHandles;
 
 namespace NTLauncher;
 
-internal enum ScreenshotElevation { RequestWindows = 1, ConfirmFirst = 2, AlreadyAdministrator = 3 }
+internal enum HotKeyRequest { Session = 1, Restore = 2, Authorize = 3 }
 
 // 提权范围限定为本次运行中的一个截图键。辅助进程不加载配置、托盘、截图和录屏界面。
 internal sealed class ElevatedScreenshotHotKey : IDisposable
@@ -16,47 +15,23 @@ internal sealed class ElevatedScreenshotHotKey : IDisposable
     internal const string Argument = "--screenshot-hotkey";
     private enum Signal : byte { Ready = 1, Register = 2, Pressed = 3 }
     private readonly NamedPipeServerStream pipe;
-    private readonly Process process;
+    private readonly Process? process;
+    private readonly SafeProcessHandle? scheduled;
     public Shortcut Key { get; }
+    internal bool IsScheduled => scheduled != null;
 
-    private ElevatedScreenshotHotKey(Shortcut key, NamedPipeServerStream pipe, Process process)
+    private ElevatedScreenshotHotKey(Shortcut key, NamedPipeServerStream pipe, Process? process, SafeProcessHandle? scheduled)
     {
         Key = key;
         this.pipe = pipe;
         this.process = process;
+        this.scheduled = scheduled;
     }
 
     internal static bool IsAdministrator()
     {
         using var identity = WindowsIdentity.GetCurrent();
         return new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);
-    }
-
-    internal static ScreenshotElevation GetElevationMode(bool autoStart)
-    {
-        if (IsAdministrator()) { return ScreenshotElevation.AlreadyAdministrator; }
-        if (!autoStart) { return ScreenshotElevation.RequestWindows; }
-
-        // 只有管理员的受限令牌适用 ConsentPromptBehaviorAdmin。标准用户仍交由 Windows 验证凭据。
-        const int TokenElevationType = 18, TokenElevationTypeLimited = 3;
-        using var identity = WindowsIdentity.GetCurrent(TokenAccessLevels.Query);
-        if (!GetTokenInformation(identity.AccessToken, TokenElevationType, out int type, sizeof(int), out _))
-        {
-            return ScreenshotElevation.ConfirmFirst;
-        }
-        if (type != TokenElevationTypeLimited) { return ScreenshotElevation.RequestWindows; }
-        try
-        {
-            // 只读系统策略。0 表示无提示提升，此时由墨影先征求本次启动的同意。
-            using var policy = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System");
-            return policy?.GetValue("ConsentPromptBehaviorAdmin") is 0
-                ? ScreenshotElevation.ConfirmFirst : ScreenshotElevation.RequestWindows;
-        }
-        catch (Exception ex) when (ex is UnauthorizedAccessException or System.Security.SecurityException or IOException)
-        {
-            // 无法确认 Windows 会提示时，不能默认用户同意静默提权。
-            return ScreenshotElevation.ConfirmFirst;
-        }
     }
 
     private static NamedPipeServerStream CreatePipe(string name)
@@ -70,10 +45,22 @@ internal sealed class ElevatedScreenshotHotKey : IDisposable
             PipeOptions.Asynchronous, 0, 0, security);
     }
 
-    internal static Task<ElevatedScreenshotHotKey> StartAsync(Shortcut key)
+    internal static Task<ElevatedScreenshotHotKey> StartAsync(Shortcut key, HotKeyRequest request)
     {
         string name = Guid.NewGuid().ToString("N");
-        return ConnectAsync(key, name, CreateStartInfo(key, name));
+        if (request == HotKeyRequest.Session)
+        {
+            return ConnectAsync(key, name, CreateStartInfo(key, name));
+        }
+        return Task.Run(async () =>
+        {
+            // 恢复路径永远不调用 runas，哪怕配置沿用自旧版本，或任务、签名已经失效。
+            if (request == HotKeyRequest.Authorize && HotKeyTask.Inspect() != HotKeyGrant.Ready)
+            {
+                HotKeyTask.Change(true);
+            }
+            return await ConnectAsync(key, name, null).ConfigureAwait(false);
+        });
     }
 
     internal static ProcessStartInfo CreateStartInfo(Shortcut key, string name)
@@ -88,29 +75,44 @@ internal sealed class ElevatedScreenshotHotKey : IDisposable
         };
     }
 
-    private static async Task<ElevatedScreenshotHotKey> ConnectAsync(Shortcut key, string name, ProcessStartInfo start)
+    private static async Task<ElevatedScreenshotHotKey> ConnectAsync(Shortcut key, string name, ProcessStartInfo? start)
     {
         var pipe = CreatePipe(name);
         Process? process = null;
+        SafeProcessHandle? scheduled = null;
         try
         {
             // 用户确认 UAC 前不计时、不释放原快捷键。取消或异常时主进程仍可响应普通窗口。
-            process = await Task.Run(() => Process.Start(start)).ConfigureAwait(false)
-                ?? throw new IOException("无法启动截图快捷键辅助进程。");
+            HotKeyTask? task = null;
+            if (start == null)
+            {
+                task = new HotKeyTask();
+                task.Run(name);
+            }
+            else
+            {
+                process = await Task.Run(() => Process.Start(start)).ConfigureAwait(false)
+                    ?? throw new IOException("无法启动截图快捷键辅助进程。");
+            }
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
             await pipe.WaitForConnectionAsync(timeout.Token).ConfigureAwait(false);
+            if (!GetNamedPipeClientProcessId(pipe.SafePipeHandle, out int pid) || (process != null && pid != process.Id))
+            {
+                throw new IOException("截图快捷键辅助进程身份不符。");
+            }
+            scheduled = task?.Verify(pid);
             var ready = new byte[1];
-            if (!GetNamedPipeClientProcessId(pipe.SafePipeHandle, out int pid) || pid != process.Id ||
-                await pipe.ReadAsync(ready, timeout.Token).ConfigureAwait(false) != 1 || ready[0] != (byte)Signal.Ready)
+            if (await pipe.ReadAsync(ready, timeout.Token).ConfigureAwait(false) != 1 || ready[0] != (byte)Signal.Ready)
             {
                 throw new IOException("截图快捷键辅助进程未就绪。");
             }
-            return new ElevatedScreenshotHotKey(key, pipe, process);
+            return new ElevatedScreenshotHotKey(key, pipe, process, scheduled);
         }
         catch
         {
             pipe.Dispose();
             process?.Dispose();
+            scheduled?.Dispose();
             throw;
         }
     }
@@ -118,7 +120,9 @@ internal sealed class ElevatedScreenshotHotKey : IDisposable
     internal void Register()
     {
         // 仅在普通注册释放后通知对端接手，等到 Windows 确认成功才勾选菜单。
-        pipe.WriteByte((byte)Signal.Register);
+        // 临时助手已从启动参数读取键值，计划任务只从认证过的管道接收一次固定长度的按键描述。
+        if (scheduled == null) { pipe.WriteByte((byte)Signal.Register); }
+        else { pipe.Write([(byte)Signal.Register, (byte)Key.Modifiers, (byte)Key.Key]); }
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
         var reply = new byte[sizeof(int)];
         pipe.ReadExactlyAsync(reply, timeout.Token).AsTask().GetAwaiter().GetResult();
@@ -144,10 +148,15 @@ internal sealed class ElevatedScreenshotHotKey : IDisposable
 
     public void Dispose()
     {
-        // 断开即撤销授权。等辅助进程释放 Windows 注册后，普通进程才可重新占用同一个键。
+        // 断开只结束本次助手。等 Windows 释放注册后，普通进程才可重新占用同一个键。
         pipe.Dispose();
-        process.WaitForExit(2000);
-        process.Dispose();
+        process?.WaitForExit(2000);
+        process?.Dispose();
+        if (scheduled != null)
+        {
+            WaitForSingleObject(scheduled, 2000);
+            scheduled.Dispose();
+        }
     }
 
     internal static int RunWorker(string[] args)
@@ -240,8 +249,7 @@ internal sealed class ElevatedScreenshotHotKey : IDisposable
         }
     }
 
-    [DllImport("advapi32.dll")] private static extern bool GetTokenInformation(SafeAccessTokenHandle token,
-        int informationClass, out int value, int size, out int returned);
+    [DllImport("kernel32.dll")] private static extern uint WaitForSingleObject(SafeProcessHandle process, int timeout);
     [DllImport("kernel32.dll")] private static extern bool GetNamedPipeClientProcessId(SafePipeHandle pipe, out int id);
     [DllImport("kernel32.dll")] private static extern bool GetNamedPipeServerProcessId(SafePipeHandle pipe, out int id);
     [DllImport("user32.dll")] private static extern bool AllowSetForegroundWindow(int processId);

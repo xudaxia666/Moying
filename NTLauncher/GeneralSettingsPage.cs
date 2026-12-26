@@ -13,6 +13,10 @@ internal sealed class GeneralSettingsPage : UserControl
     private readonly LauncherSwitch autoAdminShot = new("自动启用管理员窗口截图快捷键") { Name = "autoAdminShot" };
     private readonly LauncherSwitch searchEnabled = new("启用文件搜索") { Name = "searchEnabled" };
     private readonly Label adminShotHint = Caption("");
+    private readonly LauncherButton grantShot = new("立即授权"), revokeShot = new("撤销授权");
+    private HotKeyGrant grant;
+    private bool grantBusy, grantFailed, alreadyAdministrator;
+    internal event Action? AuthorizeRequested, RevokeRequested;
     private readonly LauncherSwitch enable = new("启用全局快捷键"), speaker = new("系统声音"), mic = new("麦克风"),
         pointer = new("录入光标"), clicks = new("突出鼠标点击"), auto = new("开机时在托盘启动"),
         trayShot = new("单击托盘直接截图"), tip = new("启动时提示"), captureEnabled = new("启用截图");
@@ -45,7 +49,7 @@ internal sealed class GeneralSettingsPage : UserControl
     public event Action? AboutRequested;
 
     // 只展开一组，保留其它分组的编辑控件及草稿。小屏时只滚动中间区域，操作栏始终固定。
-    private int BodyHeight => keysHeader.Expanded ? 120 + shortcuts.Length * 36 : recordHeader.Expanded ? 286 : trayHeader.Expanded ? 243 : 0;
+    private int BodyHeight => keysHeader.Expanded ? 132 + shortcuts.Length * 36 : recordHeader.Expanded ? 286 : trayHeader.Expanded ? 243 : 0;
     private int ContentHeight => FontSizePicker.LogicalHeight + 150 + BodyHeight;
     public int LogicalHeight => ContentHeight + 82;
 
@@ -57,7 +61,11 @@ internal sealed class GeneralSettingsPage : UserControl
         ResizeRedraw = true;
         shortcuts = [(Caption("截图"), shot), (Caption("录屏 / 停止"), record),
             (Caption("暂停 / 继续"), pause), (Caption("文件搜索"), search), (Caption("选区复制色值"), copyColor)];
-        keyboard.Controls.AddRange([enable, autoAdminShot, adminShotHint]);
+        keyboard.Controls.AddRange([enable, autoAdminShot, adminShotHint, grantShot, revokeShot]);
+        grantShot.Click += (_, _) => AuthorizeRequested?.Invoke();
+        revokeShot.Click += (_, _) => RevokeRequested?.Invoke();
+        autoAdminShot.CheckedChanged += (_, _) => UpdateAdminShotHint();
+        tips.SetToolTip(autoAdminShot, "开启并保存时，为当前 Windows 用户创建仅运行截图快捷键助手的计划任务。关闭开关只暂停自动启用。");
         adminShotHint.ForeColor = LauncherStyle.Muted;
         enable.CheckedChanged += (_, _) => UpdateAdminShotHint();
         captureEnabled.CheckedChanged += (_, _) => UpdateAdminShotHint();
@@ -134,6 +142,7 @@ internal sealed class GeneralSettingsPage : UserControl
                 var draft = Draft();
                 persist(original, draft, startup);
                 original = draft;
+                UpdateAdminShotHint();
                 editedKeys.Clear();
                 ShowStartup();
                 if (trayHeader.Expanded)
@@ -204,12 +213,13 @@ internal sealed class GeneralSettingsPage : UserControl
         {
             enable.SetBounds(0, P(3), w, P(39));
             autoAdminShot.SetBounds(0, P(42), w, P(38));
-            adminShotHint.SetBounds(0, P(80), w, P(22));
+            grantShot.Font = revokeShot.Font = fonts.Compact;
+            ArrangeGrant(w);
             int x = Math.Min(P(175), w - P(148));
             for (int i = 0; i < shortcuts.Length; i++)
             {
                 var (label, editor) = shortcuts[i];
-                int y = P(106 + i * 36);
+                int y = P(118 + i * 36);
                 label.SetBounds(0, y, x, P(34));
                 editor.SetBounds(x, y, w - x, P(34));
             }
@@ -313,6 +323,34 @@ internal sealed class GeneralSettingsPage : UserControl
         feedback.Text = "";
         Expand(keysHeader);
     }
+    internal void ShowGrant(HotKeyGrant value, bool busy, bool failed, bool administrator)
+    {
+        grant = value;
+        grantBusy = busy;
+        grantFailed = failed;
+        alreadyAdministrator = administrator;
+        UpdateAdminShotHint();
+    }
+
+    private bool ShowRevoke => grant is HotKeyGrant.Ready or HotKeyGrant.Repair;
+    private bool ShowAuthorize => original.AutoElevateScreenshotHotKey && autoAdminShot.Checked &&
+        !alreadyAdministrator && (grant != HotKeyGrant.Ready || grantFailed);
+
+    private void ArrangeGrant(int width)
+    {
+        int P(int value) => LogicalToDeviceUnits(value);
+        int right = width;
+        foreach (var (button, show) in new[] { (revokeShot, ShowRevoke), (grantShot, ShowAuthorize) })
+        {
+            button.Visible = show;
+            if (!show) { continue; }
+            right -= P(88);
+            button.SetBounds(right, P(81), P(88), P(31));
+            right -= P(6);
+        }
+        adminShotHint.SetBounds(0, P(80), Math.Max(1, right), P(33));
+    }
+
     private void UpdateAdminShotHint()
     {
         // 暂停全局快捷键或清空截图键时保留偏好，只有实际注册成功的截图键才会请求授权。
@@ -320,7 +358,16 @@ internal sealed class GeneralSettingsPage : UserControl
             !captureEnabled.Checked ? "请先在「启动与托盘」中启用截图。" :
             string.IsNullOrWhiteSpace(shot.Text) ? "请先设置截图快捷键。" : "";
         autoAdminShot.Enabled = reason.Length == 0;
-        adminShotHint.Text = reason.Length > 0 ? reason : "若 Windows 允许无提示提升，开机时墨影会先询问。";
+        grantShot.AccessibleName = grantShot.Text = grant == HotKeyGrant.Ready ? "重试启用" : grant == HotKeyGrant.Repair ? "重新授权" : "立即授权";
+        grantShot.Enabled = !grantBusy && autoAdminShot.Enabled && shot.Text == original.ScreenshotKey;
+        revokeShot.Enabled = !grantBusy;
+        adminShotHint.Text = grantBusy ? "正在处理授权…" :
+            reason.Length > 0 ? reason :
+            alreadyAdministrator ? "当前已以管理员身份运行。" :
+            ShowAuthorize ? (grantFailed ? "未启用，普通截图可用。" : "等待授权，普通截图可用。") :
+            grant == HotKeyGrant.Ready ? (autoAdminShot.Checked ? "已授权，启动时自动启用。" : "已保留授权，自动启用已关闭。") :
+            "首次开启并保存需授权，以后启动不再询问。";
+        ArrangeGrant(keyboard.Width);
         autoAdminShot.AccessibleDescription = adminShotHint.Text;
         tips.SetToolTip(adminShotHint, adminShotHint.Text);
     }

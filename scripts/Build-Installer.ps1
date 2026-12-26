@@ -3,6 +3,7 @@ param(
     [string]$MakeNsis,
     [string]$VcRedistDirectory,
     [string]$RuntimeVersion = '10.0.16',
+    [switch]$InitializeHotKeyKey,
     [string]$OutputDirectory = (Join-Path $PSScriptRoot '..\artifacts')
 )
 
@@ -36,6 +37,43 @@ foreach ($name in $runtimeFiles) {
         throw "Microsoft x64 运行库签名验证失败 $name"
     }
 }
+# 首次打包显式建立墨影独立发布身份。后续构建找不到原密钥时不得自动换签。
+function Write-HotKeySignature([string]$Directory) {
+    $name = 'Moying.HotKey.Release.v1'
+    $provider = [Security.Cryptography.CngProvider]::MicrosoftSoftwareKeyStorageProvider
+    $key = $signer = $null
+    try {
+        if ([Security.Cryptography.CngKey]::Exists($name, $provider)) {
+            $key = [Security.Cryptography.CngKey]::Open($name, $provider)
+        } elseif ($InitializeHotKeyKey) {
+            $options = [Security.Cryptography.CngKeyCreationParameters]::new()
+            $options.Provider = $provider
+            $options.KeyUsage = [Security.Cryptography.CngKeyUsages]::Signing
+            $options.ExportPolicy = [Security.Cryptography.CngExportPolicies]::None
+            $key = [Security.Cryptography.CngKey]::Create([Security.Cryptography.CngAlgorithm]::ECDsaP256, $name, $options)
+        } else {
+            throw '未找到墨影发布密钥。请使用原发布用户，首次建立发布身份时指定 -InitializeHotKeyKey。'
+        }
+        if ($key.IsMachineKey -or $key.IsEphemeral -or $key.KeySize -ne 256 -or
+            $key.AlgorithmGroup -ne [Security.Cryptography.CngAlgorithmGroup]::ECDsa -or
+            $key.KeyUsage -ne [Security.Cryptography.CngKeyUsages]::Signing -or
+            $key.ExportPolicy -ne [Security.Cryptography.CngExportPolicies]::None) { throw '墨影发布密钥类型或权限不符' }
+        $signer = [Security.Cryptography.ECDsaCng]::new($key)
+        $public = $key.Export([Security.Cryptography.CngKeyBlobFormat]::EccPublicBlob)
+        $pair = [Convert]::FromHexString((Get-FileHash (Join-Path $Directory 'Moying.exe')).Hash +
+            (Get-FileHash (Join-Path $Directory 'Moying.dll')).Hash)
+        $algorithm = [Security.Cryptography.HashAlgorithmName]::SHA256
+        $signature = $signer.SignData($pair, $algorithm, [Security.Cryptography.DSASignatureFormat]::IeeeP1363FixedFieldConcatenation)
+        if ($public.Length -ne 72 -or $signature.Length -ne 64 -or !$signer.VerifyData($pair, $signature, $algorithm)) {
+            throw '墨影热键发布签名校验失败'
+        }
+        [IO.File]::WriteAllBytes((Join-Path $Directory 'Moying.sig'), [byte[]]($public + $signature))
+    } finally {
+        if ($signer) { $signer.Dispose() }
+        if ($key) { $key.Dispose() }
+    }
+}
+
 $output = (New-Item -Path $OutputDirectory -ItemType Directory -Force).FullName
 $filename = "Moying-$version-win-x64-Setup.exe"
 $portableName = "Moying-$version-win-x64-Portable.zip"
@@ -106,6 +144,7 @@ try {
     }
 
     Copy-Item -LiteralPath $serviceSetup -Destination $payload
+    Write-HotKeySignature $payload
 
     # 卸载只按本次发布的相对路径逐个删除文件。普通 RMDir 遇到用户文件会保留目录。
     $deleteList = Join-Path $work 'uninstall.nsh'

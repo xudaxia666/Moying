@@ -175,7 +175,7 @@ Preserve=hello
     $enable = Get-LauncherField $settings 'enable'
     $adminHint = Get-LauncherField $settings 'adminShotHint'
     $enable.Checked = $true
-    Assert-LauncherUI ($autoAdmin.Enabled -and $adminHint.Text.Contains('Windows') -and $autoAdmin.Top -ge $enable.Bottom -and
+    Assert-LauncherUI ($autoAdmin.Enabled -and $adminHint.Text.Contains('授权') -and $autoAdmin.Top -ge $enable.Bottom -and
         $adminHint.Top -ge $autoAdmin.Bottom -and $shot.Top -ge $adminHint.Bottom) '启用全局快捷键后显示授权说明，不遮挡截图键'
     $autoAdmin.Checked = $true
     $small.PerformClick()

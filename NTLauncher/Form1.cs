@@ -19,13 +19,12 @@ internal sealed partial class Form1 : Form
     {
         ToolTipText = "只切换本次运行的授权。自动启用请在「通用设置 → 快捷键」中保存。"
     };
-    private readonly Func<Shortcut, Task<ElevatedScreenshotHotKey>> startAdminShot = ElevatedScreenshotHotKey.StartAsync;
-    private readonly ScreenshotElevation elevation;
-    private readonly Func<Shortcut, bool> confirmAdminShot = key => MessageBox.Show(
-        $"是否允许墨影以管理员权限启动截图快捷键助手（{key}）？\n\nWindows 可能不会再次提示。选择“否”仍可在普通窗口截图。",
-        AppIdentity.Caption("启动确认"), MessageBoxButtons.YesNo, MessageBoxIcon.Question,
-        MessageBoxDefaultButton.Button2) == DialogResult.Yes;
-    private bool requestingAdminShot;
+    private readonly Func<Shortcut, HotKeyRequest, Task<ElevatedScreenshotHotKey>> startAdminShot = ElevatedScreenshotHotKey.StartAsync;
+    private readonly bool alreadyAdministrator = ElevatedScreenshotHotKey.IsAdministrator();
+    private bool requestingAdminShot, revokingAdminShot, grantFailed;
+    private HotKeyRequest requestedMode;
+    private HotKeyGrant grant = HotKeyGrant.Missing;
+    private int grantVersion;
     private Shortcut requestedAdminKey;
     private readonly LauncherHeader header;
     private readonly Panel home = new() { AccessibleName = "快捷操作" };
@@ -53,7 +52,6 @@ internal sealed partial class Form1 : Form
         searchSession = session;
         prefs = settingsFile.Read();
         startInTray = silent;
-        elevation = ElevatedScreenshotHotKey.GetElevationMode(startInTray && prefs.AutoElevateScreenshotHotKey);
         Text = AppIdentity.Title;
         AccessibleName = Text;
         Font = menu.Font = UiFonts.For(prefs.UiFontSize).Body;
@@ -69,6 +67,11 @@ internal sealed partial class Form1 : Form
         header = new LauncherHeader(() => ShowPage(currentPage == LauncherPage.About)) { TabIndex = 2 };
         settings = new GeneralSettingsPage(Apply, () => ShowPage(false)) { Visible = false };
         settings.CheckAvailability = key => shortcuts?.CheckAvailability(key);
+        settings.AuthorizeRequested += () =>
+        {
+            if (prefs.AutoElevateScreenshotHotKey) { SetAdminShot(true, HotKeyRequest.Authorize); }
+        };
+        settings.RevokeRequested += RevokeGrant;
         about = new AboutPage(header.Logo) { Visible = false };
         settings.AboutRequested += () => LayoutPage(LauncherPage.About);
         settings.SectionChanged += () =>
@@ -114,7 +117,8 @@ internal sealed partial class Form1 : Form
         menu.Items.Add(traySearch);
         menu.Items.Add("打开" + AppIdentity.Name, null, (_, _) => ShowPage(false));
         menu.Items.Add("通用设置…", null, (_, _) => ShowPage(true));
-        trayAdminShot.Click += (_, _) => SetAdminShot(shortcuts?.Elevated == null);
+        trayAdminShot.Click += (_, _) => SetAdminShot(shortcuts?.Elevated == null,
+            grant == HotKeyGrant.Ready ? HotKeyRequest.Restore : HotKeyRequest.Session);
         menu.Items.Add(trayAdminShot);
         menu.Items.Add("打开录屏目录", null, (_, _) => OpenFolder());
         menu.Items.Add(new ToolStripSeparator());
@@ -161,18 +165,10 @@ internal sealed partial class Form1 : Form
         {
             tray.ShowBalloonTip(1800, AppIdentity.Title, hotkeyError.Length == 0 ? "已在系统托盘就绪" : hotkeyError, hotkeyError.Length == 0 ? ToolTipIcon.Info : ToolTipIcon.Warning);
         }
-        // 普通快捷键和托盘就绪后再申请权限，拒绝授权不影响主程序启动。
+        // 手动启动和开机启动都只尝试恢复。旧配置只代表偏好，绝不代表同意创建计划任务。
         if (prefs.AutoElevateScreenshotHotKey && shortcuts is { ScreenshotKey.Empty: false, Elevated: null })
         {
-            // 仅托盘自动启动且系统可能无提示提升时先询问。拒绝不改配置，也不释放已经注册的普通键。
-            var key = shortcuts.ScreenshotKey;
-            if (elevation == ScreenshotElevation.ConfirmFirst && !confirmAdminShot(key))
-            {
-                return;
-            }
-            // 确认框会运行嵌套消息循环，不能把刚才的同意用于已变更的快捷键。
-            if (shortcuts.ScreenshotKey != key || !prefs.AutoElevateScreenshotHotKey) { return; }
-            SetAdminShot(true);
+            SetAdminShot(true, HotKeyRequest.Restore);
         }
     }
 
@@ -206,6 +202,7 @@ internal sealed partial class Form1 : Form
         if (general && (currentPage == LauncherPage.Home || !Visible))
         {
             settings.LoadSettings(prefs);
+            RefreshGrant();
         }
         if (general && toolbar is { Busy: false, Visible: true })
         {
@@ -319,9 +316,10 @@ internal sealed partial class Form1 : Form
         trayShot.ShortcutKeyDisplayString = shortcuts?.Active(CaptureAction.Screenshot) == true ? prefs.ScreenshotKey : "";
         bool activeShot = shortcuts?.Active(CaptureAction.Screenshot) == true;
         // 主程序本身已提升时，原注册已经适用于管理员窗口，无需再启动同权限的助手。
-        bool alreadyAdmin = elevation == ScreenshotElevation.AlreadyAdministrator;
+        bool alreadyAdmin = alreadyAdministrator;
         trayAdminShot.Checked = shortcuts?.Elevated != null || (alreadyAdmin && activeShot);
-        trayAdminShot.Enabled = !alreadyAdmin && !requestingAdminShot && activeShot;
+        trayAdminShot.Enabled = !alreadyAdmin && !requestingAdminShot && !revokingAdminShot && activeShot;
+        settings.ShowGrant(grant, requestingAdminShot || revokingAdminShot, grantFailed, alreadyAdmin);
         trayRecord.ShortcutKeyDisplayString = shortcuts?.Active(CaptureAction.Record) == true ? prefs.RecordKey : "";
         trayPause.ShortcutKeyDisplayString = shortcuts?.Active(CaptureAction.Pause) == true ? prefs.PauseKey : "";
         traySearch.ShortcutKeyDisplayString = shortcuts?.Active(CaptureAction.Search) == true ? prefs.SearchKey : "";
@@ -388,7 +386,9 @@ internal sealed partial class Form1 : Form
         // 仅在设置保存成功且偏好或实际截图键变化时更新授权。保存字号、截图参数等不重复弹窗。
         if (startup != null && (autoChanged || (next.AutoElevateScreenshotHotKey && previousShot != shortcuts?.ScreenshotKey)))
         {
-            SetAdminShot(next.AutoElevateScreenshotHotKey);
+            // 改键和恢复全局快捷键不重新申请管理员权限，必须主动开启并成功保存才可发起首次授权。
+            SetAdminShot(next.AutoElevateScreenshotHotKey, autoChanged && edited.AutoElevateScreenshotHotKey &&
+                !before.AutoElevateScreenshotHotKey ? HotKeyRequest.Authorize : HotKeyRequest.Restore);
         }
     }
     private void TakeScreenshot() => OpenWorkspace(CaptureMode.Screenshot);
@@ -564,40 +564,94 @@ internal sealed partial class Form1 : Form
                 break;
         }
     }
-    private void SetAdminShot(bool enable)
+    private async void RefreshGrant()
     {
-        if (shortcuts == null || exiting || elevation == ScreenshotElevation.AlreadyAdministrator)
+        int version = ++grantVersion;
+        var state = await Task.Run(HotKeyTask.Inspect).ConfigureAwait(false);
+        // 托盘入口没有稳定的同步上下文。异步查询不能在后台线程更新提示，也不能覆盖新一轮授权。
+        try
         {
-            return;
+            BeginInvoke(new Action(() =>
+            {
+                if (exiting || version != grantVersion || requestingAdminShot || revokingAdminShot) { return; }
+                grant = state;
+                settings.ShowGrant(grant, false, grantFailed, alreadyAdministrator);
+            }));
         }
-        // 设置页和托盘共用一个授权请求。等待期间取消或改键，只按最后一次选择接手。
+        catch (InvalidOperationException) { } // 窗口已经退出。
+    }
+
+    private async void RevokeGrant()
+    {
+        if (exiting || requestingAdminShot || revokingAdminShot || shortcuts == null) { return; }
+        if (MessageBox.Show(this, "将停止当前助手，删除此 Windows 用户的截图快捷键任务和助手副本。普通截图仍可用。确定撤销授权吗？",
+            AppIdentity.Caption("撤销授权"), MessageBoxButtons.YesNo, MessageBoxIcon.Question,
+            MessageBoxDefaultButton.Button2) != DialogResult.Yes) { return; }
+        revokingAdminShot = true;
+        requestedAdminKey = default;
+        RefreshHome();
+        bool wasActive = shortcuts.Elevated?.IsScheduled == true;
+        Exception? failure = null;
+        try
+        {
+            if (wasActive) { shortcuts.DisableElevated(); }
+            await Task.Run(() => HotKeyTask.Change(false)).ConfigureAwait(false);
+        }
+        catch (Exception ex) { failure = ex; }
+        try { BeginInvoke(new Action(() => CompleteRevocation(wasActive, failure))); }
+        catch (InvalidOperationException) { }
+    }
+
+    private void CompleteRevocation(bool wasActive, Exception? failure)
+    {
+        revokingAdminShot = false;
+        if (exiting || shortcuts == null) { return; }
+        if (failure == null)
+        {
+            grant = HotKeyGrant.Missing;
+            grantFailed = false;
+        }
+        else
+        {
+            ShowAdminShotError(failure is System.ComponentModel.Win32Exception { NativeErrorCode: 1223 }
+                ? "已取消撤销，仍保留原授权。" : failure.Message);
+            if (wasActive && prefs.AutoElevateScreenshotHotKey) { SetAdminShot(true, HotKeyRequest.Restore); }
+        }
+        RefreshHome();
+        RefreshGrant();
+    }
+
+    private void SetAdminShot(bool enable, HotKeyRequest mode)
+    {
+        if (shortcuts == null || exiting || alreadyAdministrator) { return; }
+        // 设置页和托盘共用一个请求。用户在等待期间改键、关闭，只按最后一次选择接手。
         requestedAdminKey = enable ? shortcuts.ScreenshotKey : default;
-        if (requestingAdminShot || requestedAdminKey == (shortcuts.Elevated?.Key ?? default))
-        {
-            return;
-        }
-        if (requestedAdminKey.Empty)
+        requestedMode = mode;
+        if (requestingAdminShot || revokingAdminShot) { return; }
+        if (requestedAdminKey.Empty || (mode == HotKeyRequest.Authorize && shortcuts.Elevated?.IsScheduled == false))
         {
             try { shortcuts.DisableElevated(); }
             catch (InvalidOperationException ex) { ShowAdminShotError(ex.Message); }
             RefreshHome();
-            return;
         }
+        if (requestedAdminKey.Empty || requestedAdminKey == shortcuts.Elevated?.Key) { return; }
         requestingAdminShot = true;
-        trayAdminShot.Enabled = false;
-        _ = RequestAdminShotAsync(requestedAdminKey);
+        grantVersion++;
+        RefreshHome();
+        _ = RequestAdminShotAsync(requestedAdminKey, mode);
     }
-    private async Task RequestAdminShotAsync(Shortcut key)
+
+    private async Task RequestAdminShotAsync(Shortcut key, HotKeyRequest mode)
     {
         ElevatedScreenshotHotKey? worker = null;
         Exception? failure = null;
-        try { worker = await startAdminShot(key).ConfigureAwait(false); }
+        try { worker = await startAdminShot(key, mode).ConfigureAwait(false); }
         catch (Exception ex) { failure = ex; }
         // 启动和托盘入口的同步上下文可能不同，注册与控件变更统一交还窗口线程。
-        try { BeginInvoke(new Action(() => CompleteAdminShotRequest(key, worker, failure))); }
+        try { BeginInvoke(new Action(() => CompleteAdminShotRequest(key, mode, worker, failure))); }
         catch (InvalidOperationException) { worker?.Dispose(); }
     }
-    private void CompleteAdminShotRequest(Shortcut key, ElevatedScreenshotHotKey? worker, Exception? failure)
+    private void CompleteAdminShotRequest(Shortcut key, HotKeyRequest mode, ElevatedScreenshotHotKey? worker, Exception? failure)
     {
         requestingAdminShot = false;
         if (exiting || shortcuts == null || requestedAdminKey != key || shortcuts.ScreenshotKey != key)
@@ -608,7 +662,7 @@ internal sealed partial class Form1 : Form
                 RefreshHome();
                 if (!requestedAdminKey.Empty && requestedAdminKey == shortcuts?.ScreenshotKey)
                 {
-                    SetAdminShot(true);
+                    SetAdminShot(true, requestedMode);
                 }
             }
             return;
@@ -617,7 +671,13 @@ internal sealed partial class Form1 : Form
         {
             if (worker == null)
             {
-                // 取消只影响本次运行，保留已保存的启动偏好，托盘允许手动重试。
+                // 恢复失败只更新设置状态。开机不弹窗、不通知、不转为临时提权。
+                if (mode != HotKeyRequest.Session)
+                {
+                    grantFailed = true;
+                    RefreshGrant();
+                }
+                if (mode == HotKeyRequest.Restore) { return; }
                 ShowAdminShotError(failure switch
                 {
                     System.ComponentModel.Win32Exception { NativeErrorCode: 1223 } => "已取消授权，仍可在普通窗口使用截图快捷键。",
@@ -628,11 +688,23 @@ internal sealed partial class Form1 : Form
             }
             shortcuts.EnableElevated(worker);
             _ = ListenForAdminShotAsync(worker);
-            tray.ShowBalloonTip(1800, AppIdentity.Name, $"本次运行可在管理员窗口按 {key} 截图。", ToolTipIcon.Info);
+            if (mode != HotKeyRequest.Session)
+            {
+                grant = HotKeyGrant.Ready;
+                grantFailed = false;
+            }
+            if (mode != HotKeyRequest.Restore)
+            {
+                tray.ShowBalloonTip(1800, AppIdentity.Name, $"本次运行可在管理员窗口按 {key} 截图。", ToolTipIcon.Info);
+            }
         }
         catch (Exception ex)
         {
-            ShowAdminShotError(ex is OperationCanceledException ? "等待截图快捷键辅助进程超时。" : ex.Message);
+            grantFailed = mode != HotKeyRequest.Session;
+            if (mode != HotKeyRequest.Restore || !shortcuts.Active(CaptureAction.Screenshot))
+            {
+                ShowAdminShotError(ex is OperationCanceledException ? "等待截图快捷键辅助进程超时。" : ex.Message);
+            }
         }
         finally { RefreshHome(); }
     }
@@ -666,6 +738,7 @@ internal sealed partial class Form1 : Form
         try
         {
             shortcuts.DisableElevated();
+            grantFailed = worker.IsScheduled;
             ShowAdminShotError("辅助进程已退出，已恢复普通窗口截图快捷键。");
         }
         catch (InvalidOperationException ex) { ShowAdminShotError(ex.Message); }

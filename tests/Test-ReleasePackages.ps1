@@ -31,7 +31,7 @@ try {
         throw 'ZIP 顶层应只有 Moying 文件夹'
     }
     $extra = @('免安装版说明.txt','msvcp140.dll','concrt140.dll','vcruntime140.dll','vcruntime140_1.dll')
-    $required = @('Moying.exe','Moying.dll','Moying.IndexSetup.exe','moying_search.dll','config.ini','coreclr.dll',
+    $required = @('Moying.exe','Moying.dll','Moying.sig','licenses\Moying-HotKey.txt','Moying.IndexSetup.exe','moying_search.dll','config.ini','coreclr.dll',
         'System.Windows.Forms.dll','ScreenRecorderLib.dll','bergamot.dll','licenses\Moying-Search.txt','THIRD-PARTY-NOTICES.md')
     foreach ($name in ($required + $extra)) {
         if (!(Test-Path -LiteralPath (Join-Path $app $name) -PathType Leaf)) { throw "免安装版缺少 $name" }
@@ -65,6 +65,21 @@ try {
         throw '快速索引组件摘要不匹配'
     }
     if ($assembly.GetName().Version.ToString(3) -ne $version) { throw '主程序版本不符' }
+    $oldBase = [AppContext]::BaseDirectory
+    try {
+        [AppContext]::SetData('APP_CONTEXT_BASE_DIRECTORY', $app + '\')
+        $expected = $assembly.GetType('NTLauncher.HotKeyTask').GetMethod('ExpectedImage',[Reflection.BindingFlags]'NonPublic,Static')
+        $image = $expected.Invoke($null,@())
+        if ($image.Length -lt 90 -or $image[-89] -ne 2) { throw '安装包未包含已签名的热键助手' }
+        # 只改本次临时解压的副本，确认替换签名不能复用既有授权。
+        $proof = Join-Path $app 'Moying.sig'
+        $bytes = [IO.File]::ReadAllBytes($proof)
+        $bytes[-1] = $bytes[-1] -bxor 1
+        [IO.File]::WriteAllBytes($proof,$bytes)
+        $rejected = $false
+        try { [void]$expected.Invoke($null,@()) } catch { $rejected = $_.Exception.GetBaseException() -is [IO.InvalidDataException] }
+        if (!$rejected) { throw '未拒绝损坏的热键发布签名' }
+    } finally { [AppContext]::SetData('APP_CONTEXT_BASE_DIRECTORY',$oldBase) }
     Write-Output "PASS $version ZIP $($files.Count) files, $($files.Count - $extra.Count) shared files identical"
     Get-FileHash -LiteralPath $setup,$zip,$dll,(Join-Path $app 'moying_search.dll') | Format-List Path,Hash
 }

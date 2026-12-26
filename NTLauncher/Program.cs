@@ -7,6 +7,12 @@ internal static class Program
     [STAThread]
     private static void Main(string[] args)
     {
+        // 仅显式授权和撤销时由现有实例启动；参数不合法也不能落入普通托盘入口。
+        if (args is [HotKeyTask.Argument, ..])
+        {
+            Environment.ExitCode = HotKeyTask.Manage(args);
+            return;
+        }
         // 只有托盘主动请求的热键进程走独立入口。即使参数无效也不能启动第二个主窗口。
         if (args is [ElevatedScreenshotHotKey.Argument, ..])
         {

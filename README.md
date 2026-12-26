@@ -18,7 +18,7 @@
 - **安装版** 支持开始菜单入口和卸载。安装程序会检查 [Microsoft Visual C++ x64 运行库](https://aka.ms/vs/17/release/vc_redist.x64.exe)。升级前从托盘退出旧版，安装到原目录，原有配置和离线模型将保留。
 - **免安装版** 随附应用本地的 x64 VC++ 运行库。完整解压 ZIP 到当前用户可写的位置，运行 `Moying\Moying.exe`。更新前先退出，解压到空目录，按需迁移旧目录的 `config.ini` 和 `TranslationModels`，避免覆盖个人设置。索引仍存放在当前用户的本地应用数据目录。
 
-发布包未签名。请核对发布页中对应的 `.sha256` 文件，例如在 PowerShell 运行 `Get-FileHash .\Moying-1.2.1-win-x64-Portable.zip -Algorithm SHA256`。
+安装包未使用 Windows Authenticode 签名。请核对发布页中对应的 `.sha256` 文件，例如在 PowerShell 运行 `Get-FileHash .\Moying-1.2.1-win-x64-Portable.zip -Algorithm SHA256`。
 
 双击 `Moying.exe` 或单击托盘图标打开墨影。同一 Windows 用户在同一登录会话中共享一个托盘实例。再次双击其他目录里的墨影会调出已运行的实例，重复以 `--tray` 启动会静默退出。通用设置中可以选择让托盘单击直接截图。
 
@@ -78,16 +78,14 @@ Windows x64 版使用 Rust 保存和查询索引，.NET 继续处理用户授权
 
 如果切到以管理员身份运行的 PowerShell 等窗口后按 F1 等截图键没有反应，可以按需开启以下选项。请先启用截图和全局快捷键，并设置可用的截图键。
 
-- **每次启动自动申请**　进入「通用设置 → 快捷键」，打开「自动启用管理员窗口截图快捷键」并保存。开启时和以后每次启动时，墨影会先注册普通截图键，注册成功后再按需申请授权。新安装默认关闭。
-- **仅本次使用**　右键单击系统托盘中的墨影，选择「管理员窗口截图快捷键」。勾选表示本次已开启，再次点击即可关闭，已保存的启动偏好保持不变。
+- **首次授权**　从 1.2.2 起，在「通用设置 → 快捷键」打开「自动启用管理员窗口截图快捷键」并保存，按 Windows 提示确认一次。新安装默认关闭。旧版已开启该选项的用户，在同一处点「立即授权」即可，不需要反复切换开关。
+- **日常使用**　手动打开或开机在托盘启动时，墨影先注册普通截图键，再自动恢复助手。改键后沿用有效授权。退出墨影、停用截图或暂停快捷键时，助手随之退出。自动授权不会改变开机启动开关。
+- **仅本次使用**　右键单击托盘中的墨影，选择「管理员窗口截图快捷键」。勾选表示本次已开启，再次点击即可恢复普通截图键。没有长期授权时，临时开启会向 Windows 单独申请权限。已用管理员身份运行的主程序直接使用原有热键。
+- **暂停和撤销**　关闭自动启用并保存可暂停自动恢复，保留本机授权。点击「撤销授权」并确认会移除当前 Windows 用户共用的任务和受保护的助手副本，保留普通截图和原有配置。卸载最后一个副本前建议先撤销。
 
-开机启动时，墨影主窗口保持隐藏。只有截图快捷键助手需要管理员权限，墨影通过 Windows 的 `runas` 直接启动它，不经过命令行解释器。
+计划任务 `Moying.HotKey.<用户 SID>` 使用当前用户的交互式会话，只按需运行受保护的 `%ProgramFiles%\Moying.HotKey.<用户 SID>\HotKey.exe`。没有独立的开机触发器，不保存密码。助手只接管一个截图键，检查用户、会话、管道对端和主程序身份。截图、录屏和翻译仍由主程序处理。此功能不适用于 Windows 安全桌面上的授权提示。
 
-- 如果 [Windows 授权策略](https://learn.microsoft.com/zh-cn/windows/security/application-security/application-control/user-account-control/settings-and-configuration)要求确认或输入凭据，按系统 UAC 提示操作。
-- 如果管理员可以无提示提升，墨影会先显示「墨影 · 启动确认」。选择「是」才向 Windows 申请权限。选择「否」只跳过本次授权，不改变下次开机的偏好。
-- 如果墨影已在管理员权限下运行，可直接使用已注册的截图键。此时托盘中的「管理员窗口截图快捷键」显示为已勾选，无法单独关闭。
-
-截图、录屏和翻译仍由原进程处理。取消授权后仍可在普通窗口使用快捷键，也可从托盘重试。开启自动申请后，更换截图键并保存会重新申请授权。禁用截图或退出墨影会结束辅助进程。此功能不适用于 Windows 安全桌面上的授权提示。
+取消授权、任务不可用、助手或发布密钥变更时，普通截图键继续可用，启动时不会弹出提权申请。需要时在「通用设置 → 快捷键」中主动授权或重试。若需切换管理员账户或系统策略禁止注册任务，可使用托盘中的临时功能。
 
 ### 截图和标注
 
@@ -157,7 +155,7 @@ Windows x64 版使用 Rust 保存和查询索引，.NET 继续处理用户授权
 
 ## 构建
 
-在 Windows x64 上使用支持 .NET 8 的 .NET SDK、Rust stable x86_64-pc-windows-msvc 和 MSVC C++ 生成工具。构建会按 SearchEngine/Cargo.lock 生成 Rust 搜索库。以下命令生成依赖 Windows 桌面运行时的版本。建议将发布结果放入空目录，再按需复制原来的配置与离线语言包。
+在 Windows x64 上使用支持 .NET 8 的 .NET SDK、Rust stable x86_64-pc-windows-msvc 和 MSVC C++ 生成工具。构建会按 `SearchEngine/Cargo.lock` 和 `HotKeyHelper/Cargo.lock` 生成原生搜索库和独立截图快捷键助手。以下命令生成依赖 Windows 桌面运行时的开发版。建议将发布结果放入空目录，再按需复制原来的配置与离线语言包。
 
 ~~~powershell
 dotnet build .\NTLauncher\NTLauncher.csproj -c Release -p:Platform=x64 -r win-x64 --no-self-contained
@@ -184,13 +182,19 @@ pwsh -File .\tests\Test-StartupSettings.ps1
 pwsh -File .\scripts\Build-Installer.ps1
 ~~~
 
+首次打包时在上述命令后添加 `-InitializeHotKeyKey`，为当前 Windows 用户建立墨影专用的不可导出 CNG 签名密钥。后续发布请使用同一用户和密钥。`Moying.sig` 仅供独立助手验证主程序和内嵌的助手资源，不会安装系统证书。只更新主程序且助手与发布密钥不变时可复用授权。未签名开发版只认可授权时的主程序和程序集。
+
+~~~powershell
+pwsh -File .\tests\Test-ReleasePackages.ps1
+~~~
+
 在 Windows 桌面环境使用运行时不低于目标程序的 PowerShell 执行界面回归。下例使用 PowerShell 7.6 以上，测试会暂时进入截图和录屏选区，验证取消操作和贴图位置。测试不会保存或复制截图。只验证设置时可省略 `-CheckCapture`。
 
 ~~~powershell
 pwsh -NoProfile -STA -File .\tests\Test-LauncherUI.ps1 -ProgramDirectory .\NTLauncher\bin\x64\Release\net10.0-windows\win-x64 -CheckCapture
 ~~~
 
-截图快捷键回归使用两个普通权限进程临时注册 F20–F23，模拟开机确认、取消 UAC 和已有管理员权限，检查热键交接、断线恢复、改键和退出。加上 `-CheckCapture` 会在测试窗口发送 F23 并取消选区。此测试不弹出管理员授权提示，跨权限场景需另行在管理员窗口实测。
+截图快捷键回归使用两个普通权限进程临时注册 F20–F23，模拟无授权启动、主动授权、取消、静默恢复和已有管理员权限，检查热键交接、断线恢复、改键和退出。加上 `-CheckCapture` 会在测试窗口发送 F23 并取消选区。此测试不创建真实任务或弹出管理员授权提示，跨权限场景需另行实测。
 
 ~~~powershell
 pwsh -NoProfile -STA -File .\tests\Test-ScreenshotHotKey.ps1 -ProgramDirectory .\NTLauncher\bin\x64\Release\net10.0-windows\win-x64 -CheckCapture

@@ -188,51 +188,53 @@ PauseHotKey=F21
     # 通过真实保存和启动入口验证授权次数。注入的普通权限辅助进程只使用测试按键。
     [Threading.SynchronizationContext]::SetSynchronizationContext([Windows.Forms.WindowsFormsSynchronizationContext]::new())
     $startField = $formType.GetField('startAdminShot', $instance)
-    $modeField = $formType.GetField('elevation', $instance)
-    $confirmField = $formType.GetField('confirmAdminShot', $instance)
-    # 模拟不同登录令牌和提示策略，不修改系统策略，也不代替用户接受 UAC。
+    $adminField = $formType.GetField('alreadyAdministrator', $instance)
     $events = [Collections.Generic.List[string]]::new()
-    $decline = [System.Management.Automation.LanguagePrimitives]::ConvertTo({
-        param($key)
-        $events.Add("confirm-$key")
-        return $false
-    }, $confirmField.FieldType)
-    # 助手是内部类型，预先构造准确的 Windows 取消错误，避免把脚本异常当成用户取消。
+    # 以 Windows 取消错误模拟缺失授权，断言恢复不会回退到安装或临时提权。
     $fromError = [Threading.Tasks.Task].GetMethod('FromException', 1, [type[]]@([Exception])).MakeGenericMethod($workerType)
     $canceled = $fromError.Invoke($null, @([ComponentModel.Win32Exception]::new(1223)))
     $cancelUac = [System.Management.Automation.LanguagePrimitives]::ConvertTo({
-        param($key)
-        $events.Add("runas-$key")
+        param($key, $mode)
+        $events.Add("$mode-$key")
         return $canceled
     }, $startField.FieldType)
     foreach ($case in @(
-        @{ Mode='ConfirmFirst'; Expected='confirm-F23'; Name='拒绝墨影确认后不发起提权' }
-        @{ Mode='RequestWindows'; Expected='runas-F23'; Name='系统提示策略只请求一次 UAC，取消后保留普通截图键' }
-        @{ Mode='AlreadyAdministrator'; Expected=''; Name='已提升时沿用原注册，不启动第二个管理员进程' }
-        @{ Mode='ConfirmFirst'; NoKey=$true; Expected=''; Name='没有可用截图键时不询问也不提权' }
+        @{ Expected='Restore-F23'; Name='旧偏好开机只恢复一次，没有授权也不回退到 runas' }
+        @{ Normal=$true; Expected='Restore-F23'; Name='普通启动不自动申请授权' }
+        @{ Admin=$true; Expected=''; Name='已提升时沿用原注册，不启动第二个管理员进程' }
+        @{ NoKey=$true; Expected=''; Name='没有可用截图键时不询问也不提权' }
     )) {
         $events.Clear()
-        $form = [Activator]::CreateInstance($formType, $instance, $null, @($true), $null)
+        $form = [Activator]::CreateInstance($formType, $instance, $null, @(!$case.Normal), $null)
+        $form.Opacity = 0
+        $form.ShowInTaskbar = $false
         $prefs = Get-HotKeyField $form 'prefs'
         $prefs.AutoElevateScreenshotHotKey = $true
         if ($case.NoKey) { $prefs.ScreenshotKey = '' }
-        $modeField.SetValue($form, [Enum]::Parse($modeField.FieldType, $case.Mode))
-        $confirmField.SetValue($form, $decline)
+        $adminField.SetValue($form, [bool]$case.Admin)
         $startField.SetValue($form, $cancelUac)
         $form.Show()
         $done = Wait-HotKeyCondition { !(Get-HotKeyField $form 'requestingAdminShot') }
         $menu = Get-HotKeyField $form 'trayAdminShot'
-        $alreadyAdmin = $case.Mode -eq 'AlreadyAdministrator'
-        Assert-HotKeyTest ($done -and !$form.Visible -and ($events -join ',') -eq $case.Expected -and
-            $menu.Checked -eq $alreadyAdmin -and $menu.Enabled -eq (!$alreadyAdmin -and !$case.NoKey) -and
+        Assert-HotKeyTest ($done -and $form.Visible -eq [bool]$case.Normal -and ($events -join ',') -eq $case.Expected -and
+            $menu.Checked -eq [bool]$case.Admin -and $menu.Enabled -eq (!$case.Admin -and !$case.NoKey) -and
             (Test-KeyAvailable 'F23') -eq [bool]$case.NoKey -and (Get-FileHash $ini).Hash -eq $before) $case.Name
+        if ($case.Normal) {
+            $formType.GetMethod('ShowPage', $instance).Invoke($form, @($true))
+            $repair = Get-HotKeyField (Get-HotKeyField $form 'settings') 'grantShot'
+            Assert-HotKeyTest ($repair.Enabled -and $repair.Visible) '升级后在快捷键设置可主动补授权'
+            $repair.PerformClick()
+            $done = Wait-HotKeyCondition { !(Get-HotKeyField $form 'requestingAdminShot') }
+            Assert-HotKeyTest ($done -and ($events -join ',') -eq 'Restore-F23,Authorize-F23' -and
+                !$menu.Checked -and !(Test-KeyAvailable 'F23')) '手动授权被取消后保留普通截图键'
+        }
         $form.Dispose()
         [Windows.Forms.Application]::DoEvents()
     }
     $requests = [Collections.Generic.List[string]]::new()
     $factory = [System.Management.Automation.LanguagePrimitives]::ConvertTo({
-        param($key)
-        $requests.Add($key.ToString())
+        param($key,$mode)
+        $requests.Add("$mode-$key")
         New-TestWorkerConnection $key
     }, $startField.FieldType)
     foreach ($silent in @($false, $true)) {
@@ -240,14 +242,6 @@ PauseHotKey=F21
         $form.Opacity = 0
         $form.ShowInTaskbar = $false
         $startField.SetValue($form, $factory)
-        if ($silent) {
-            $modeField.SetValue($form, [Enum]::Parse($modeField.FieldType, 'ConfirmFirst'))
-            $confirmField.SetValue($form, [System.Management.Automation.LanguagePrimitives]::ConvertTo({
-                param($key)
-                $requests.Add("confirm-$key")
-                return $true
-            }, $confirmField.FieldType))
-        }
         $settings = Get-HotKeyField $form 'settings'
         $startup = [Activator]::CreateInstance($assembly.GetType('NTLauncher.StartupRegistration'),
             @([string](Join-Path $work 'Moying.exe'), $testStartupPath))
@@ -261,7 +255,7 @@ PauseHotKey=F21
         $menu = Get-HotKeyField $form 'trayAdminShot'
         if ($silent) {
             Assert-HotKeyTest ((Wait-HotKeyCondition { $menu.Checked }) -and $form.IsHandleCreated -and
-                !$form.Visible -and !$appearances.Count -and ($requests -join ',') -eq 'F23,confirm-F23,F23') '托盘启动不闪现主窗口，同意后才申请授权'
+                !$form.Visible -and !$appearances.Count -and ($requests -join ',') -eq 'Authorize-F23,Restore-F23') '托盘启动不闪现主窗口，只恢复已授权助手'
         } else {
             Assert-HotKeyTest ($form.Visible -and $appearances.Count -eq 1) '普通启动正常显示主窗口'
         }
@@ -278,14 +272,14 @@ PauseHotKey=F21
             if (!$menu.Checked) {
                 Write-Output "saved=$($file.Read().AutoElevateScreenshotHotKey) requested=$($requests.Count) completed=$active key=$($registry.ScreenshotKey) feedback=$((Get-HotKeyField $settings 'feedback').Text) context=$([Threading.SynchronizationContext]::Current)"
             }
-            Assert-HotKeyTest ($file.Read().AutoElevateScreenshotHotKey -and $menu.Checked -and $requests.Count -eq 1) '保存长期偏好后只请求一次授权'
+            Assert-HotKeyTest ($file.Read().AutoElevateScreenshotHotKey -and $menu.Checked -and ($requests -join ',') -eq 'Authorize-F23') '保存长期偏好后只请求一次授权'
             $menu.PerformClick()
             $save.PerformClick()
             Assert-HotKeyTest (!$registry.Elevated -and $file.Read().AutoElevateScreenshotHotKey -and
                 $requests.Count -eq 1) '托盘临时关闭不改变偏好，重复保存不触发授权'
         } else {
             Assert-HotKeyTest ($form.Visible -and $settings.Visible -and $appearances.Count -eq 1 -and
-                $admin.Checked -and $menu.Checked -and ($requests -join ',') -eq 'F23,confirm-F23,F23') '托盘首次打开设置仍保持显示，不重复授权'
+                $admin.Checked -and $menu.Checked -and ($requests -join ',') -eq 'Authorize-F23,Restore-F23') '托盘首次打开设置仍保持显示，不重复授权'
             $admin.Checked = $false
             $save.PerformClick()
             Assert-HotKeyTest (!$file.Read().AutoElevateScreenshotHotKey -and !$menu.Checked -and !$registry.Elevated -and
