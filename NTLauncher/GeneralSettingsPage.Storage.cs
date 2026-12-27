@@ -81,7 +81,7 @@ internal sealed partial class GeneralSettingsPage
         }
         enable.CheckedChanged += (_, _) => UpdateArchiveHint();
         captureEnabled.CheckedChanged += (_, _) => UpdateArchiveHint();
-        doubleClickToFinish.AccessibleDescription = "未使用标注工具时，在选区内双击左键等同于点击完成。使用「截图并保存」时会同时保存。";
+        doubleClickToFinish.AccessibleDescription = "自动贴合时可直接双击完成。选区内未使用标注工具时，双击左键也可完成。使用「截图并保存」时会同时保存。";
         tips.SetToolTip(doubleClickToFinish, doubleClickToFinish.AccessibleDescription);
         doubleClickToFinish.CheckedChanged += (_, _) => { if (feedback.Text == "设置已保存") { feedback.Text = ""; } };
         tips.SetToolTip(pinnedZoom, "保存后对所有桌面贴图生效。双击左键恢复初始大小，关闭后保留普通拖动。");

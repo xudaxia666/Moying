@@ -385,6 +385,7 @@ internal sealed partial class RecordingAreaForm
         Choice = null;
         range = Rectangle.Empty;
         anchor = null;
+        snapClick = null;
         drag = Rectangle.Empty;
         foreach (var h in handles)
         {
@@ -438,16 +439,17 @@ internal sealed partial class RecordingAreaForm
 
     private void BindSelection(ScreenshotCanvas canvas)
     {
-        // 按下时仍由画布接收鼠标，让 Windows 按系统双击速度和距离判定第二击。
+        // 画布内仍用系统双击消息，自动选区的首击只衔接到画布收到的下一次按下。
         // 真正拖动才隐藏画布并转交外层窗口，第二击拖走、收起菜单或失去捕获都不算完成。
         Point? pressed = null;
         bool clicked = false, second = false;
         canvas.MouseDown += (_, e) =>
         {
-            second = clicked && e.Clicks == 2;
-            clicked = false;
             pressed = e.Button == MouseButtons.Left && canvas.Tool == ScreenshotTool.Select
                 ? canvas.PointToScreen(e.Location) : null;
+            second = pressed is Point point && ((clicked && e.Clicks == 2) || IsSecondSnapClick(point));
+            snapClick = null;
+            clicked = false;
         };
         canvas.MouseCaptureChanged += (_, _) => { if (!canvas.Capture) { pressed = null; } };
         bool StartMove(Point current)

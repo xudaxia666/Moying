@@ -32,10 +32,10 @@ internal sealed record CaptureTarget(TargetKind Kind, string Device, Rectangle B
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr h, out int pid);
 }
 
-internal sealed class CaptureWindows
+internal sealed partial class CaptureWindows
 {
     private readonly CaptureTarget desktopTarget;
-    private readonly List<CaptureTarget> screenshots = [];
+    private readonly List<WindowPart> screenshots = [];
     private readonly List<CaptureTarget> external = [];
     private IReadOnlyList<CaptureTarget>? recordable;
 
@@ -50,7 +50,7 @@ internal sealed class CaptureWindows
     {
         var result = new CaptureWindows(desktop);
         var className = new StringBuilder(128);
-        // 只枚举顶层窗口，保留从前到后的顺序。弹窗可以没有标题，也可以属于墨影自身。
+        // 顶层窗口保留从前到后的顺序。弹窗可以没有标题，也可以属于墨影自身。
         EnumWindows((h, _) =>
         {
             if (!IsWindowVisible(h)) { return true; }
@@ -64,21 +64,28 @@ internal sealed class CaptureWindows
             var visible = Rectangle.Intersect(bounds, desktop);
             if (visible.Width > 0 && visible.Height > 0 && CanSnap(h, className))
             {
-                result.screenshots.Add(visible == bounds ? window : window with { Bounds = visible });
+                result.screenshots.Add(SnapshotParts(visible == bounds ? window : window with { Bounds = visible }));
             }
             return true;
         }, IntPtr.Zero);
         return result;
     }
 
-    public CaptureTarget? At(Point point, CaptureMode mode)
+    public CaptureTarget? At(Point point, CaptureMode mode, bool fine = false)
     {
-        var candidates = mode == CaptureMode.Screenshot ? screenshots : Recordable;
-        foreach (var window in candidates)
+        if (mode == CaptureMode.Screenshot)
+        {
+            foreach (var root in screenshots)
+            {
+                if (root.Target.Bounds.Contains(point)) { return fine ? root.Pick(point) : root.Target; }
+            }
+            return desktopTarget;
+        }
+        foreach (var window in Recordable)
         {
             if (window.Bounds.Contains(point)) { return window; }
         }
-        return mode == CaptureMode.Screenshot ? desktopTarget : null;
+        return null;
     }
 
     // 截图直接裁剪冻结像素。录屏和长截图沿用录屏库的外部窗口名单，只在进入相应模式时查询一次。
@@ -116,7 +123,7 @@ internal sealed class CaptureWindows
         {
             if (!GetWindowRect(h, out r)) { return Rectangle.Empty; }
         }
-        return Rectangle.FromLTRB(r.Left, r.Top, r.Right, r.Bottom);
+        return r.Bounds;
     }
 
     private static bool CanSnap(IntPtr h, StringBuilder className)
@@ -143,6 +150,7 @@ internal sealed class CaptureWindows
     private struct WinRect
     {
         public int Left, Top, Right, Bottom;
+        public readonly Rectangle Bounds => Rectangle.FromLTRB(Left, Top, Right, Bottom);
     }
     private delegate bool Visit(IntPtr window, IntPtr arg);
     [DllImport("user32.dll")] private static extern bool EnumWindows(Visit visitor, IntPtr arg);

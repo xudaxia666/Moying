@@ -11,11 +11,16 @@ internal sealed partial class RecordingAreaForm : Form, IMessageFilter
     private readonly PixelLoupe? pixelLoupe;
     private Bitmap? shadedDesktop;
     private (string Text, Rectangle Bounds) selectionHint;
+    private (string Target, bool Fine, string Text) snapHelp;
     private Bitmap FrozenDesktop => backdrop ?? throw new InvalidOperationException("长图编辑器没有桌面快照。");
     private CaptureWindows? windows;
     private Point? anchor;
+    private long anchorTime;
+    private (Point ScreenPoint, long Time)? snapClick;
     private Screen? dragDisplay;
     private CaptureTarget? hover;
+    private Point hoverPoint;
+    private bool fineSnap;
     private Rectangle drag;
     public CaptureTarget? Choice
     {
@@ -55,6 +60,7 @@ internal sealed partial class RecordingAreaForm : Form, IMessageFilter
         {
             if (Visible)
             {
+                fineSnap = (ModifierKeys & Keys.Shift) != 0;
                 UpdateHover(MousePosition);
                 UpdateSelectionHint(MousePosition);
             }
@@ -106,7 +112,8 @@ internal sealed partial class RecordingAreaForm : Form, IMessageFilter
 
     private void UpdateHover(Point screenPoint)
     {
-        var window = windows?.At(screenPoint, Mode);
+        hoverPoint = screenPoint;
+        var window = windows?.At(screenPoint, Mode, fineSnap);
         if (window != null)
         {
             hover = window;
@@ -117,8 +124,82 @@ internal sealed partial class RecordingAreaForm : Form, IMessageFilter
         }
     }
 
+    // 指针不动时也要切换蓝框。按下鼠标后锁定原目标，松开 Shift 不影响已经开始的点击或拖选。
+    private void SetFineSnap(bool held)
+    {
+        if (fineSnap == held) { return; }
+        fineSnap = held;
+        if (Mode == CaptureMode.Screenshot && editing == null && anchor == null && Visible)
+        {
+            TrackSelectionPointer(hoverPoint);
+        }
+    }
+
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        if (e.KeyCode is Keys.ShiftKey or Keys.LShiftKey or Keys.RShiftKey) { SetFineSnap(true); }
+        base.OnKeyDown(e);
+    }
+
+    protected override void OnKeyUp(KeyEventArgs e)
+    {
+        if (e.KeyCode is Keys.ShiftKey or Keys.LShiftKey or Keys.RShiftKey) { SetFineSnap(false); }
+        base.OnKeyUp(e);
+    }
+
+    protected override void OnActivated(EventArgs e)
+    {
+        base.OnActivated(e);
+        SetFineSnap((ModifierKeys & Keys.Shift) != 0);
+    }
+
+    protected override void OnDeactivate(EventArgs e)
+    {
+        snapClick = null;
+        base.OnDeactivate(e);
+    }
+
     private const int ClickTolerance = 7;
     private bool HasDragArea => Math.Min(drag.Width, drag.Height) >= (Mode == CaptureMode.Screenshot ? 3 : 16);
+
+    // 第一击在工作区，第二击在刚创建的画布。两个句柄之间没有系统双击消息，按系统时间和距离补判一次。
+    private bool IsSecondSnapClick(Point screenPoint)
+    {
+        if (snapClick is not { } first || Environment.TickCount64 - first.Time > SystemInformation.DoubleClickTime)
+        {
+            return false;
+        }
+        var size = SystemInformation.DoubleClickSize;
+        return new Rectangle(first.ScreenPoint.X - size.Width / 2, first.ScreenPoint.Y - size.Height / 2,
+            size.Width, size.Height).Contains(screenPoint);
+    }
+
+    [DllImport("user32.dll", EntryPoint = "SendMessageW")]
+    private static extern nint SendMessage(nint window, int message, nint buttons, nint point);
+
+    private bool ForwardSnapPress(Message message)
+    {
+        const int wmLeftDown = 0x0201, wmLeftDouble = 0x0203, wmRightDown = 0x0204, wmMiddleDown = 0x0207;
+        if (message.Msg is not (wmLeftDown or wmLeftDouble or wmRightDown or wmMiddleDown) ||
+            editing is not { Visible: true } canvas || message.HWnd == canvas.Handle) { return false; }
+        if (message.Msg is not (wmLeftDown or wmLeftDouble) || Control.FromHandle(message.HWnd) is not { } receiver ||
+            receiver.FindForm() != this || canvas.Tool != ScreenshotTool.Select || annotationMenu != null)
+        {
+            snapClick = null;
+            return false;
+        }
+        int packed = unchecked((int)message.LParam);
+        var screen = receiver.PointToScreen(new Point((short)packed, (short)(packed >> 16)));
+        var local = canvas.PointToClient(screen);
+        if (!IsSecondSnapClick(screen) || !canvas.ClientRectangle.Contains(local))
+        {
+            snapClick = null;
+            return false;
+        }
+        // 首击后调整点或工具条可能刚好盖住原落点。只把同一双击的按下交给本画布，拖动、松开仍走原流程。
+        SendMessage(canvas.Handle, wmLeftDown, message.WParam, (local.Y << 16) | (local.X & 0xffff));
+        return true;
+    }
 
     private Rectangle PreviewBounds()
     {
@@ -143,10 +224,7 @@ internal sealed partial class RecordingAreaForm : Form, IMessageFilter
             return;
         }
         var work = Screen.FromPoint(screenPoint).WorkingArea;
-        string text = anchor.HasValue ? $"{drag.Width} × {drag.Height}" :
-            Mode == CaptureMode.Screenshot && hover?.Kind != TargetKind.Window
-                ? "拖动选区   ·   单击桌面   ·   Enter 整屏   ·   Esc 取消"
-                : "拖动选区   ·   单击窗口   ·   Enter 整屏   ·   Esc 取消";
+        string text = anchor.HasValue ? $"{drag.Width} × {drag.Height}" : SelectionHelp();
         var size = text == selectionHint.Text ? selectionHint.Bounds.Size : TextRenderer.MeasureText(text, Font) + new Size(24, 14);
         var bounds = new Rectangle(work.Left - desktop.Left + (work.Width - size.Width) / 2, modeBar.Bottom + ScalePx(5), size.Width, size.Height);
         if (selectionHint == (text, bounds))
@@ -159,6 +237,22 @@ internal sealed partial class RecordingAreaForm : Form, IMessageFilter
         }
         selectionHint = (text, bounds);
         Invalidate(bounds);
+    }
+
+    private string SelectionHelp()
+    {
+        if (Mode != CaptureMode.Screenshot) { return "拖动选区   ·   单击窗口   ·   Enter 整屏   ·   Esc 取消"; }
+        string target = hover switch
+        {
+            { Kind: TargetKind.Window } => "窗口",
+            { Kind: TargetKind.Area } part when part.Bounds != desktop => part.Title,
+            _ => "桌面"
+        };
+        if (snapHelp.Target == target && snapHelp.Fine == fineSnap) { return snapHelp.Text; }
+        string finish = screenshotSettings.DoubleClickToFinish ? "   ·   双击完成" : "";
+        string finer = target == "桌面" ? "" : fineSnap ? "   ·   松开 Shift 选整窗" : "   ·   按住 Shift 细选";
+        snapHelp = (target, fineSnap, $"拖动选区   ·   单击{target}{finish}{finer}   ·   Enter 整屏   ·   Esc 取消");
+        return snapHelp.Text;
     }
 
     private bool UpdatePixelLoupe(Point screenPoint)
@@ -183,6 +277,7 @@ internal sealed partial class RecordingAreaForm : Form, IMessageFilter
     {
         if (DocumentInput(ref m)) { return true; }
         const int wmMouseMove = 0x0200, wmLeftDown = 0x0201;
+        if (snapClick != null && ForwardSnapPress(m)) { return true; }
         // 菜单打开时再点入口只收起，点画布不穿透画下一笔。点别的工具仍然一次切换。
         if (m.Msg == wmLeftDown && (annotationMenu?.Trigger ?? dismissedTrigger) is { } trigger)
         {
@@ -275,6 +370,7 @@ internal sealed partial class RecordingAreaForm : Form, IMessageFilter
         }
         var previous = PreviewBounds();
         anchor = PointToScreen(e.Location);
+        anchorTime = Environment.TickCount64;
         if (Mode == CaptureMode.Screenshot) { UpdateHover(anchor.Value); }
         dragDisplay = Screen.FromPoint(anchor.Value);
         Capture = true;
@@ -338,6 +434,10 @@ internal sealed partial class RecordingAreaForm : Form, IMessageFilter
             // 截图认准按下时高亮的目标，窗口边缘轻微抖动不应选到背后。
             if (Mode != CaptureMode.Screenshot) { UpdateHover(end); }
             Choice = hover;
+            if (Mode == CaptureMode.Screenshot && screenshotSettings.DoubleClickToFinish)
+            {
+                snapClick = (start, anchorTime);
+            }
         }
         if (Choice != null)
         {
