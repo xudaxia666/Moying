@@ -82,8 +82,8 @@ internal static partial class Program
             Wheel(picker, center, 120);
             Check(Preview(picker) == parent, $"Shift 上滚一格选父窗体 {parent}，实际 {Preview(picker)}");
             var help = Field<(string Text, Rectangle Bounds)>(picker, "selectionHint");
-            Check(help.Text.Contains("滚轮") && help.Text.Contains("2/3") && help.Bounds.Width <= Screen.FromPoint(center).WorkingArea.Width,
-                "提示显示当前层级，重合的布局面板只算一层");
+            Check(help.Text.Contains("滚轮") && help.Text.Contains("2/3") && help.Text.Contains("松开 Shift 保留选区") &&
+                help.Bounds.Width <= Screen.FromPoint(center).WorkingArea.Width, "提示显示当前层级和松键行为，重合的布局面板只算一层");
             Check(Field<Size>(Field<PixelLoupe>(picker, "pixelLoupe"), "selection") == parent.Size,
                 "滚动选层同步更新放大镜尺寸");
             Mouse(picker, 0x200, center + new Size(2, 1));
@@ -107,9 +107,25 @@ internal static partial class Program
             Check(Preview(picker) == whole, "一次收到两格上滚可以跨两层");
             Wheel(picker, center, -120);
             Shift(picker, false);
-            Check(Preview(picker) == whole, "滚动后松开 Shift 恢复整窗");
+            Check(Preview(picker) == parent, "滚轮选中父级后松开 Shift 保留选区");
+            Mouse(picker, 0x200, panel.PointToScreen(new Point(16, 20)));
+            Check(Preview(picker) == parent, "在父容器中移出原子控件仍保留已选父级");
+            Mouse(picker, 0x200, clipped.PointToScreen(new Point(15, 12)));
+            Check(Preview(picker) == parent && Field<(string Text, Rectangle Bounds)>(picker, "selectionHint").Text.Contains("继续选层"),
+                "松键后经过同一父容器内的其他控件仍保留父级");
+            Mouse(picker, 0x200, center);
+            Wheel(picker, center, -120, shift: false);
+            Check(Preview(picker) == parent, "松开 Shift 后普通滚轮不改变选区");
             Shift(picker, true);
-            Check(Preview(picker) == child, "重新按住 Shift 从最内层开始");
+            Check(Preview(picker) == parent, "重新按住 Shift 可从保留的层级继续切换");
+            Wheel(picker, center, -120);
+            Shift(picker, false);
+            Check(Preview(picker) == child, "滚回最内层再松开 Shift 也能保留");
+            Mouse(picker, 0x200, source.PointToScreen(new Point(22, 20)));
+            Check(Preview(picker) == whole, "移出所选子窗体重新识别整窗");
+            Mouse(picker, 0x200, center);
+            Check(Preview(picker) == whole, "移回原位置不恢复旧选区");
+            Shift(picker, true);
             Wheel(picker, center, 180);
             var other = clipped.PointToScreen(new Point(15, 12));
             var visible = Rectangle.Intersect(parent, clipped.RectangleToScreen(clipped.ClientRectangle));
@@ -120,6 +136,30 @@ internal static partial class Program
             Wheel(picker, other, 120);
             Mouse(picker, 0x202, other);
             Check(picker.Choice?.Bounds == visible, "按下左键后滚轮不再切换已锁定的目标");
+        }
+
+        using (var popup = new Form
+        {
+            FormBorderStyle = FormBorderStyle.None, ShowInTaskbar = false, TopMost = true,
+            StartPosition = FormStartPosition.Manual,
+            Bounds = new Rectangle(panel.PointToScreen(new Point(225, 20)), new Size(290, 108))
+        })
+        {
+            popup.Show(source);
+            var point = popup.Location + new Size(30, 30);
+            Until(() => WindowFromPoint(point) == popup.Handle, "覆盖父容器的测试弹窗没有显示", 2000);
+            using var picker = Open();
+            Mouse(picker, 0x200, center);
+            var whole = Preview(picker);
+            Shift(picker, true);
+            Wheel(picker, center, 120);
+            Shift(picker, false);
+            Check(Preview(picker) == panel.RectangleToScreen(panel.ClientRectangle) && Preview(picker).Contains(point),
+                "测试落点同时位于保留的父容器和遮挡它的弹窗内");
+            Mouse(picker, 0x200, point);
+            Check(Preview(picker) == popup.Bounds, "移入覆盖选区的其他窗体立即重新识别");
+            Mouse(picker, 0x200, center);
+            Check(Preview(picker) == whole, "离开弹窗后按默认规则重新识别整窗");
         }
 
         using (var picker = Open(archive: true))
@@ -150,7 +190,11 @@ internal static partial class Program
             Shift(picker, true);
             Check(Preview(picker) == expected, $"指针不动按 Shift 贴合嵌套子窗体 {expected}，实际 {Preview(picker)}");
             Shift(picker, false);
-            Check(Preview(picker) == whole, "松开 Shift 立即恢复整窗");
+            Check(Preview(picker) == whole, "只按 Shift 预览且没有滚动换层时，松开仍恢复整窗");
+            Shift(picker, true);
+            Wheel(picker, center, 60);
+            Shift(picker, false);
+            Check(Preview(picker) == whole, "未满一格的高精度滚动不会保留临时预览");
             Shift(picker, true);
             Mouse(picker, 0x200, clipped.PointToScreen(new Point(12, 12)));
             var visible = Rectangle.Intersect(panel.RectangleToScreen(panel.ClientRectangle), clipped.RectangleToScreen(clipped.ClientRectangle));
@@ -185,6 +229,8 @@ internal static partial class Program
             Check(Preview(picker) == whole, "从标题栏上滚选整窗");
             Wheel(picker, title, -120);
             Check(Preview(picker) == header, "下滚恢复标题栏");
+            Shift(picker, false);
+            Check(Preview(picker) == header, "滚轮选中标题栏后可以松开 Shift 再双击");
             Click(picker, title);
             Click(Field<ScreenshotCanvas>(picker, "editing"), title);
             Until(() => picker.IsDisposed, "标题栏直接双击没有完成", 1600);
@@ -255,6 +301,7 @@ internal static partial class Program
             Mouse(picker, 0x200, center);
             Shift(picker, true);
             Wheel(picker, center, 120);
+            Shift(picker, false);
             Click(picker, center);
             var canvas = Field<ScreenshotCanvas>(picker, "editing");
             Wheel(picker, center, -120);
@@ -264,7 +311,7 @@ internal static partial class Program
             using var png = new Bitmap(new MemoryStream(copies.Last()));
             Check(copies.Count == 5 && png.Size == parent.Size && png.GetPixel(9, 9).ToArgb() == Color.Wheat.ToArgb() &&
                 png.GetPixel(center.X - parent.X, center.Y - parent.Y).ToArgb() == Color.SteelBlue.ToArgb(),
-                "滚轮选父级后双击只完成一次，成图包含父容器及内部控件");
+                "滚轮选父级后松开 Shift 再双击只完成一次，成图包含父容器及内部控件");
         }
         using (var picker = Open())
         {

@@ -11,7 +11,7 @@ internal sealed partial class RecordingAreaForm : Form, IMessageFilter
     private readonly PixelLoupe? pixelLoupe;
     private Bitmap? shadedDesktop;
     private (string Text, Rectangle Bounds) selectionHint;
-    private (string Target, bool Fine, int Index, int Count, string Text) snapHelp;
+    private (string Target, bool Fine, bool Chosen, int Index, int Count, string Text) snapHelp;
     private Bitmap FrozenDesktop => backdrop ?? throw new InvalidOperationException("长图编辑器没有桌面快照。");
     private CaptureWindows? windows;
     private Point? anchor;
@@ -23,6 +23,7 @@ internal sealed partial class RecordingAreaForm : Form, IMessageFilter
     private bool fineSnap;
     private readonly List<CaptureTarget> snapLevels = [];
     private int snapIndex, snapWheelDelta;
+    private bool levelChosen;
     private Rectangle drag;
     public CaptureTarget? Choice
     {
@@ -116,22 +117,36 @@ internal sealed partial class RecordingAreaForm : Form, IMessageFilter
     {
         hoverPoint = screenPoint;
         var previousLeaf = snapLevels.Count == 0 ? null : snapLevels[^1];
-        var window = windows?.At(screenPoint, Mode, fineSnap, snapLevels);
+        var window = windows?.At(screenPoint, Mode, fineSnap || levelChosen, snapLevels);
+        if (!fineSnap && levelChosen)
+        {
+            // 松键后只要指针仍命中原层级就保持蓝框，包括从一个子控件移到同一容器内的另一个。
+            // 必须核对快照中的对象，单看矩形会在移入遮挡它的弹窗时误保留旧选区。
+            if (snapIndex < snapLevels.Count && ReferenceEquals(snapLevels[snapIndex], hover)) { return; }
+            if (snapLevels.Count != 0) { window = snapLevels[0]; }
+            snapLevels.Clear();
+        }
+        // 同一快照、同一命中项内的指针微移和按下复核，都要保留手动选中的层级。
+        if (snapLevels.Count == 0 || !ReferenceEquals(previousLeaf, window))
+        {
+            snapIndex = Math.Max(0, snapLevels.Count - 1);
+            snapWheelDelta = 0;
+            levelChosen = false;
+        }
         if (snapLevels.Count != 0)
         {
-            // 同一快照、同一命中项内的指针微移和按下复核，都要保留手动选中的层级。
-            if (!ReferenceEquals(previousLeaf, window))
-            {
-                snapIndex = snapLevels.Count - 1;
-                snapWheelDelta = 0;
-            }
             if (wheelDelta != 0)
             {
                 // 高精度滚轮累积满一格再切换，反向时丢弃上个方向未满一格的余量。
                 if (Math.Sign(wheelDelta) != Math.Sign(snapWheelDelta)) { snapWheelDelta = 0; }
                 snapWheelDelta += wheelDelta;
                 int step = SystemInformation.MouseWheelScrollDelta;
-                snapIndex = Math.Clamp(snapIndex - snapWheelDelta / step, 0, snapLevels.Count - 1);
+                int next = Math.Clamp(snapIndex - snapWheelDelta / step, 0, snapLevels.Count - 1);
+                if (next != snapIndex)
+                {
+                    snapIndex = next;
+                    levelChosen = true;
+                }
                 snapWheelDelta %= step;
             }
             window = snapLevels[snapIndex];
@@ -151,6 +166,7 @@ internal sealed partial class RecordingAreaForm : Form, IMessageFilter
     {
         if (fineSnap == held) { return; }
         fineSnap = held;
+        snapWheelDelta = 0;
         if (Mode == CaptureMode.Screenshot && editing == null && anchor == null && Visible)
         {
             TrackSelectionPointer(hoverPoint);
@@ -270,12 +286,19 @@ internal sealed partial class RecordingAreaForm : Form, IMessageFilter
             { Kind: TargetKind.Area } part when part.Bounds != desktop => part.Title,
             _ => "桌面"
         };
-        if (snapHelp.Target == target && snapHelp.Fine == fineSnap &&
+        if (snapHelp.Target == target && snapHelp.Fine == fineSnap && snapHelp.Chosen == levelChosen &&
             snapHelp.Index == snapIndex && snapHelp.Count == snapLevels.Count) { return snapHelp.Text; }
         string finish = screenshotSettings.DoubleClickToFinish ? "   ·   双击完成" : "";
-        string levels = snapLevels.Count > 1 ? $"   ·   滚轮选层 {snapIndex + 1}/{snapLevels.Count}" : "";
-        string finer = target == "桌面" ? "" : fineSnap ? "   ·   松开 Shift 选整窗" : "   ·   按住 Shift 细选";
-        snapHelp = (target, fineSnap, snapIndex, snapLevels.Count,
+        string levels = fineSnap && snapLevels.Count > 1 ? $"   ·   滚轮选层 {snapIndex + 1}/{snapLevels.Count}" : "";
+        string finer = (fineSnap, levelChosen) switch
+        {
+            (true, true) => "   ·   松开 Shift 保留选区",
+            (false, true) => "   ·   按住 Shift 继续选层",
+            _ when target == "桌面" => "",
+            (true, false) => "   ·   松开 Shift 选整窗",
+            _ => "   ·   按住 Shift 细选"
+        };
+        snapHelp = (target, fineSnap, levelChosen, snapIndex, snapLevels.Count,
             $"拖动选区   ·   单击{target}{finish}{levels}{finer}   ·   Enter 整屏   ·   Esc 取消");
         return snapHelp.Text;
     }

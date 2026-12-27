@@ -387,6 +387,7 @@ internal sealed partial class RecordingAreaForm
         anchor = null;
         snapClick = null;
         snapLevels.Clear();
+        levelChosen = false;
         drag = Rectangle.Empty;
         foreach (var h in handles)
         {
