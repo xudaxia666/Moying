@@ -131,8 +131,18 @@ internal static partial class Program
                 Days(popup).Count == 1 && Days(popup)[0].Items?.Count == 2, "点击切到无键组，原窗原位，清除旧预览并重置时间轴");
             SaveImage(popup, images, "history-second");
             PressHistory();
+            Check(popup.IsDisposed && store.Read().LastHistoryPreset?.Folder == second, "切换后按唤起键收起并记住无键组");
+        }
+        PressHistory();
+        popup = Opened();
+        using (new PreviewInputScope(popup))
+        {
+            WaitGroup(popup, second);
+            var selector = Field<Button>(popup, "presetButton");
+            Check(selector.Text == "学习笔记", "同一历史键直接恢复上次选择的组和标题");
+            Choose(selector, Keys.Home);
             WaitGroup(popup, first);
-            Check(popup.Handle == handle && selector.Text == "工作记录", "原历史键仍可直达其绑定组");
+            Check(selector.Text == "工作记录", "恢复后仍能从标题菜单切回原组");
             int at = (popup.LogicalToDeviceUnits(27) << 16) | popup.LogicalToDeviceUnits(207);
             SendMouse(popup.Handle, 0x201, 1, at);
             SendMouse(popup.Handle, 0x202, 0, at);
@@ -168,6 +178,7 @@ internal static partial class Program
         Choose(tile, Keys.End);
         WaitGroup(Opened(), second);
         Opened().Close();
+        Check(store.Read().LastHistoryPreset?.Folder == second, "首页明确选择的组也能记住");
         home.ShowPage(true);
         page.ShowArchiveSettings();
         history.CaptureShortcut(new NTLauncher.Shortcut(KeyModifiers.None, Keys.F21));

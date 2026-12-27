@@ -75,6 +75,16 @@ internal sealed record ScreenshotSettings
     public bool Shadow { get; init; }
 }
 
+// 同名组和预设顺序都可能变化。目录决定浏览内容，同一目录下再用唯一的截图保存键区分预设。
+internal sealed record HistorySelection(string Folder, string AutoSaveKey, string EntryKey)
+{
+    internal ArchivePreset? Find(ArchivePreset[] presets)
+    {
+        var matches = presets.Where(p => string.Equals(p.Folder, Folder, StringComparison.OrdinalIgnoreCase)).ToArray();
+        return matches.Length == 1 ? matches[0] : matches.FirstOrDefault(p => p.AutoSaveKey == AutoSaveKey);
+    }
+}
+
 internal sealed record LauncherSettings
 {
     public ScreenshotSettings Screenshot { get; init; } = new();
@@ -93,6 +103,7 @@ internal sealed record LauncherSettings
     // 第一组沿用旧版字段，升级时无需改写配置。其余组作为一个值参与原有的原子保存。
     public ArchivePreset[] AdditionalPresets { get; init; } = [];
     public ArchivePreset[] ArchivePresets => [new(AutoSaveKey, ScreenshotFolder, FolderGrouping, HistoryKey, PresetName), .. AdditionalPresets];
+    public HistorySelection? LastHistoryPreset { get; init; }
     public HistoryLayout HistoryLayout { get; init; } = HistoryLayout.Vertical;
     public HistoryTimeDisplay HistoryTime { get; init; } = HistoryTimeDisplay.PastDays;
     // 贴图原本只支持移动，旧配置和新安装均不主动接管滚轮。
@@ -143,6 +154,7 @@ internal sealed record LauncherSettings
         [("Screenshot", "HistoryHotKey")] = HistoryKey,
         [("Screenshot", "PresetName")] = PresetName,
         [("Screenshot", "AdditionalPresets")] = JsonSerializer.Serialize(AdditionalPresets),
+        [("Screenshot", "LastHistoryPreset")] = LastHistoryPreset == null ? "" : JsonSerializer.Serialize(LastHistoryPreset),
         [("Screenshot", "HistoryLayout")] = HistoryLayout.ToString(),
         [("Screenshot", "HistoryTime")] = HistoryTime.ToString(),
         [("Screenshot", "PinnedZoomEnabled")] = Flag(PinnedZoomEnabled),
@@ -224,6 +236,12 @@ internal sealed class SettingsFile
                 throw new ArgumentException("设置值不能换行。");
             }
             doc.Set(entry.Key.Section, entry.Key.Key, entry.Value);
+            dirty = true;
+        }
+        // 设置页可能早于历史窗口打开。只在预设确实被移除时清理磁盘上的记忆，避免旧草稿覆盖新选择。
+        if (!editedPresets.SequenceEqual(previousPresets) && current.LastHistoryPreset is { } last && last.Find(editedPresets) == null)
+        {
+            doc.Set("Screenshot", "LastHistoryPreset", "");
             dirty = true;
         }
         return (doc.Settings(), () =>
@@ -347,6 +365,18 @@ internal sealed class SettingsFile
             }
         }
 
+        private HistorySelection? ReadHistorySelection()
+        {
+            string value = Get("Screenshot", "LastHistoryPreset", "");
+            if (value.Length == 0) { return null; }
+            try
+            {
+                var last = JsonSerializer.Deserialize<HistorySelection>(value);
+                return last is { Folder.Length: > 0, AutoSaveKey.Length: > 0, EntryKey: not null } ? last : null;
+            }
+            catch (JsonException) { return null; }
+        }
+
         public LauncherSettings Settings()
         {
             var d = new LauncherSettings();
@@ -398,6 +428,7 @@ internal sealed class SettingsFile
                 HistoryKey = hotkey("Screenshot", "HistoryHotKey", d.HistoryKey),
                 PresetName = Get("Screenshot", "PresetName", d.PresetName),
                 AdditionalPresets = ReadPresets(),
+                LastHistoryPreset = ReadHistorySelection(),
                 HistoryLayout = Enum.TryParse<HistoryLayout>(Get("Screenshot", "HistoryLayout", ""), true, out var layout)
                     && Enum.IsDefined(layout) ? layout : d.HistoryLayout,
                 HistoryTime = Enum.TryParse<HistoryTimeDisplay>(Get("Screenshot", "HistoryTime", ""), true, out var time)

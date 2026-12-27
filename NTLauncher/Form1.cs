@@ -15,6 +15,8 @@ internal sealed partial class Form1 : Form
     private readonly SearchSession searchSession;
     private SearchForm? searchWindow;
     private HistoryForm? historyWindow;
+    private string historyEntryKey = "";
+    private HistorySelection? pendingHistory;
     private readonly ContextMenuStrip menu = new();
     private readonly ToolStripMenuItem trayShot = new("截图"), trayRecord = new("屏幕录制"), trayPause = new("暂停 / 继续");
     private readonly ToolStripMenuItem trayAdminShot = new("管理员窗口截图快捷键")
@@ -206,18 +208,31 @@ internal sealed partial class Form1 : Form
         var presets = shortcuts?.HistoryPresets ?? [];
         if (presets.Length == 0) { ShowPage(true); settings.ShowArchiveSettings(); return; }
         if (presets.Length == 1) { OpenHistory(presets[0]); return; }
-        HistoryForm.CreatePresetMenu(historyTile, presets, OpenHistory).Open(preferBelow: true);
+        HistoryForm.CreatePresetMenu(historyTile, presets, p => OpenHistory(p),
+            (pendingHistory ?? prefs.LastHistoryPreset)?.Find(presets)).Open(preferBelow: true);
     }
 
-    private void OpenHistory(ArchivePreset preset)
+    private void OpenHistory(ArchivePreset preset, string entryKey = "")
     {
         var presets = shortcuts?.HistoryPresets ?? [];
         if (exiting || picker != null || CapturingLong || Form.ActiveForm?.Modal == true || !presets.Contains(preset)) { return; }
         if (historyWindow is { IsDisposed: false } current)
         {
-            if (current.Preset == preset) { current.Close(); }
-            else { current.SelectPreset(preset); }
+            // 窗内切组不改变唤起键。用同一个键收起时应保留正在浏览的组。
+            if (current.Preset == preset || entryKey.Length > 0 && entryKey == historyEntryKey) { current.Close(); }
+            else
+            {
+                current.SelectPreset(preset);
+                if (current.Preset == preset) { historyEntryKey = entryKey; }
+            }
             return;
+        }
+        // 首页明确选组优先。再次用原键打开时恢复上次选择，换用另一个独立历史键仍直达其绑定组。
+        if (entryKey.Length > 0 && (pendingHistory ?? prefs.LastHistoryPreset) is { } last &&
+            (last.EntryKey == entryKey || last.EntryKey.Length == 0 || !presets.Any(p => p.HistoryKey == last.EntryKey)) &&
+            last.Find(presets) is { } remembered && remembered != preset && Directory.Exists(remembered.Folder))
+        {
+            preset = remembered;
         }
         var popup = new HistoryForm(presets, preset, prefs.UiFontSize, prefs.HistoryLayout)
         {
@@ -228,11 +243,39 @@ internal sealed partial class Form1 : Form
             Apply(prefs, prefs with { HistoryLayout = layout });
             settings.SyncHistoryLayout(prefs.HistoryLayout);
         };
+        historyEntryKey = entryKey;
         historyWindow = popup;
-        popup.FormClosed += (_, _) => historyWindow = null;
+        popup.Disposed += (_, _) =>
+        {
+            historyWindow = null;
+            // Esc、失焦、复制、贴图和退出都会释放浮窗。只记录最终选择，快速切组不反复改写配置。
+            if (presets.Length > 1) { RememberHistory(popup.Preset); }
+        };
         popup.Show();
         WindowVisibility.EnsureShown(popup);
         popup.Activate();
+    }
+
+    private void RememberHistory(ArchivePreset preset)
+    {
+        var selection = new HistorySelection(preset.Folder, preset.AutoSaveKey, historyEntryKey);
+        pendingHistory = null;
+        if (prefs.LastHistoryPreset == selection || selection.Find(prefs.ArchivePresets) == null) { return; }
+        try
+        {
+            // 浏览偏好单独提交，不重注册热键，也不影响通用设置页中尚未保存的草稿。
+            var edited = prefs with { LastHistoryPreset = selection };
+            settingsFile.Prepare(prefs, edited).Commit();
+            prefs = edited;
+        }
+        catch (Exception ex)
+        {
+            pendingHistory = selection;
+            if (!exiting)
+            {
+                tray.ShowBalloonTip(3000, "历史图片组", "本次选择仅在当前运行期间保留。" + ex.GetBaseException().Message, ToolTipIcon.Warning);
+            }
+        }
     }
 
     private Task<long> ClearCacheAsync()
@@ -447,7 +490,7 @@ internal sealed partial class Form1 : Form
             Commit();
         }
         bool searchChanged = prefs.FileSearchEnabled != next.FileSearchEnabled;
-        if (changedKeys || prefs.UiFontSize != next.UiFontSize) { historyWindow?.Close(); }
+        bool closeHistory = changedKeys || prefs.UiFontSize != next.UiFontSize;
         if ((prefs.UiFontSize != next.UiFontSize || !next.FileSearchEnabled) && searchWindow != null)
         {
             searchWindow.Dispose();
@@ -455,6 +498,7 @@ internal sealed partial class Form1 : Form
         }
         bool pinZoomChanged = prefs.PinnedZoomEnabled != next.PinnedZoomEnabled;
         prefs = next;
+        if (closeHistory) { historyWindow?.Close(); }
         if (pinZoomChanged)
         {
             foreach (var pin in pinned.ToArray()) { pin.SetZoomEnabled(next.PinnedZoomEnabled); }
@@ -644,7 +688,7 @@ internal sealed partial class Form1 : Form
                 OpenWorkspace(CaptureMode.Screenshot, preset == null ? null : new ScreenshotArchive(preset.Folder, preset.Grouping));
                 break;
             case CaptureAction.History:
-                if (preset != null) { OpenHistory(preset); }
+                if (preset != null) { OpenHistory(preset, key.ToString()); }
                 break;
             case CaptureAction.Record:
                 if (toolbar?.Busy == true)
