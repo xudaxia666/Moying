@@ -3,6 +3,39 @@ using System.Globalization;
 
 namespace NTLauncher;
 
+internal sealed record ArchivePreset(string AutoSaveKey = "", string Folder = "",
+    ArchiveGrouping Grouping = ArchiveGrouping.Day, string HistoryKey = "")
+{
+    internal bool Empty => AutoSaveKey.Length == 0 && Folder.Length == 0 && HistoryKey.Length == 0;
+
+    internal ArchivePreset Normalize()
+    {
+        static string Key(string text) => Shortcut.TryParse(text, out var chord) ? chord.ToString() : text;
+        return new(Key(AutoSaveKey), Folder.Trim(), Enum.IsDefined(Grouping) ? Grouping : ArchiveGrouping.Day, Key(HistoryKey));
+    }
+
+    internal string Caption(int index, bool includeKey = false)
+    {
+        string folder = Path.GetFileName(Path.TrimEndingDirectorySeparator(Folder));
+        return string.Join("  ·  ", new[] { $"预设 {index + 1}", includeKey ? AutoSaveKey : "", folder.Length == 0 ? Folder : folder }
+            .Where(part => part.Length > 0));
+    }
+
+    internal string? ConfigurationError()
+    {
+        if (Empty) { return null; }
+        if (string.IsNullOrWhiteSpace(AutoSaveKey) || !Shortcut.TryParse(AutoSaveKey, out _))
+        {
+            return "请同时设置「截图并保存」快捷键和截图目录。";
+        }
+        if (!Path.IsPathFullyQualified(Folder) || !Directory.Exists(Folder))
+        {
+            return "请选择可访问的截图目录，或清除截图存储设置。";
+        }
+        return null;
+    }
+}
+
 // 仅由专用热键创建。一次选区、长截图及其编辑器共享同一个目标，途中改设置也不改变本次去向。
 internal sealed class ScreenshotArchive(string folder, ArchiveGrouping grouping = ArchiveGrouping.Day)
 {
@@ -33,19 +66,6 @@ internal sealed class ScreenshotArchive(string folder, ArchiveGrouping grouping 
 
     internal static string RelativePath(ArchiveGrouping mode, DateTime time) => Path.Combine(Subfolder(mode, time),
         AppIdentity.Name + "-" + time.ToString("yyyy-MM-dd HH-mm-ss", CultureInfo.InvariantCulture) + ".png");
-
-    internal static string? ConfigurationError(LauncherSettings settings)
-    {
-        bool hasKey = !string.IsNullOrWhiteSpace(settings.AutoSaveKey);
-        bool hasFolder = !string.IsNullOrWhiteSpace(settings.ScreenshotFolder);
-        if (!hasKey && !hasFolder && string.IsNullOrWhiteSpace(settings.HistoryKey)) { return null; }
-        if (!hasKey || !Shortcut.TryParse(settings.AutoSaveKey, out _)) { return "请同时设置「截图并保存」快捷键和截图目录。"; }
-        if (!hasFolder || !Path.IsPathFullyQualified(settings.ScreenshotFolder) || !Directory.Exists(settings.ScreenshotFolder))
-        {
-            return "请选择可访问的截图目录，或清除截图存储设置。";
-        }
-        return null;
-    }
 
     internal string Save(Bitmap image, DateTime time, MemoryStream? encoded = null)
     {

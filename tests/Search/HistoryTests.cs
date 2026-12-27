@@ -122,7 +122,7 @@ internal static partial class Program
         save.PerformClick();
         Check(message.Text == "设置已保存" && registry.Active(CaptureAction.AutoSave) && registry.Active(CaptureAction.Screenshot) &&
             registry.Active(CaptureAction.History) && store.Read().ScreenshotFolder == folder &&
-            registry.SavesScreenshot(CaptureAction.Screenshot), "普通和自动同键复用注册，保存目录和历史键同时生效");
+            registry.Screenshot.Preset?.Folder == folder, "普通和自动同键复用注册，保存目录和历史键同时生效");
         home.ShowPage(false);
         void Press(CaptureAction action)
         {

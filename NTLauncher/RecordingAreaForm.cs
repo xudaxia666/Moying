@@ -54,8 +54,11 @@ internal sealed partial class RecordingAreaForm : Form, IMessageFilter
         catch { backdrop.Dispose(); throw; }
         InitializeCaptureTools(mode, foreground, allowScreenshots);
         UpdateHover(MousePosition);
-        pixelLoupe = new PixelLoupe(FrozenDesktop, desktop.Location, screenshotSettings.CopyColorKey);
-        Controls.Add(pixelLoupe);
+        if (screenshotSettings.ShowPixelLoupe)
+        {
+            pixelLoupe = new PixelLoupe(FrozenDesktop, desktop.Location, screenshotSettings.CopyColorKey);
+            Controls.Add(pixelLoupe);
+        }
         modeButtons[CaptureMode.Recording].Enabled = allowRecording;
         ActiveControl = modeButtons[Mode];
         modeBar.LocationChanged += (_, _) => UpdateSelectionHint(MousePosition);

@@ -41,7 +41,7 @@ internal sealed partial class GeneralSettingsPage : UserControl
     private readonly LauncherButton browse = new("浏览…"), commit = new("保存设置") { Primary = true }, cancelButton = new("取消");
     private readonly (Label Label, ShortcutEditor Editor)[] shortcuts;
     private readonly ToolTip tips = new();
-    private readonly HashSet<ShortcutEditor> editedKeys = new();
+    private readonly HashSet<(ShortcutEditor Editor, string Key)> editedKeys = new();
     private string shortcutWarning = "";
     internal Func<Shortcut, string?>? CheckAvailability { get; set; }
     public ShortcutEditor? ActiveEditor => shortcuts.FirstOrDefault(row => row.Editor.Focused).Editor;
@@ -49,7 +49,7 @@ internal sealed partial class GeneralSettingsPage : UserControl
     public event Action? AboutRequested;
 
     // 分组之间切换不改变窗口尺寸，保留其它分组的草稿。小屏时只滚动中间区域。
-    private const int BodyHeight = 336;
+    private const int BodyHeight = 388;
     private const int ContentHeight = FontSizePicker.LogicalHeight + 32 + BodyHeight;
     public int LogicalHeight => ContentHeight + 82;
     private (SettingsSection Header, Panel Page)[] Sections =>
@@ -80,7 +80,7 @@ internal sealed partial class GeneralSettingsPage : UserControl
             editor.TextChanged += (_, _) => tips.SetToolTip(editor, editor.Text + "\n" + editor.AccessibleDescription);
             editor.Captured += edited =>
             {
-                editedKeys.Add(edited);
+                editedKeys.Add((edited, edited.Text));
                 ValidateShortcuts(edited);
             };
             tips.SetToolTip(editor, editor.AccessibleDescription);
@@ -138,6 +138,11 @@ internal sealed partial class GeneralSettingsPage : UserControl
                 var draft = Draft();
                 persist(original, draft, startup);
                 original = draft;
+                if (presets.Count != draft.AdditionalPresets.Length + 1)
+                {
+                    // 新增后未填写的空白组不占用快捷键，也不写入配置。
+                    LoadPresets(draft, presets.Take(presetIndex).Count(p => !p.Empty));
+                }
                 UpdateAdminShotHint();
                 editedKeys.Clear();
                 ShowStartup();
@@ -206,7 +211,7 @@ internal sealed partial class GeneralSettingsPage : UserControl
         int row = 0;
         foreach (var (label, editor) in shortcuts)
         {
-            int y = P(editor == autoSave ? 0 : editor == history ? 196 : 118 + row++ * 38);
+            int y = P(editor == autoSave ? 36 : editor == history ? 193 : 118 + row++ * 38);
             label.SetBounds(0, y, x, P(36));
             editor.SetBounds(x, y, w - x, P(36));
         }
@@ -300,15 +305,15 @@ internal sealed partial class GeneralSettingsPage : UserControl
         hideToolbarAfterCopy.Checked = p.HideToolbarAfterCopy;
         folder.Text = p.Folder;
         fps.Value = p.Fps;
-        autoSave.Text = p.AutoSaveKey;
-        history.Text = p.HistoryKey;
-        folderGrouping.Value = p.FolderGrouping;
+        LoadPresets(p);
+        showPixelLoupe.Checked = p.Screenshot.ShowPixelLoupe;
+        copyColor.Enabled = showPixelLoupe.Checked;
+        hideMoying.Checked = p.Screenshot.HideMoying;
         historyLayout.Value = p.HistoryLayout;
         historyTime.Value = p.HistoryTime;
         doubleClickToFinish.Checked = p.Screenshot.DoubleClickToFinish;
         pinnedZoom.Checked = p.PinnedZoomEnabled;
         zoomStep.Value = p.ZoomStepPercent;
-        screenshotFolder.Text = p.ScreenshotFolder;
         UpdateArchiveHint();
         windowFrameRate.Value = p.WindowFrameRate;
         speaker.Checked = p.Speaker;
@@ -404,6 +409,24 @@ internal sealed partial class GeneralSettingsPage : UserControl
         return new ArgumentException(message);
     }
 
+    private readonly record struct KeyField(string Label, ShortcutEditor Editor, string Text, int Preset = -1);
+
+    private IEnumerable<KeyField> KeyFields()
+    {
+        foreach (var (label, editor) in shortcuts)
+        {
+            if (editor == autoSave || editor == history || editor == search && !searchEnabled.Checked ||
+                editor == copyColor && !showPixelLoupe.Checked) { continue; }
+            yield return new(label.Text, editor, editor.Text);
+        }
+        for (int i = 0; i < presets.Count; i++)
+        {
+            string prefix = presets.Count > 1 ? $"预设 {i + 1} · " : "";
+            yield return new(prefix + "截图并保存", autoSave, presets[i].AutoSaveKey, i);
+            yield return new(prefix + "历史图片组", history, presets[i].HistoryKey, i);
+        }
+    }
+
     private void ValidateShortcuts(ShortcutEditor? current)
     {
         // 优先标出正在编辑的键。冲突只存在于草稿，保留可编辑状态以便互换两个动作。
@@ -412,46 +435,58 @@ internal sealed partial class GeneralSettingsPage : UserControl
             if (editor.Conflict) { editor.Conflict = false; editor.Invalidate(); }
         }
         string? error = null;
-        ShortcutEditor? field = null;
-        foreach (var (_, box) in shortcuts.OrderByDescending(row => row.Editor == current))
+        var fields = KeyFields().ToArray();
+        KeyField field = default;
+        foreach (var item in fields.OrderByDescending(f => f.Editor == current && (f.Preset < 0 || f.Preset == presetIndex))
+                     .ThenByDescending(f => f.Preset == presetIndex))
         {
-            if (box == search && !searchEnabled.Checked) { continue; }
-            field = box;
-            if (!Shortcut.TryParse(box.Text, out var parsed, box.ForSelection))
+            field = item;
+            var box = item.Editor;
+            if (!Shortcut.TryParse(item.Text, out var parsed, box.ForSelection))
             {
                 error = "请输入有效组合键或使用 Backspace 清除。";
                 break;
             }
             if (parsed.Empty) { continue; }
-            foreach (var (label, other) in shortcuts)
+            foreach (var peerField in fields)
             {
-                if (box == other || other == search && !searchEnabled.Checked) { continue; }
+                if (item == peerField) { continue; }
+                var other = peerField.Editor;
                 if (box == shot && other == autoSave || box == autoSave && other == shot) { continue; }
                 // 选区取色是局部键，只和实际启用的全局动作互斥。
                 if ((box.ForSelection || other.ForSelection) &&
                     (!enable.Checked || (box == shot || other == shot || box == autoSave || other == autoSave) && !captureEnabled.Checked)) { continue; }
-                if (Shortcut.TryParse(other.Text, out var peer, other.ForSelection) && peer == parsed)
+                if (Shortcut.TryParse(peerField.Text, out var peer, other.ForSelection) && peer == parsed)
                 {
-                    error = $"{parsed} 与「{label.Text}」相同，请换键。";
+                    error = $"{parsed} 与「{peerField.Label}」相同，请换键。";
                     break;
                 }
             }
             if (error != null) { break; }
             // 未启用的旧配置不能阻止修改无关选项。新录入的全局键即使总开关关闭也要验证。
-            if (editedKeys.Contains(box) && Shortcut.Valid(parsed))
+            if (editedKeys.Contains((box, item.Text)) && Shortcut.Valid(parsed))
             {
                 error = CheckAvailability?.Invoke(parsed);
                 if (error != null) { break; }
             }
         }
-        if (error != null && field != null)
+        if (error != null)
         {
-            field.Conflict = true;
-            field.Invalidate();
+            // 保存时定位到发生冲突的预设。实时录入时不能因为其它组有误而跳走。
+            if (field.Preset >= 0 && field.Preset != presetIndex)
+            {
+                if (current == null) { SelectPreset(field.Preset); }
+                else { error = field.Label + "：" + error; }
+            }
+            if (field.Preset < 0 || field.Preset == presetIndex)
+            {
+                field.Editor.Conflict = true;
+                field.Editor.Invalidate();
+            }
             shortcutWarning = error;
             feedback.ForeColor = LauncherStyle.Red;
             feedback.Text = error;
-            if (current == null) { throw ValidationError(field, error); }
+            if (current == null) { throw ValidationError(field.Editor, error); }
         }
         else
         {
@@ -468,19 +503,33 @@ internal sealed partial class GeneralSettingsPage : UserControl
         {
             throw ValidationError(folder, "请选择完整的保存目录。");
         }
-        var draft = original with
+        for (int i = 0; i < presets.Count; i++)
+        {
+            var preset = presets[i];
+            if (preset.ConfigurationError() is not string error) { continue; }
+            SelectPreset(i);
+            throw ValidationError(preset.AutoSaveKey.Length == 0 ? autoSave : screenshotFolder, error);
+        }
+        var groups = presets.Where(p => !p.Empty).ToArray();
+        var first = groups.FirstOrDefault() ?? presets[0];
+        return original with
         {
             UiFontSize = fontSize.Value,
-            Screenshot = original.Screenshot with { CopyColorKey = colorKey, DoubleClickToFinish = doubleClickToFinish.Checked },
+            Screenshot = original.Screenshot with
+            {
+                CopyColorKey = colorKey, DoubleClickToFinish = doubleClickToFinish.Checked,
+                ShowPixelLoupe = showPixelLoupe.Checked, HideMoying = hideMoying.Checked
+            },
             ScreenshotKey = shot.Text,
-            AutoSaveKey = autoSave.Text,
-            HistoryKey = history.Text,
-            FolderGrouping = folderGrouping.Value,
+            AutoSaveKey = first.AutoSaveKey,
+            HistoryKey = first.HistoryKey,
+            FolderGrouping = first.Grouping,
+            AdditionalPresets = groups.Skip(1).ToArray(),
             HistoryLayout = historyLayout.Value,
             HistoryTime = historyTime.Value,
             PinnedZoomEnabled = pinnedZoom.Checked,
             ZoomStepPercent = zoomStep.Value,
-            ScreenshotFolder = screenshotFolder.Text.Trim(),
+            ScreenshotFolder = first.Folder,
             RecordKey = record.Text,
             PauseKey = pause.Text,
             SearchKey = search.Text,
@@ -501,10 +550,5 @@ internal sealed partial class GeneralSettingsPage : UserControl
             TrayClickScreenshot = trayShot.Checked,
             ScreenshotEnabled = captureEnabled.Checked
         };
-        if (ScreenshotArchive.ConfigurationError(draft) is string error)
-        {
-            throw ValidationError(string.IsNullOrEmpty(draft.AutoSaveKey) ? autoSave : screenshotFolder, error);
-        }
-        return draft;
     }
 }

@@ -1,6 +1,7 @@
 ﻿using System.Runtime.InteropServices;
 using System.Globalization;
 using System.Text;
+using System.Text.Json;
 
 namespace NTLauncher;
 
@@ -58,6 +59,8 @@ internal sealed record ScreenshotSettings
 {
     public const int MaxMosaicBrushSize = 128;
     public Shortcut CopyColorKey { get; init; } = new(KeyModifiers.None, Keys.C);
+    public bool ShowPixelLoupe { get; init; } = true;
+    public bool HideMoying { get; init; } = true;
     public bool DoubleClickToFinish { get; init; } = true;
     public int ShapeWidth { get; init; } = 5;
     public int StrokeWidth { get; init; } = 2;
@@ -86,6 +89,9 @@ internal sealed record LauncherSettings
     public string ScreenshotFolder { get; init; } = "";
     public ArchiveGrouping FolderGrouping { get; init; } = ArchiveGrouping.Day;
     public string HistoryKey { get; init; } = "";
+    // 第一组沿用旧版四个字段，升级时无需改写配置。其余组作为一个值参与原有的原子保存。
+    public ArchivePreset[] AdditionalPresets { get; init; } = [];
+    public ArchivePreset[] ArchivePresets => [new(AutoSaveKey, ScreenshotFolder, FolderGrouping, HistoryKey), .. AdditionalPresets];
     public HistoryLayout HistoryLayout { get; init; } = HistoryLayout.Vertical;
     public HistoryTimeDisplay HistoryTime { get; init; } = HistoryTimeDisplay.PastDays;
     // 贴图原本只支持移动，旧配置和新安装均不主动接管滚轮。
@@ -134,6 +140,7 @@ internal sealed record LauncherSettings
         [("Screenshot", "Folder")] = ScreenshotFolder,
         [("Screenshot", "FolderGrouping")] = FolderGrouping.ToString(),
         [("Screenshot", "HistoryHotKey")] = HistoryKey,
+        [("Screenshot", "AdditionalPresets")] = JsonSerializer.Serialize(AdditionalPresets),
         [("Screenshot", "HistoryLayout")] = HistoryLayout.ToString(),
         [("Screenshot", "HistoryTime")] = HistoryTime.ToString(),
         [("Screenshot", "PinnedZoomEnabled")] = Flag(PinnedZoomEnabled),
@@ -155,6 +162,8 @@ internal sealed record LauncherSettings
         [("Recording", "Cursor")] = Flag(Pointer),
         [("Recording", "ClickHighlight")] = Flag(Clicks),
         [("Screenshot", "CopyColorKey")] = Screenshot.CopyColorKey.ToString(),
+        [("Screenshot", "ShowPixelLoupe")] = Flag(Screenshot.ShowPixelLoupe),
+        [("Screenshot", "HideMoying")] = Flag(Screenshot.HideMoying),
         [("Screenshot", "DoubleClickToFinish")] = Flag(Screenshot.DoubleClickToFinish),
         [("Screenshot", "ShapeWidth")] = Screenshot.ShapeWidth.ToString(CultureInfo.InvariantCulture),
         [("Screenshot", "StrokeWidth")] = Screenshot.StrokeWidth.ToString(CultureInfo.InvariantCulture),
@@ -188,9 +197,11 @@ internal sealed class SettingsFile
         var previous = before.Values();
         var current = doc.Settings();
         // 快捷键、目录和分类一起决定截图的去向，避免并发修改后写入未经确认的路径。
-        static (string, string, ArchiveGrouping, string) Archive(LauncherSettings s) =>
-            (s.AutoSaveKey, s.ScreenshotFolder, s.FolderGrouping, s.HistoryKey);
-        if (Archive(edited) != Archive(before) && Archive(current) != Archive(before) && Archive(current) != Archive(edited))
+        var previousPresets = before.ArchivePresets;
+        var editedPresets = edited.ArchivePresets;
+        var currentPresets = current.ArchivePresets;
+        if (!editedPresets.SequenceEqual(previousPresets) && !currentPresets.SequenceEqual(previousPresets) &&
+            !currentPresets.SequenceEqual(editedPresets))
         {
             throw new IOException("截图与历史设置刚被修改，请重新打开通用设置。");
         }
@@ -317,6 +328,23 @@ internal sealed class SettingsFile
         }
         private bool Bool(string section, string key, bool fallback) => bool.TryParse(Get(section, key, ""), out var b) ? b : fallback;
 
+        private ArchivePreset[] ReadPresets()
+        {
+            string value = Get("Screenshot", "AdditionalPresets", "");
+            if (value.Length == 0) { return []; }
+            try
+            {
+                var presets = JsonSerializer.Deserialize<ArchivePreset[]>(value);
+                return presets?.Where(p => p is { AutoSaveKey: not null, Folder: not null, HistoryKey: not null })
+                    .Select(p => p.Normalize()).ToArray() ?? [];
+            }
+            catch (JsonException)
+            {
+                // 不让手工损坏的附加预设阻断主程序启动，修改其它偏好时仍保留原始配置行。
+                return [];
+            }
+        }
+
         public LauncherSettings Settings()
         {
             var d = new LauncherSettings();
@@ -335,6 +363,8 @@ internal sealed class SettingsFile
                 Screenshot = d.Screenshot with
                 {
                     CopyColorKey = Shortcut.TryParse(copyColor, out var key, forSelection: true) ? key : d.Screenshot.CopyColorKey,
+                    ShowPixelLoupe = Bool("Screenshot", "ShowPixelLoupe", d.Screenshot.ShowPixelLoupe),
+                    HideMoying = Bool("Screenshot", "HideMoying", d.Screenshot.HideMoying),
                     DoubleClickToFinish = Bool("Screenshot", "DoubleClickToFinish", d.Screenshot.DoubleClickToFinish),
                     ShapeWidth = screenshotNumber("ShapeWidth", d.Screenshot.ShapeWidth, 1, 32),
                     StrokeWidth = screenshotNumber("StrokeWidth", d.Screenshot.StrokeWidth, 1, 32),
@@ -364,6 +394,7 @@ internal sealed class SettingsFile
                 FolderGrouping = Enum.TryParse<ArchiveGrouping>(Get("Screenshot", "FolderGrouping", ""), true, out var grouping)
                     && Enum.IsDefined(grouping) ? grouping : d.FolderGrouping,
                 HistoryKey = hotkey("Screenshot", "HistoryHotKey", d.HistoryKey),
+                AdditionalPresets = ReadPresets(),
                 HistoryLayout = Enum.TryParse<HistoryLayout>(Get("Screenshot", "HistoryLayout", ""), true, out var layout)
                     && Enum.IsDefined(layout) ? layout : d.HistoryLayout,
                 HistoryTime = Enum.TryParse<HistoryTimeDisplay>(Get("Screenshot", "HistoryTime", ""), true, out var time)

@@ -7,6 +7,7 @@ namespace NTLauncher.History;
 internal sealed partial class HistoryForm : Form
 {
     private readonly string folder;
+    internal string Folder => folder;
     private readonly UiFonts fonts;
     internal Action<string>? RecycleFile { get; init; }
     internal Action<Bitmap, Rectangle> ShowPin { get; init; } = (image, bounds) => new PinnedCaptureForm(image, bounds).Show();

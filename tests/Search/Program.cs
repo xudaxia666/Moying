@@ -66,6 +66,7 @@ internal static partial class Program
             if (args.FirstOrDefault() == "--window-visibility") { CheckWindowVisibility(work, args); return 0; }
             if (args.FirstOrDefault() == "--long-capture") { CheckLongImages(work, args); return 0; }
             if (args.FirstOrDefault() == "--history") { HistoryTests(work, args.ElementAtOrDefault(1)); return 0; }
+            if (args.FirstOrDefault() == "--archive-presets") { ArchivePresets(work, args); return 0; }
             if (args.FirstOrDefault() == "--annotation") { AnnotationMenus(args.ElementAtOrDefault(1)); return 0; }
             if (args.FirstOrDefault() == "--window-snap") { WindowSnapTests(); WindowDetailTests(work); return 0; }
             if (args.FirstOrDefault() == "--capture-share") { CaptureShareTests(work, args.ElementAtOrDefault(1)); return 0; }

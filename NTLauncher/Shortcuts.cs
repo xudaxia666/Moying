@@ -274,22 +274,27 @@ internal sealed class ShortcutEditor : Control, IMessageFilter
 
 internal sealed class ShortcutRegistry : IDisposable
 {
+    internal readonly record struct Binding(CaptureAction Action, Shortcut Key, ArchivePreset? Preset)
+    {
+        // 普通截图和保存同键时只有一条系统消息，两个功能均视为可用。
+        internal bool Matches(CaptureAction action) => Action == action ||
+            action == CaptureAction.AutoSave && Action == CaptureAction.Screenshot && Preset != null;
+    }
     private readonly IntPtr window;
     private readonly Dictionary<Shortcut, int> owned = new();
-    private Dictionary<int, (CaptureAction Action, Shortcut Key)> dispatch = new();
+    private Dictionary<int, Binding> dispatch = new();
     private int nextId = 0x3100;
     public ElevatedScreenshotHotKey? Elevated { get; private set; }
-    public Shortcut ScreenshotKey => dispatch.Values.FirstOrDefault(v => v.Action == CaptureAction.Screenshot).Key;
+    public Shortcut ScreenshotKey => Screenshot.Key;
     public ShortcutRegistry(IntPtr windowHandle)
     {
         window = windowHandle;
     }
-    public bool Resolve(int id, out (CaptureAction Action, Shortcut Key) result) => dispatch.TryGetValue(id, out result);
-    private bool sharedScreenshotKey;
-    public bool Active(CaptureAction action) => dispatch.Values.Any(v => v.Action == action ||
-        action == CaptureAction.AutoSave && sharedScreenshotKey && v.Action == CaptureAction.Screenshot);
-    public bool SavesScreenshot(CaptureAction action) =>
-        action == CaptureAction.AutoSave || action == CaptureAction.Screenshot && sharedScreenshotKey;
+    public bool Resolve(int id, out Binding result) => dispatch.TryGetValue(id, out result);
+    internal Binding Screenshot => dispatch.Values.FirstOrDefault(v => v.Action == CaptureAction.Screenshot);
+    internal ArchivePreset[] Presets(CaptureAction action) =>
+        dispatch.Values.Where(v => v.Matches(action)).Select(v => v.Preset).OfType<ArchivePreset>().ToArray();
+    public bool Active(CaptureAction action) => dispatch.Values.Any(v => v.Matches(action));
 
     // 仅在录入新键时短暂试注册。已归本实例持有的键（含管理员截图键）可以在动作之间互换。
     public string? CheckAvailability(Shortcut key)
@@ -344,47 +349,60 @@ internal sealed class ShortcutRegistry : IDisposable
         }
     }
 
-    private static IEnumerable<(CaptureAction Action, string Key)> Bindings(LauncherSettings p, bool archive, bool shared)
+    private static IEnumerable<(CaptureAction Action, string Key, ArchivePreset? Preset)> Bindings(LauncherSettings p, List<string> errors)
     {
-        if (!p.HotkeysEnabled)
+        var presets = p.ArchivePresets;
+        var valid = new List<ArchivePreset>();
+        for (int i = 0; i < presets.Length; i++)
         {
-            yield break;
+            var preset = presets[i];
+            if (preset.Empty) { continue; }
+            if (preset.ConfigurationError() is string problem)
+            {
+                errors.Add(presets.Length == 1 ? problem : $"预设 {i + 1}：{problem}");
+                continue;
+            }
+            valid.Add(preset);
         }
+        if (!p.HotkeysEnabled) { yield break; }
+        // 仅允许一组复用普通截图键。连同目录一起绑定到原来的消息和管理员助手。
+        ArchivePreset? shared = null;
         if (p.ScreenshotEnabled)
         {
-            yield return (CaptureAction.Screenshot, p.ScreenshotKey);
+            if (Shortcut.TryParse(p.ScreenshotKey, out var regular))
+            {
+                shared = valid.FirstOrDefault(preset => Shortcut.TryParse(preset.AutoSaveKey, out var key) && key == regular);
+            }
+            yield return (CaptureAction.Screenshot, p.ScreenshotKey, shared);
         }
-        yield return (CaptureAction.Record, p.RecordKey);
-        yield return (CaptureAction.Pause, p.PauseKey);
-        if (p.FileSearchEnabled) { yield return (CaptureAction.Search, p.SearchKey); }
-        // 普通截图先注册，同键时沿用它的消息和管理员助手，绝不重复向 Windows 注册。
-        if (archive)
+        yield return (CaptureAction.Record, p.RecordKey, null);
+        yield return (CaptureAction.Pause, p.PauseKey, null);
+        if (p.FileSearchEnabled) { yield return (CaptureAction.Search, p.SearchKey, null); }
+        foreach (var preset in valid)
         {
-            if (p.ScreenshotEnabled && !shared) { yield return (CaptureAction.AutoSave, p.AutoSaveKey); }
-            yield return (CaptureAction.History, p.HistoryKey);
+            if (p.ScreenshotEnabled && !ReferenceEquals(preset, shared))
+            {
+                yield return (CaptureAction.AutoSave, preset.AutoSaveKey, preset);
+            }
+            yield return (CaptureAction.History, preset.HistoryKey, preset);
         }
     }
     public List<string> Apply(LauncherSettings prefs, Action commit, bool startup = false)
     {
-        var desired = new Dictionary<int, (CaptureAction, Shortcut)>();
+        var desired = new Dictionary<int, Binding>();
         var reserved = new List<Shortcut>();
         var errors = new List<string>();
-        string? problem = ScreenshotArchive.ConfigurationError(prefs);
-        if (problem != null) { errors.Add(problem); }
-        bool archive = problem == null && prefs.AutoSaveKey.Length != 0;
-        bool shared = archive && Shortcut.TryParse(prefs.ScreenshotKey, out var regular) &&
-            Shortcut.TryParse(prefs.AutoSaveKey, out var save) && regular == save;
         try
         {
-            foreach (var (action, text) in Bindings(prefs, archive, shared))
+            foreach (var (action, text, preset) in Bindings(prefs, errors))
             {
                 if (string.IsNullOrWhiteSpace(text))
                 {
                     continue;
                 }
-                if (!Shortcut.TryParse(text, out var key) || desired.Values.Any(a => a.Item2 == key))
+                if (!Shortcut.TryParse(text, out var key) || desired.Values.Any(a => a.Key == key))
                 {
-                    errors.Add(Shortcut.Caption(action) + " 的组合键重复或无效");
+                    errors.Add($"{Shortcut.Caption(action)} 的组合键 {text} 重复或无效");
                     continue;
                 }
                 if (!owned.TryGetValue(key, out int id))
@@ -403,7 +421,7 @@ internal sealed class ShortcutRegistry : IDisposable
                     owned.Add(key, id);
                     reserved.Add(key);
                 }
-                desired.Add(id, (action, key));
+                desired.Add(id, new(action, key, preset));
             }
             if (errors.Count > 0 && !startup)
             {
@@ -421,7 +439,6 @@ internal sealed class ShortcutRegistry : IDisposable
             }
         }
         dispatch = desired;
-        sharedScreenshotKey = shared;
         if (Elevated is { } worker && worker.Key != ScreenshotKey)
         {
             // 截图键和录屏键互换时旧键仍在 desired 内。保存成功后把它还给普通注册，不能让辅助进程触发录屏。

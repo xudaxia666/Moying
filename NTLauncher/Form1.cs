@@ -91,11 +91,7 @@ internal sealed partial class Form1 : Form
         Controls.AddRange([home, settings, about, header]);
         shotTile.Click += (_, _) => TakeScreenshot();
         recordTile.Click += (_, _) => BeginSelection();
-        historyTile.Click += (_, _) =>
-        {
-            if (shortcuts?.Active(CaptureAction.History) == true) { OpenHistory(); }
-            else { ShowPage(true); settings.ShowArchiveSettings(); }
-        };
+        historyTile.Click += (_, _) => ChooseHistory();
         searchTile.Click += (_, _) => OpenSearch();
         files.Click += (_, _) => OpenFolder();
         settingsTab.Click += (_, _) => ShowPage(true);
@@ -205,12 +201,29 @@ internal sealed partial class Form1 : Form
         catch (Exception e) { MessageBox.Show(e.GetBaseException().Message, "文件搜索"); }
     }
 
-    private void OpenHistory()
+    private void ChooseHistory()
+    {
+        var presets = shortcuts?.Presets(CaptureAction.History) ?? [];
+        if (presets.Length == 0) { ShowPage(true); settings.ShowArchiveSettings(); return; }
+        if (presets.Length == 1) { OpenHistory(presets[0]); return; }
+        var choices = new ToolbarPopup(historyTile);
+        foreach (var preset in presets)
+        {
+            choices.AddChoice($"{preset.HistoryKey}  ·  {preset.Folder}", () => OpenHistory(preset));
+        }
+        choices.Open(preferBelow: true);
+    }
+
+    private void OpenHistory(ArchivePreset preset)
     {
         if (exiting || picker != null || CapturingLong || Form.ActiveForm?.Modal == true ||
-            shortcuts?.Active(CaptureAction.History) != true) { return; }
-        if (historyWindow is { IsDisposed: false }) { historyWindow.Close(); return; }
-        var popup = new HistoryForm(prefs.ScreenshotFolder, prefs.UiFontSize, prefs.HistoryLayout)
+            shortcuts?.Presets(CaptureAction.History).Contains(preset) != true) { return; }
+        if (historyWindow is { IsDisposed: false } current)
+        {
+            current.Close();
+            if (current.Folder == preset.Folder) { return; }
+        }
+        var popup = new HistoryForm(preset.Folder, prefs.UiFontSize, prefs.HistoryLayout)
         {
             ShowPin = ShowPin, ReadZoomStep = CurrentZoomStep, TimeDisplay = prefs.HistoryTime
         };
@@ -354,15 +367,27 @@ internal sealed partial class Form1 : Form
         }
         string key(CaptureAction a, string configured) => shortcuts?.Active(a) == true ? configured : string.IsNullOrEmpty(configured) || !prefs.HotkeysEnabled ? "未设快捷键" : "快捷键未启用";
         shotTile.Detail = key(CaptureAction.Screenshot, prefs.ScreenshotKey);
-        shotTile.Subtitle = shortcuts?.Active(CaptureAction.AutoSave) == true ? "截图并保存   " + prefs.AutoSaveKey : "";
+        var saves = shortcuts?.Presets(CaptureAction.AutoSave) ?? [];
+        shotTile.Subtitle = saves.Length switch
+        {
+            0 => "",
+            1 => "截图并保存   " + saves[0].AutoSaveKey,
+            _ => $"截图并保存   {saves.Length} 组预设"
+        };
         recordTile.Detail = key(CaptureAction.Record, prefs.RecordKey);
-        bool hasHistory = shortcuts?.Active(CaptureAction.History) == true;
-        historyTile.Detail = hasHistory ? prefs.HistoryKey : "设置快捷键";
+        var histories = shortcuts?.Presets(CaptureAction.History) ?? [];
+        historyTile.Detail = histories.Length switch
+        {
+            0 => "设置快捷键",
+            1 => histories[0].HistoryKey,
+            _ => $"选择图片组（{histories.Length}）"
+        };
         searchTile.Enabled = prefs.FileSearchEnabled;
         searchTile.Detail = prefs.FileSearchEnabled ? key(CaptureAction.Search, prefs.SearchKey) : "已停用";
         historyTile.Invalidate();
         searchTile.Invalidate();
-        tips.SetToolTip(historyTile, hasHistory ? prefs.ScreenshotFolder : "在「截图与历史」中设置目录和快捷键");
+        tips.SetToolTip(historyTile, histories.Length == 0 ? "在「截图与历史」中设置目录和快捷键" :
+            string.Join(Environment.NewLine, histories.Select(p => $"{p.HistoryKey}  ·  {p.Folder}")));
         tips.SetToolTip(searchTile, prefs.FileSearchEnabled ? searchTile.Detail : "请在「启动与托盘」中启用文件搜索");
         shotTile.Enabled = trayShot.Enabled = prefs.ScreenshotEnabled;
         shotTile.Invalidate();
@@ -384,7 +409,8 @@ internal sealed partial class Form1 : Form
         files.AccessibleDescription = prefs.Folder;
         files.Invalidate();
         tips.SetToolTip(files, prefs.Folder);
-        tips.SetToolTip(shotTile, shotTile.Subtitle.Length == 0 ? shotTile.Detail : "点击仅截图，按 " + prefs.AutoSaveKey + " 截图并保存");
+        tips.SetToolTip(shotTile, saves.Length == 0 ? shotTile.Detail : "点击仅截图，按快捷键截图并保存" + Environment.NewLine +
+            string.Join(Environment.NewLine, saves.Select(p => $"{p.AutoSaveKey}  ·  {p.Folder}")));
         tips.SetToolTip(recordTile, recordTile.Detail);
         notice.Text = hotkeyError;
         notice.Visible = notice.Text.Length > 0;
@@ -398,7 +424,7 @@ internal sealed partial class Form1 : Form
         bool autoChanged = next.AutoElevateScreenshotHotKey != prefs.AutoElevateScreenshotHotKey;
         bool changedKeys = next.HotkeysEnabled != prefs.HotkeysEnabled || next.ScreenshotEnabled != prefs.ScreenshotEnabled ||
             next.ScreenshotKey != prefs.ScreenshotKey || next.RecordKey != prefs.RecordKey || next.PauseKey != prefs.PauseKey ||
-            next.AutoSaveKey != prefs.AutoSaveKey || next.HistoryKey != prefs.HistoryKey || next.ScreenshotFolder != prefs.ScreenshotFolder ||
+            !next.ArchivePresets.SequenceEqual(prefs.ArchivePresets) ||
             next.SearchKey != prefs.SearchKey || next.FileSearchEnabled != prefs.FileSearchEnabled;
         void Commit()
         {
@@ -480,12 +506,18 @@ internal sealed partial class Form1 : Form
             toolbar.BringForward();
             return;
         }
-        bool fromHome = Visible, fromBar = toolbar is { Visible: true, Busy: false };
+        bool hideLauncher = mode != CaptureMode.Screenshot || prefs.Screenshot.HideMoying;
+        bool fromHome = hideLauncher && Visible, fromBar = hideLauncher && toolbar is { Visible: true, Busy: false };
         var foreground = WindowHideLease.GetForegroundWindow();
-        ShareCard.Dismiss();
-        historyWindow?.Close();
-        Hide();
-        toolbar?.SuspendSelection();
+        // 冻结桌面与窗口层级前保留可见的墨影窗体，让单击贴合和手动框选得到同一幅画面。
+        void HideLauncher()
+        {
+            ShareCard.Dismiss();
+            historyWindow?.Close();
+            Hide();
+            toolbar?.SuspendSelection();
+        }
+        if (hideLauncher) { HideLauncher(); }
         DwmFlush();
         try
         {
@@ -516,6 +548,13 @@ internal sealed partial class Form1 : Form
                         result?.Dispose();
                         lease?.Dispose();
                         return;
+                    }
+                    // 从截图切换到实时采集后，沿用录屏、长截图原来的避让和工具条恢复逻辑。
+                    if (!hideLauncher && (action == ImageAction.Long || selected != null && selectedMode == CaptureMode.Recording))
+                    {
+                        fromBar = toolbar is { Visible: true, Busy: false };
+                        HideLauncher();
+                        DwmFlush();
                     }
                     if (action != ImageAction.None)
                     {
@@ -566,7 +605,8 @@ internal sealed partial class Form1 : Form
                         }
                         else if (fromHome)
                         {
-                            ShowPage(false);
+                            Show();
+                            Activate();
                         }
                     }
                 }));
@@ -574,19 +614,20 @@ internal sealed partial class Form1 : Form
             surface.Show();
             surface.Activate();
         }
-        catch (Exception ex) { picker = null; if (fromBar) { toolbar?.RestoreSelection(); } else if (fromHome) { ShowPage(false); } MessageBox.Show(ex.GetBaseException().Message, "选择录制范围"); }
+        catch (Exception ex) { picker = null; if (fromBar) { toolbar?.RestoreSelection(); } else if (fromHome) { Show(); Activate(); } MessageBox.Show(ex.GetBaseException().Message, "选择录制范围"); }
     }
     protected override void WndProc(ref Message m)
     {
         if (m.Msg == HotKey.WM_HOTKEY && shortcuts != null && shortcuts.Resolve(m.WParam.ToInt32(), out var command))
         {
-            HandleShortcut(command.Action, command.Key);
+            HandleShortcut(command);
             return;
         }
         base.WndProc(ref m);
     }
-    private void HandleShortcut(CaptureAction action, Shortcut key)
+    private void HandleShortcut(ShortcutRegistry.Binding command)
     {
+        var (action, key, preset) = command;
         if (currentPage == LauncherPage.Settings && Visible && settings.ActiveEditor is { } editor)
         {
             editor.CaptureShortcut(key);
@@ -603,11 +644,10 @@ internal sealed partial class Form1 : Form
                 break;
             case CaptureAction.Screenshot:
             case CaptureAction.AutoSave:
-                OpenWorkspace(CaptureMode.Screenshot, shortcuts?.SavesScreenshot(action) == true
-                    ? new ScreenshotArchive(prefs.ScreenshotFolder, prefs.FolderGrouping) : null);
+                OpenWorkspace(CaptureMode.Screenshot, preset == null ? null : new ScreenshotArchive(preset.Folder, preset.Grouping));
                 break;
             case CaptureAction.History:
-                OpenHistory();
+                if (preset != null) { OpenHistory(preset); }
                 break;
             case CaptureAction.Record:
                 if (toolbar?.Busy == true)
@@ -800,7 +840,7 @@ internal sealed partial class Form1 : Form
         }
         if (pressed)
         {
-            HandleShortcut(CaptureAction.Screenshot, worker.Key);
+            HandleShortcut(shortcuts.Screenshot);
             return;
         }
         try
