@@ -4,7 +4,7 @@
 
 墨影（Moying）是 Windows x64 独立桌面工具，支持截图、标注、滚动长截图、文字识别、翻译、录屏和本地文件搜索。构建与运行均无需安装 QQ 或携带 QQ 截图组件。录屏使用 ScreenRecorderLib 7.0.1 和 Windows Media Foundation 生成 H.264 MP4。[上游启动器](https://github.com/acomma/QQScreenShotLauncher/tree/1.0.3) · [录制交互参考](https://github.com/webadderallorg/Recordly/blob/main/README.zh-CN.md)
 
-**[下载 1.4.0 安装版](https://github.com/xudaxia666/Moying/releases/download/v1.4.0/Moying-1.4.0-win-x64-Setup.exe)** · **[下载 1.4.0 免安装版](https://github.com/xudaxia666/Moying/releases/download/v1.4.0/Moying-1.4.0-win-x64-Portable.zip)** · [版本说明及 SHA-256](https://github.com/xudaxia666/Moying/releases/tag/v1.4.0) · [文件搜索验收](docs/native-search-delivery.md) · [截图与识别性能](docs/performance-2026-12-17.md) · [界面署名许可](LICENSE)
+**[下载 1.4.1 安装版](https://github.com/xudaxia666/Moying/releases/download/v1.4.1/Moying-1.4.1-win-x64-Setup.exe)** · **[下载 1.4.1 免安装版](https://github.com/xudaxia666/Moying/releases/download/v1.4.1/Moying-1.4.1-win-x64-Portable.zip)** · [版本说明及 SHA-256](https://github.com/xudaxia666/Moying/releases/tag/v1.4.1) · [文件搜索验收](docs/native-search-delivery.md) · [截图与识别性能](docs/performance-2026-12-17.md) · [界面署名许可](LICENSE)
 
 <p>
   <img src="docs/images/history-gallery.png" width="33%" alt="历史图片组按日期浏览，截图时间全部常驻" />
@@ -18,7 +18,7 @@
 - **安装版** 支持开始菜单入口和卸载。安装程序会检查 [Microsoft Visual C++ x64 运行库](https://aka.ms/vs/17/release/vc_redist.x64.exe)。升级前从托盘退出旧版，安装到原目录，原有配置和离线模型将保留。
 - **免安装版** 随附应用本地的 x64 VC++ 运行库。完整解压 ZIP 到当前用户可写的位置，运行 `Moying\Moying.exe`。更新前先退出，解压到空目录，按需迁移旧目录的 `config.ini` 和 `TranslationModels`，避免覆盖个人设置。索引仍存放在当前用户的本地应用数据目录。
 
-安装包未使用 Windows Authenticode 签名。请核对发布页中对应的 `.sha256` 文件，例如在 PowerShell 运行 `Get-FileHash .\Moying-1.4.0-win-x64-Portable.zip -Algorithm SHA256`。
+安装包未使用 Windows Authenticode 签名。请核对发布页中对应的 `.sha256` 文件，例如在 PowerShell 运行 `Get-FileHash .\Moying-1.4.1-win-x64-Portable.zip -Algorithm SHA256`。
 
 双击 `Moying.exe` 或单击托盘图标打开墨影。同一 Windows 用户在同一登录会话中共享一个托盘实例。再次双击其他目录里的墨影会调出已运行的实例，重复以 `--tray` 启动会静默退出。通用设置中可以选择让托盘单击直接截图。
 
@@ -57,7 +57,7 @@
 
 在「通用设置 → 截图与历史」调整以下两项后，点「保存设置」生效。
 
-- **截图时间**　默认「仅往日常驻」，今天的时间在悬停时显示。选「全部常驻」可随时看到每张图的时间，选「仅悬停显示」只显示指针所在图片的时间。横排和竖排都适用。时间位于缩略图左下角，往日图片还会显示月日。
+- **截图时间**　默认「仅往日常驻」，今天的时间在悬停时显示。选「全部常驻」可随时看到每张图的时间，选「仅悬停显示」只显示指针所在图片的时间。横排和竖排都适用。缩略图左下角统一显示时分秒（如 `20:17:04`），日期可在顶部和时间轴查看。
 - **文件分类**　可按天（`2026-12-26`、`20261226`、`2026年12月26日`）、按月（`2026-12`）、按年（`2026年`）建子文件夹，也可直接保存到截图目录。下方示例跟随选择更新。默认沿用第一种格式，切换分类只影响新截图。
 
 按下专用截图键的本地时间决定保存路径。Windows 文件名使用连字符分隔时分秒，例如 `2026-12-26\墨影-2026-12-26 18-15-07.png`，同秒重名时依次追加 `-1`、`-2`。更换目录只影响以后的截图和历史浏览范围。「清空存储设置」保存后停用两个专用按键，恢复默认分类、排版和时间显示，保留已有图片和贴图缩放偏好。

@@ -378,12 +378,15 @@ internal static partial class Program
         var folder = Directory.CreateDirectory(Path.Combine(work, "悬浮按钮")).FullName;
         var store = new ScreenshotArchive(folder);
         using var source = new Bitmap(960, 540);
-        var time = DateTime.Today.AddHours(12);
-        foreach (var color in new[] { Color.FromArgb(232, 228, 220), Color.FromArgb(16, 38, 60) })
+        var today = DateTime.Today;
+        foreach (var (color, time) in new[]
+        {
+            (Color.FromArgb(232, 228, 220), today.Add(new TimeSpan(8, 46, 9))),
+            (Color.FromArgb(16, 38, 60), today.AddDays(-1).Add(new TimeSpan(20, 17, 4)))
+        })
         {
             using (var g = Graphics.FromImage(source)) { g.Clear(color); }
             store.Save(source, time);
-            time = time.AddDays(-1);
         }
         foreach (var layout in Enum.GetValues<HistoryLayout>())
         {
@@ -418,12 +421,12 @@ internal static partial class Program
             }
             popup.DrawToBitmap(frame, popup.ClientRectangle);
             Check(!StampVisible(true) && StampVisible(false) &&
-                stamps.Values.Any(s => s.Stamp == DateTime.Today.AddDays(-1).ToString("MM-dd") + "  12:00:00"),
-                $"{layout} 今天默认不显示时间，昨天常显月日和时分秒");
+                stamps.Values.Any(s => s.Stamp == "20:17:04"),
+                $"{layout} 今天默认不显示时间，昨天常驻时间仅显示时分秒");
             MoveOver(popup, 145, 137);
             Check(ButtonsAt(0, 0) && HiddenAt(dx, dy), $"{layout} 只显示悬停图片的按钮");
             popup.DrawToBitmap(frame, popup.ClientRectangle);
-            Check(StampVisible(true) && StampVisible(false) && stamps.Values.Any(s => s.Stamp == "12:00:00"),
+            Check(StampVisible(true) && StampVisible(false) && stamps.Values.Any(s => s.Stamp == "08:46:09"),
                 $"{layout} 悬停今天仅显示时分秒，往日时间不受影响");
             var lightTop = frame.GetPixel(x - P(9), top);
             var lightBottom = frame.GetPixel(x - P(9), bottom);

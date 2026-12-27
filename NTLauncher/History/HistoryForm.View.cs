@@ -182,10 +182,10 @@ internal sealed partial class HistoryForm
             bool isToday = DateOnly.FromDateTime(item.Time) == today;
             if (hovered || TimeDisplay == HistoryTimeDisplay.Always || (TimeDisplay == HistoryTimeDisplay.PastDays && !isToday))
             {
-                // 时间标签只改变可见性，今天省略月日。图钉和删除的热区仍然只在悬停时出现。
+                // 日期由标题和时间轴展示，缩略图统一只显示时分秒。图钉和删除的热区仍然只在悬停时出现。
                 if (!stamps.TryGetValue(item, out var stamp))
                 {
-                    string text = item.Time.ToString(isToday ? "HH:mm:ss" : "MM-dd  HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture);
+                    string text = item.Time.ToString("HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture);
                     stamp = (text, TextRenderer.MeasureText(g, text, fonts.Compact, Size.Empty, Line).Width + P(10));
                     stamps.Add(item, stamp);
                 }
