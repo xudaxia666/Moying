@@ -146,7 +146,7 @@ internal sealed partial class RecordingAreaForm
         AddIcon(CaptureIcon.Pen, "画笔", _ => Use(ScreenshotTool.Pen));
         AddToolGroup(CaptureIcon.Number, "序号", "文本 / 序号", () => lastMark);
         Separator();
-        AddToolGroup(CaptureIcon.Mosaic, "马赛克", "马赛克 / 高亮 / 水印", () => lastEffect);
+        AddToolGroup(CaptureIcon.Mosaic, "马赛克", "马赛克 / 高亮 / 水印 / 一键打码 / 打码规则", () => lastEffect);
         Separator();
         AddIcon(CaptureIcon.Pin, "钉在桌面", _ => RunImageAction(ImageAction.Pin));
         AddIcon(CaptureIcon.Long, "长截图", _ => SwitchMode(CaptureMode.Long));
@@ -218,7 +218,8 @@ internal sealed partial class RecordingAreaForm
             button.KeyDown += OpenChoices;
         }
     }
-    private void Separator() => editBar.Controls.Add(new Panel { BackColor = Color.FromArgb(82, 82, 82), Size = new Size(ScalePx(1), ScalePx(18)), Anchor = AnchorStyles.Left, Margin = new Padding(ScalePx(3), 0, ScalePx(3), 0) });
+    private Panel Divider() => new() { BackColor = Color.FromArgb(82, 82, 82), Size = new Size(ScalePx(1), ScalePx(18)), Anchor = AnchorStyles.Left, Margin = new Padding(ScalePx(3), 0, ScalePx(3), 0) };
+    private void Separator() => editBar.Controls.Add(Divider());
     private void MenuAt(Control owner, params (string Text, CaptureIcon Icon, Action Action)[] options)
     {
         var menu = new ToolbarPopup(owner, 150, annotation: true);
@@ -375,7 +376,18 @@ internal sealed partial class RecordingAreaForm
         UpdateSelectionHint(MousePosition);
         Invalidate();
     }
-    private async void PreviewRedaction()
+    private void ShowRedactionRules()
+    {
+        pixelLoupe?.Hide();
+        using var rules = new RedactionRulesForm(Font);
+        rules.ShowDialog(this);
+        editing?.Focus();
+    }
+
+    private void PreviewRedaction() => RunRedaction(automatic: false);
+    private void ApplyAutoMosaic() => RunRedaction(automatic: true);
+
+    private async void RunRedaction(bool automatic)
     {
         if (editing == null || redacting != null)
         {
@@ -383,9 +395,19 @@ internal sealed partial class RecordingAreaForm
         }
         var job = new CancellationTokenSource();
         redacting = job;
+        pixelLoupe?.Hide();
         try
         {
-            await PrivacyRedaction.ApplyAsync(this, editing, job.Token);
+            var count = await PrivacyRedaction.ApplyAsync(this, editing, automatic, job.Token);
+            if (editing == null || IsDisposed || Disposing) { return; }
+            editing.Focus();
+            if (automatic && count.HasValue)
+            {
+                var button = autoMosaic.Visible ? autoMosaic : iconButtons[CaptureIcon.Mosaic];
+                string message = count == 0 ? "未匹配到敏感文字，请检查是否需要手动打码。"
+                    : $"已打码 {count} 处，Ctrl+Z 可撤销。请检查是否有遗漏。";
+                hoverTips.Show(message, button, 0, button.Height, 3600);
+            }
         }
         catch (OperationCanceledException) when (job.IsCancellationRequested) { }
         catch (Exception ex) { if (!IsDisposed && !Disposing) { MessageBox.Show(this, ex.Message, "隐私打码"); } }

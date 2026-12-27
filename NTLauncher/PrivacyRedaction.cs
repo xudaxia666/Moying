@@ -13,10 +13,8 @@ internal static class PrivacyRedaction
         @"(?<email>[A-Za-z0-9_+%-]+(?:\.[A-Za-z0-9_+%-]+)*@(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?[.·。])+[A-Za-z]{2,63})",
         RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(250));
 
-    internal static IReadOnlyList<Candidate> Find(IReadOnlyList<LocalOcr.Word[]> lines, Size size)
+    private static IEnumerable<(string Text, Rectangle[] Positions)> TextRuns(IReadOnlyList<LocalOcr.Word[]> lines, bool partial)
     {
-        var result = new List<Candidate>();
-        var seen = new HashSet<Rectangle>();
         foreach (var line in lines)
         {
             var text = new StringBuilder();
@@ -25,50 +23,167 @@ internal static class PrivacyRedaction
             foreach (var word in line)
             {
                 // OCR 往往把邮箱标点与数字分成多个词；仅连接同一行邻近的词，避免横跨表格栏位。
-                if (previous is Rectangle last && word.Bounds.Left - last.Right > Math.Max(last.Height, word.Bounds.Height))
+                // 全角冒号两侧常有接近一个字的留白，小字还可能被认成「《」。仅在分隔符两侧放宽间距。
+                bool separator = partial && (word.Text is "：" or ":" or "《" || text.Length > 0 && text[^1] is ':' or '=' or '《');
+                if (previous is Rectangle last && word.Bounds.Left - last.Right >
+                    Math.Max(last.Height, word.Bounds.Height) * (separator ? 1.6 : 1))
                 {
-                    text.Append('\u001f');
-                    positions.Add(Rectangle.Empty);
+                    if (text.Length > 0) { yield return (text.ToString(), positions.ToArray()); }
+                    text.Clear();
+                    positions.Clear();
                 }
-                foreach (char c in word.Text.Normalize(NormalizationForm.FormKC))
+                var normalized = word.Text.Normalize(NormalizationForm.FormKC);
+                var bounds = word.Bounds;
+                int total = partial ? normalized.Sum(Advance) : 0, offset = 0;
+                foreach (char c in normalized)
                 {
-                    if (char.IsWhiteSpace(c))
+                    // Windows OCR 给出词框。单个词常常包含整串号码，按词内的字宽比例拆分，
+                    // 下一词重新用真实坐标起算，分组空格不会把后四位向左推。
+                    var box = bounds;
+                    if (partial && normalized.Length > 1 && bounds.Width >= normalized.Length)
                     {
-                        continue;
+                        int left = bounds.X + (int)Math.Floor(bounds.Width * (double)offset / total);
+                        offset += Advance(c);
+                        int right = bounds.X + (int)Math.Ceiling(bounds.Width * (double)offset / total);
+                        box = Rectangle.FromLTRB(left, bounds.Top, right, bounds.Bottom);
                     }
-                    text.Append(c);
-                    positions.Add(word.Bounds);
+                    if (char.IsWhiteSpace(c)) { continue; }
+                    text.Append(partial && c is '–' or '—' or '−' or '‐' ? '-' : c);
+                    positions.Add(box);
                 }
                 previous = word.Bounds;
             }
-            foreach (Match match in Patterns.Matches(text.ToString()))
+            if (text.Length > 0) { yield return (text.ToString(), positions.ToArray()); }
+        }
+    }
+
+    private static int Advance(char value) => value switch
+    {
+        >= '\u3000' or '@' or 'W' or 'M' or 'm' or 'w' => 10,
+        '.' or ':' or '-' or ' ' or 'i' or 'l' or 'I' or 'j' => 3,
+        _ => 6
+    };
+
+    internal static async Task<IReadOnlyList<Candidate>> ScanAsync(Bitmap image, IReadOnlyList<RedactionRule> rules, CancellationToken token)
+    {
+        // 长图整张压缩到 OCR 上限会丢失小字。按原图分块，接缝额外带上相邻的一行文字或一串号码，
+        // 仅接收中心在本块的结果，避免重叠区重复计数。所有块成功后才由调用方统一写入。
+        var bounds = new Rectangle(Point.Empty, image.Size);
+        int width = image.Width <= 4000 ? image.Width : 3000;
+        int height = image.Height <= 4000 ? image.Height : 3600;
+        var numeric = rules.Where(r => r.Enabled && r.Numeric).ToArray();
+        var result = new List<Candidate>();
+        for (int y = 0; y < image.Height; y += height)
+        for (int x = 0; x < image.Width; x += width)
+        {
+            token.ThrowIfCancellationRequested();
+            var area = new Rectangle(x, y, width, height);
+            var read = Rectangle.Intersect(bounds, Rectangle.Inflate(area, 500, 160));
+            using var tile = read == bounds ? null : image.Clone(read, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+            var (words, numbers) = await LocalOcr.RecognizeForMasksAsync(tile ?? image, numeric.Length != 0, token).ConfigureAwait(false);
+            var hits = Detect(words, read.Size, rules, token);
+            if (numbers.Length != 0)
             {
-                var rect = positions[match.Index];
-                for (int i = match.Index + 1; i < match.Index + match.Length; i++)
+                var extra = Detect(WithLabels(words, numbers), read.Size, numeric, token);
+                // 同一位置优先保留首轮坐标。两次识别到的数字不能在位置微差时重复扩张遮盖范围。
+                hits = [.. hits, .. extra.Where(hit => !hits.Any(first => first.Bounds.IntersectsWith(hit.Bounds)))];
+            }
+            foreach (var hit in hits)
+            {
+                var box = hit.Bounds;
+                box.Offset(read.Location);
+                if (area.Contains(box.Left + box.Width / 2, box.Top + box.Height / 2))
                 {
-                    rect = Rectangle.Union(rect, positions[i]);
+                    result.Add(hit with { Bounds = box });
                 }
-                int padding = Math.Max(3, (int)Math.Ceiling(rect.Height * .12));
-                rect.Inflate(padding, padding);
-                rect = Rectangle.Intersect(rect, new Rectangle(Point.Empty, size));
-                if (rect.Width == 0 || rect.Height == 0 || !seen.Add(rect))
-                {
-                    continue;
-                }
-                string kind = match.Groups["id"].Success ? "身份证样式" : match.Groups["phone"].Success ? "手机号" : "邮箱";
-                result.Add(new Candidate(kind, rect));
             }
         }
         return result;
     }
 
-    internal static async Task ApplyAsync(IWin32Window owner, ScreenshotCanvas canvas, CancellationToken token = default)
+    private static LocalOcr.Word[][] WithLabels(LocalOcr.Word[][] primary, LocalOcr.Word[][] numbers)
+    {
+        // 英文补读只取数字，用首轮同一行、紧靠数字左侧的原始词框保留「订单号」「验证码」等中文语境。
+        var lines = new List<LocalOcr.Word[]>();
+        var fields = primary.SelectMany(row => row.Select((w, i) => (Row: row, End: i + 1, Box: w.Bounds))).ToArray();
+        foreach (var line in numbers)
+        {
+            // 同行可能有多列数字，各自寻找标签。卡号、手机号内部的相邻数字分组仍连续匹配。
+            for (int i = 0, end; i < line.Length; i = end)
+            {
+                var start = line[i].Bounds;
+                end = i + 1;
+                while (end < line.Length && line[end].Bounds.Left - line[end - 1].Bounds.Right <= start.Height) { end++; }
+                var label = fields.Where(f => f.Box.Right <= start.Left + 2 && start.Left - f.Box.Right <= 2 * start.Height &&
+                        f.Box.Top < start.Bottom && f.Box.Bottom > start.Top)
+                    .OrderByDescending(f => f.Box.Right).FirstOrDefault();
+                lines.Add(label.Row == null ? line[i..end] : [.. label.Row[..label.End], .. line[i..end]]);
+            }
+        }
+        return lines.ToArray();
+    }
+
+    // 保留左侧菜单的整段预览，只有马赛克菜单的一键操作才按本地规则局部打码。
+    internal static IReadOnlyList<Candidate> Find(IReadOnlyList<LocalOcr.Word[]> lines, Size size)
+        => Detect(lines, size, null, CancellationToken.None);
+
+    internal static IReadOnlyList<Candidate> Detect(IReadOnlyList<LocalOcr.Word[]> lines, Size size,
+        IReadOnlyList<RedactionRule>? rules, CancellationToken token)
+    {
+        bool partial = rules != null;
+        var matchers = rules?.Where(r => r.Enabled).Select(r => (r.Name, Expression: r.Compile(), r.Numeric)).ToArray()
+            ?? [("", Patterns, false)];
+        if (matchers.Length == 0) { throw new InvalidOperationException("请在「打码规则」中至少启用一条规则。"); }
+        var result = new List<Candidate>();
+        var seen = new HashSet<Rectangle>();
+        foreach (var (raw, positions) in TextRuns(lines, partial))
+        {
+            string? numeric = null;
+            foreach (var (name, expression, digits) in matchers)
+            {
+                token.ThrowIfCancellationRequested();
+                string text = digits ? (numeric ??= RedactionRule.RepairDigits(raw)) : raw;
+                FindMatches(name, expression, text, positions);
+            }
+        }
+        return result;
+
+        void FindMatches(string name, Regex expression, string text, Rectangle[] positions)
+        {
+            bool named = expression.GroupNumberFromName("mask") >= 0;
+            foreach (Match match in expression.Matches(text))
+            {
+                Group part = named ? match.Groups["mask"] : match;
+                if (part.Length == 0 || !RedactionRule.Accept(expression, match, text)) { continue; }
+                var rect = positions[part.Index];
+                for (int i = part.Index + 1; i < part.Index + part.Length; i++)
+                {
+                    rect = Rectangle.Union(rect, positions[i]);
+                }
+                int padding = Math.Max(3, (int)Math.Ceiling(rect.Height * .12));
+                rect.Inflate(partial ? Math.Max(1, (int)Math.Ceiling(rect.Height * .08)) : padding, padding);
+                rect = Rectangle.Intersect(rect, new Rectangle(Point.Empty, size));
+                if (rect.Width == 0 || rect.Height == 0 || !seen.Add(rect))
+                {
+                    continue;
+                }
+                string kind = partial ? name : match.Groups["id"].Success ? "身份证样式" : match.Groups["phone"].Success ? "手机号" : "邮箱";
+                result.Add(new Candidate(kind, rect));
+            }
+        }
+    }
+
+    internal static async Task<int?> ApplyAsync(IWin32Window owner, ScreenshotCanvas canvas, bool automatic, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
+        var rules = automatic ? RedactionRules.Load() : null;
         using var image = canvas.RenderImage();
         long revision = canvas.ContentVersion;
         using var work = CancellationTokenSource.CreateLinkedTokenSource(token);
-        using var dialog = new ReviewForm(image, canvas.Font);
+        // 一键识别期间阻止误按 Enter 复制未打码的原图。识别成功自动关闭，取消时不写入任何候选。
+        using Form dialog = automatic ? ProgressWindow(canvas.Font) : new ReviewForm(image, canvas.Font);
+        IReadOnlyList<Candidate> found = [];
+        Exception? error = null;
         Task recognition = Task.CompletedTask;
         dialog.Shown += (_, _) => recognition = ReadAsync();
         dialog.FormClosing += (_, _) => work.Cancel();
@@ -84,7 +199,6 @@ internal static class PrivacyRedaction
             }
             catch (InvalidOperationException) { }
         }
-        // 在获取用户确认之前始终保留原图，所有候选只绘在预览窗口。
         _ = dialog.Handle;
         using var registration = token.Register(CloseForCancellation);
         bool accepted;
@@ -93,20 +207,32 @@ internal static class PrivacyRedaction
             accepted = dialog.ShowDialog(owner) == DialogResult.OK;
         }
         finally { work.Cancel(); await recognition; }
+        if (error != null && !token.IsCancellationRequested) { throw new InvalidOperationException(error.Message); }
         if (accepted && !token.IsCancellationRequested && !canvas.IsDisposed && !canvas.Disposing)
         {
-            canvas.Redact(dialog.Candidates.Select(c => c.Bounds).ToArray(), revision);
+            canvas.Redact(found.Select(c => c.Bounds).ToArray(), revision, mosaic: automatic);
+            return found.Count;
         }
+        return null;
 
         async Task ReadAsync()
         {
             try
             {
-                var words = await LocalOcr.RecognizeWordsAsync(image, work.Token);
+                if (rules != null)
+                {
+                    found = await ScanAsync(image, rules, work.Token);
+                }
+                else
+                {
+                    var words = await LocalOcr.RecognizeWordsAsync(image, work.Token);
+                    found = Find(words, image.Size);
+                }
                 work.Token.ThrowIfCancellationRequested();
                 if (!dialog.IsDisposed)
                 {
-                    dialog.Display(Find(words, image.Size));
+                    if (dialog is ReviewForm review) { review.Display(found); }
+                    else { dialog.DialogResult = DialogResult.OK; }
                 }
             }
             catch (OperationCanceledException) when (work.IsCancellationRequested) { }
@@ -114,10 +240,33 @@ internal static class PrivacyRedaction
             {
                 if (!dialog.IsDisposed && !work.IsCancellationRequested)
                 {
-                    dialog.ShowFailure(ex.GetBaseException().Message);
+                    if (dialog is ReviewForm review) { review.ShowFailure(ex.GetBaseException().Message); }
+                    else
+                    {
+                        error = ex is RegexMatchTimeoutException ? new InvalidOperationException("规则匹配超时，请简化打码规则。") : ex;
+                        dialog.DialogResult = DialogResult.Cancel;
+                    }
                 }
             }
         }
+    }
+
+    private static Form ProgressWindow(Font font)
+    {
+        var window = new Form
+        {
+            Text = AppIdentity.Caption("一键打码"), Font = font, BackColor = CaptureStyle.Paper,
+            FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false,
+            StartPosition = FormStartPosition.CenterParent, ShowInTaskbar = false, AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new Padding(12)
+        };
+        var cancel = CaptureStyle.Button("取消", () => window.DialogResult = DialogResult.Cancel);
+        cancel.DialogResult = DialogResult.Cancel;
+        window.CancelButton = cancel;
+        var status = new Label { Text = "正在本机识别选区中的敏感文字…", ForeColor = CaptureStyle.Ink,
+            Anchor = AnchorStyles.Left, AutoSize = true, Margin = new Padding(4, 0, 14, 0) };
+        window.Controls.Add(CaptureStyle.Row(status, cancel));
+        return window;
     }
 
     private sealed class ReviewForm : Form

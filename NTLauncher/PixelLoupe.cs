@@ -88,7 +88,7 @@ internal sealed class PixelLoupe : Control
         }
         var result = new Rectangle(Math.Clamp(x, display.Left, display.Right - size.Width),
             Math.Clamp(y, display.Top, display.Bottom - size.Height), size.Width, size.Height);
-        // 调水印时保留实时取色，优先移到属性条两侧，窄屏再尝试上下方。
+        // 调整标注时保留实时取色，优先移到属性条两侧，窄屏再尝试上下方。
         if (result.IntersectsWith(avoid))
         {
             int right = Math.Max(avoid.Right, pointer.X) + gap, left = Math.Min(avoid.Left, pointer.X) - gap - size.Width;

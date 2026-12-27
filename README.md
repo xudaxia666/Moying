@@ -4,7 +4,7 @@
 
 墨影（Moying）是 Windows x64 独立桌面工具，支持截图、标注、滚动长截图、文字识别、翻译、录屏和本地文件搜索。构建与运行均无需安装 QQ 或携带 QQ 截图组件。录屏使用 ScreenRecorderLib 7.0.1 和 Windows Media Foundation 生成 H.264 MP4。[上游启动器](https://github.com/acomma/QQScreenShotLauncher/tree/1.0.3) · [录制交互参考](https://github.com/webadderallorg/Recordly/blob/main/README.zh-CN.md)
 
-**[下载 1.4.1 安装版](https://github.com/xudaxia666/Moying/releases/download/v1.4.1/Moying-1.4.1-win-x64-Setup.exe)** · **[下载 1.4.1 免安装版](https://github.com/xudaxia666/Moying/releases/download/v1.4.1/Moying-1.4.1-win-x64-Portable.zip)** · [版本说明及 SHA-256](https://github.com/xudaxia666/Moying/releases/tag/v1.4.1) · [文件搜索验收](docs/native-search-delivery.md) · [截图与识别性能](docs/performance-2026-12-17.md) · [界面署名许可](LICENSE)
+**[下载 1.5.0 安装版](https://github.com/xudaxia666/Moying/releases/download/v1.5.0/Moying-1.5.0-win-x64-Setup.exe)** · **[下载 1.5.0 免安装版](https://github.com/xudaxia666/Moying/releases/download/v1.5.0/Moying-1.5.0-win-x64-Portable.zip)** · [版本说明及 SHA-256](https://github.com/xudaxia666/Moying/releases/tag/v1.5.0) · [文件搜索验收](docs/native-search-delivery.md) · [截图与识别性能](docs/performance-2026-12-17.md) · [界面署名许可](LICENSE)
 
 <p>
   <img src="docs/images/history-gallery.png" width="33%" alt="历史图片组按日期浏览，截图时间全部常驻" />
@@ -16,9 +16,9 @@
 支持 Windows 10 / 11 x64，两种版本均包含 .NET 10 桌面运行时。Windows N/KN 版还需安装媒体功能包才能录屏。
 
 - **安装版** 支持开始菜单入口和卸载。安装程序会检查 [Microsoft Visual C++ x64 运行库](https://aka.ms/vs/17/release/vc_redist.x64.exe)。升级前从托盘退出旧版，安装到原目录，原有配置和离线模型将保留。
-- **免安装版** 随附应用本地的 x64 VC++ 运行库。完整解压 ZIP 到当前用户可写的位置，运行 `Moying\Moying.exe`。更新前先退出，解压到空目录，按需迁移旧目录的 `config.ini` 和 `TranslationModels`，避免覆盖个人设置。索引仍存放在当前用户的本地应用数据目录。
+- **免安装版** 随附应用本地的 x64 VC++ 运行库。完整解压 ZIP 到当前用户可写的位置，运行 `Moying\Moying.exe`。更新前先退出，解压到空目录，按需迁移旧目录的 `config.ini`、`TranslationModels` 和自定义打码规则 `redaction-rules.json`，避免覆盖个人设置。索引仍存放在当前用户的本地应用数据目录。
 
-安装包未使用 Windows Authenticode 签名。请核对发布页中对应的 `.sha256` 文件，例如在 PowerShell 运行 `Get-FileHash .\Moying-1.4.1-win-x64-Portable.zip -Algorithm SHA256`。
+安装包未使用 Windows Authenticode 签名。请核对发布页中对应的 `.sha256` 文件，例如在 PowerShell 运行 `Get-FileHash .\Moying-1.5.0-win-x64-Portable.zip -Algorithm SHA256`。
 
 双击 `Moying.exe` 或单击托盘图标打开墨影。同一 Windows 用户在同一登录会话中共享一个托盘实例。再次双击其他目录里的墨影会调出已运行的实例，重复以 `--tray` 启动会静默退出。通用设置中可以选择让托盘单击直接截图。
 
@@ -118,7 +118,7 @@ Windows x64 版使用 Rust 保存和查询索引，.NET 继续处理用户授权
 
 截图选区有八个调整点，顶部可设置圆角和阴影。下方单击形状、箭头或画笔即可绘制，属性条可调粗细和颜色。左侧「截图选项」可识别敏感文字并预览遮盖范围。绿勾或 Enter 复制图片，Ctrl+S 保存 PNG，Esc 取消。转发菜单可复制图片，或将 PNG 保存为文件附件后复制。
 
-点小箭头切换[文本和序号](docs/images/annotation-pen.png)或[马赛克、高亮和水印](docs/images/annotation-effects.png)。每项都标有用途，勾选表示正在使用。主图标保留本次编辑中上次选择的工具，再点一次可停止绘制。菜单展开时，再点小箭头、点画布或按 Esc 可收起菜单。工具按钮获得焦点后也可以按 ↓ 展开，用方向键选择、Enter 确认。点[色块](docs/images/annotation-number-style.png)可选择八种常用颜色或自定义颜色。
+点小箭头切换[文本和序号](docs/images/annotation-pen.png)或[马赛克、高亮和水印](docs/images/annotation-effects.png)。每项都标有用途，勾选表示正在使用。主图标保留本次编辑中上次选择的工具，再点一次可停止绘制。菜单展开时，再点小箭头、点画布或按 Esc 可收起菜单。工具按钮获得焦点后也可以按 ↓ 展开，用方向键选择、Enter 确认。[属性条](docs/images/annotation-number-style.png)直接列出八种常用色，点最右侧调色盘可自定义颜色。
 
 点击「钉在桌面」，截图会按当前选区的位置和大小置顶显示。开启阴影时，图片内容仍与选区对齐。按住贴图拖动可调整位置，按 Esc 关闭。
 
@@ -132,14 +132,18 @@ Windows x64 版使用 Rust 保存和查询索引，.NET 继续处理用户授权
 
 选择「序号」后，在属性条点「123」或「ABC」切换样式。数字从 1 开始，字母从 A 开始，Z 之后是 AA、AB。两种序号分别计数，切换时保留已有标记。按 Ctrl+Z 撤销后可以接着编号。
 
-矩形和椭圆框线默认 5 像素。复制或保存截图成功后，墨影会记住框线和画笔的粗细、标注颜色、字号、序号样式、圆角和阴影，下次开机也会沿用。取消截图会保留上次完成时的设置。
+矩形和椭圆框线默认 5 像素。点粗细左侧的[实心](docs/images/annotation-shapes.png)，拖选区域就会填满当前颜色。再点一次恢复原来的线宽。矩形和椭圆在本次编辑中共用开关，新截图默认空心。复制或保存截图成功后，墨影会记住框线和画笔的粗细、标注颜色、字号、序号样式、圆角和阴影，下次开机也会沿用。取消截图会保留上次完成时的设置。
 
 选择「马赛克」后，在属性条切换「笔刷」或「框选」。
 
 - **笔刷**　单击打点，按住左键连续涂抹。滑杆可将直径调至 1–128 个原图像素，默认 24。滑杆获得焦点后可用左右方向键逐像素微调。画布上的圆圈预览笔刷范围。
 - **框选**　从任意角拖出矩形，松开后遮盖整块区域。每笔、每个框都可以用 Ctrl+Z 单独撤销。复制或保存成功后记住模式和笔刷直径，不改变普通画笔粗细。
+- **一键打码**　在马赛克属性条或小箭头菜单点击「一键打码」，用 Windows 本地 OCR 识别当前选区或拼接后的完整长图。识别成功直接在画布打码，Ctrl+Z 整批撤销。过程中可以取消，不会自动保存或复制图片。[查看合成示例](docs/images/mosaic-automatic.png)
+- **打码规则**　点「一键打码」旁的调节图标，或从小箭头菜单打开「打码规则」。可勾选规则、添加完整遮盖的关键词、导入 TXT 或 JSON，检查后点「保存规则」，下一次一键打码生效。[导入说明](docs/screenshot-parity.md#一键打码与本地规则) · [JSON 示例](docs/redaction-rules.example.json)
 
-打码使用与原图无关的不透明格纹，导出的截图只包含合成后的像素。建议整行框住敏感字段并在四周留出余量，避免边缘、字符长度或上下文泄露信息。切换到长截图会重新采集屏幕，请在长图拼接完成后进入编辑器打码。
+默认遮住大陆手机号和银行卡的后四位、18 位身份证的八位出生日期、邮箱 `@` 前的账号、带标签的 4–8 位数字验证码。「姓名」「联系人」「收件人」等字段中的 2–4 字中文姓名只保留首字。没有标签的人名可通过关键词补充。若需整段遮盖手机号、邮箱和身份证，可继续用左侧「截图选项 → 识别敏感文字并遮盖」预览并确认。
+
+打码使用与原图无关的不透明格纹，导出的截图只包含合成后的像素。OCR 可能误识、漏识，词内位置由字宽估算。分享前请检查打码边缘和未识别的字段，必要时手动整行框选并留出余量。切换到长截图会重新采集屏幕，请在长图拼接完成后进入编辑器打码。
 
 选择「水印」后，在属性条输入文字，选区同步预览。点输入框内的 × 清空水印，点右侧色块改色，按 Enter 结束文字编辑。普通截图和长截图都可以拖动下方四根滑杆调整水印。
 
@@ -233,7 +237,11 @@ pwsh -NoProfile -STA -File .\tests\Test-LauncherUI.ps1 -ProgramDirectory .\NTLau
 dotnet build .\tests\Search\Moying.SearchTests.csproj -c Release -p:Platform=x64
 .\tests\Search\bin\x64\Release\net10.0-windows\Moying.SearchTests.exe --history
 .\tests\Search\bin\x64\Release\net10.0-windows\Moying.SearchTests.exe --annotation
+.\tests\Search\bin\x64\Release\net10.0-windows\Moying.SearchTests.exe --redaction
+.\tests\Search\bin\x64\Release\net10.0-windows\Moying.SearchTests.exe --redaction --windows-ocr
 ~~~
+
+`--redaction` 检查实心绘制、局部遮盖坐标、规则导入与撤销。加上 `--windows-ocr` 会用本机中英文 OCR 识别合成的深浅色表单、多字号及横纵长图，识别结果受语言包与字体版本影响。
 
 截图快捷键回归使用两个普通权限进程临时注册 F20–F23，模拟无授权启动、主动授权、取消、静默恢复和已有管理员权限，检查热键交接、断线恢复、改键和退出。加上 `-CheckCapture` 会在测试窗口发送 F23 并取消选区。此测试不创建真实任务或弹出管理员授权提示，跨权限场景需另行实测。
 

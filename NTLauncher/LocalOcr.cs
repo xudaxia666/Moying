@@ -121,8 +121,29 @@ internal static class LocalOcr
                     # 复核失败时仍返回第一次识别的完整结果。
                 }
             }
-            [Console]::WriteLine((ConvertTo-Json -Compress -Depth 5 -InputObject @{
-                Width=$width; Height=$height; Angle=[double]$result.TextAngle; Lines=$lines
+            # 部分纯数字在中文模型下会丢失连续几位。仅一键打码可复用同一解码器和本机英文语言包补读。
+            $numbers = $null
+            if ($readNumbers -and $engine.RecognizerLanguage.LanguageTag -notlike 'en-*') {
+                try {
+                    $english = $languages | Where-Object { $_.LanguageTag -like 'en-*' } | Select-Object -First 1
+                    if ($english) {
+                        $reader = $engineType::TryCreateFromLanguage($english)
+                        $other = Read-Page $reader $width $height
+                        $numericLines = @(foreach ($line in $other.Lines) {
+                            $words = @(foreach ($word in $line.Words) {
+                                if ($word.Text -notmatch '^\+?[0-9][-0-9]*[Xx]?$') { continue }
+                                $r = $word.BoundingRect
+                                @{ Text=$word.Text; X=$r.X; Y=$r.Y; Width=$r.Width; Height=$r.Height }
+                            })
+                            if ($words.Count) { @{ Text=''; Words=$words } }
+                        })
+                        $numbers = @{ Width=$width; Height=$height; Angle=[double]$other.TextAngle; Lines=$numericLines }
+                    }
+                }
+                catch { $numbers = $null }
+            }
+            [Console]::WriteLine((ConvertTo-Json -Compress -Depth 6 -InputObject @{
+                Width=$width; Height=$height; Angle=[double]$result.TextAngle; Lines=$lines; Numbers=$numbers
             }))
         }
         while ($true) {
@@ -223,12 +244,24 @@ internal static class LocalOcr
     private sealed record WordData(string Text, float X, float Y, float Width, float Height);
     private sealed record ReviewWord(string Text, float Left, float Right, float CenterY);
     private sealed record LineData(string Text, WordData[] Words, ReviewWord[]? Review);
-    private sealed record Geometry(int Width, int Height, double Angle, LineData[] Lines);
+    private sealed record Geometry(int Width, int Height, double Angle, LineData[] Lines, Geometry? Numbers);
 
     internal static async Task<IReadOnlyList<Word[]>> RecognizeWordsAsync(Bitmap image, CancellationToken token)
     {
         Size original = image.Size;
         var geometry = await RunAsync(image, token, reviewEnglish: false).ConfigureAwait(false);
+        return MapWords(geometry, original);
+    }
+
+    internal static async Task<(Word[][] Primary, Word[][] Numbers)> RecognizeForMasksAsync(Bitmap image, bool readNumbers, CancellationToken token)
+    {
+        var geometry = await RunAsync(image, token, reviewEnglish: false, readNumbers).ConfigureAwait(false);
+        return (MapWords(geometry, image.Size), geometry.Numbers is { } numbers && double.IsFinite(numbers.Angle)
+            ? MapWords(numbers, image.Size) : []);
+    }
+
+    private static Word[][] MapWords(Geometry geometry, Size original)
+    {
         // WinRT 词框以转正后的图像为基准。先绕 OCR 图中心顺时针还原，再映射回选区的原始像素。
         double angle = geometry.Angle * Math.PI / 180, cos = Math.Cos(angle), sin = Math.Sin(angle);
         double cx = geometry.Width / 2d, cy = geometry.Height / 2d;
@@ -261,12 +294,13 @@ internal static class LocalOcr
     private static readonly LocalWorker Worker = new(TimeSpan.FromSeconds(45), TimeSpan.FromSeconds(30),
         "本地文字识别超时，请缩小选区后重试。", "Windows 本地文字识别失败。", reportError: true);
 
-    private static async Task<Geometry> RunAsync(Bitmap image, CancellationToken cancellationToken, bool reviewEnglish)
+    private static async Task<Geometry> RunAsync(Bitmap image, CancellationToken cancellationToken, bool reviewEnglish, bool readNumbers = false)
     {
         ArgumentNullException.ThrowIfNull(image);
         using var png = await Task.Run(() => Encode(image), cancellationToken).ConfigureAwait(false);
-        // 只传固定模式标记。隐私遮盖直接沿用首轮词框，不复核也不改变坐标。
+        // 仅传固定模式标记，整段隐私预览保留原始词框，英文断词复核仍仅用于提取文字。
         string mode = reviewEnglish ? "$reviewEnglish = $true\n" : "$reviewEnglish = $false\n";
+        if (readNumbers) { mode += "$readNumbers = $true\n"; }
         ProcessStartInfo Start()
         {
             var start = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe"));

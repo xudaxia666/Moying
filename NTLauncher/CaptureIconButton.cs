@@ -5,7 +5,7 @@ namespace NTLauncher;
 internal enum CaptureIcon
 {
     Menu, Shapes, Arrow, Pen, Number, Chevron, Mosaic, Pin, Long, Translate, TextScan, Undo, Share, Save, Cancel, Done,
-    Text, Highlight, Watermark, Rectangle, Ellipse
+    Text, Highlight, Watermark, Rectangle, Ellipse, Fill, AutoMosaic, Rules
 }
 
 internal sealed class CaptureSwitch : CheckBox
@@ -158,8 +158,8 @@ internal sealed class CaptureValueSlider : Control
         }
         using var track = new Pen(Color.Gray, LogicalToDeviceUnits(2)) { StartCap = LineCap.Round, EndCap = LineCap.Round };
         g.DrawLine(track, Pad, mid, Width - Pad, mid);
-        using var accent = new Pen(Color.DodgerBlue, Math.Max(1, DeviceDpi / 96f));
-        g.FillEllipse(Brushes.White, x - r, mid - r, 2 * r, 2 * r);
+        using var accent = new Pen(Enabled ? Color.DodgerBlue : Color.DimGray, Math.Max(1, DeviceDpi / 96f));
+        g.FillEllipse(Enabled ? Brushes.White : Brushes.Gray, x - r, mid - r, 2 * r, 2 * r);
         g.DrawEllipse(accent, x - r, mid - r, 2 * r, 2 * r);
     }
 }
@@ -278,6 +278,27 @@ internal sealed class CaptureIconButton : Button
                 break;
             case CaptureIcon.Ellipse:
                 g.DrawEllipse(p, 2, 3, 16, 14);
+                break;
+            case CaptureIcon.Fill:
+                using (var tile = CaptureStyle.Rounded(new RectangleF(2, 3, 16, 14), 2)) { g.FillPath(brush, tile); }
+                break;
+            case CaptureIcon.AutoMosaic:
+                Lines(new(6, 2), new(2, 2), new(2, 6));
+                Lines(new(14, 2), new(18, 2), new(18, 6));
+                Lines(new(6, 18), new(2, 18), new(2, 14));
+                Lines(new(14, 18), new(18, 18), new(18, 14));
+                g.FillRectangle(brush, 6, 6, 4, 4);
+                g.FillRectangle(brush, 10, 10, 4, 4);
+                g.DrawRectangle(p, 6, 6, 8, 8);
+                break;
+            case CaptureIcon.Rules:
+                foreach (int y in new[] { 5, 10, 15 })
+                {
+                    int x = y == 10 ? 13 : 7;
+                    g.DrawLine(p, 2, y, x - 2, y);
+                    g.DrawLine(p, x + 2, y, 18, y);
+                    g.DrawEllipse(p, x - 2, y - 2, 4, 4);
+                }
                 break;
             case CaptureIcon.Chevron:
                 Lines(new(4, 8), new(10, 14), new(16, 8));

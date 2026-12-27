@@ -205,7 +205,7 @@ internal sealed partial class RecordingAreaForm : Form, IMessageFilter
             pixelLoupe.Hide();
             return false;
         }
-        var avoid = editing?.Tool == ScreenshotTool.Watermark && annotationBar.Visible ? annotationBar.Bounds : Rectangle.Empty;
+        var avoid = annotationBar.Visible ? annotationBar.Bounds : Rectangle.Empty;
         pixelLoupe.ShowSample(screenPoint, display, editing != null ? range.Size : PreviewBounds().Size, avoid);
         return true;
     }

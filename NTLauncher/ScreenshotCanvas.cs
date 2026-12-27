@@ -38,12 +38,15 @@ internal sealed class ScreenshotCanvas : Control
         }
     }
 
-    private sealed class RedactionMark(Rectangle[] regions) : Mark
+    private sealed class RedactionMark(Rectangle[] regions, Brush cover) : Mark
     {
         protected override void Paint(Graphics graphics)
         {
             graphics.SmoothingMode = SmoothingMode.None;
-            graphics.FillRectangles(Brushes.Black, regions);
+            graphics.CompositingMode = CompositingMode.SourceCopy;
+            graphics.InterpolationMode = InterpolationMode.NearestNeighbor;
+            graphics.PixelOffsetMode = PixelOffsetMode.Half;
+            graphics.FillRectangles(cover, regions);
         }
     }
 
@@ -316,6 +319,7 @@ internal sealed class ScreenshotCanvas : Control
     {
         public ScreenshotTool Kind { get; } = kind;
         public NumberStyle NumberStyle { get; init; }
+        public bool Filled { get; init; }
         private List<Point> Points { get; } = [start];
         public string Caption { get; set; } = "";
         public float TextSize { get; } = textSize;
@@ -362,13 +366,20 @@ internal sealed class ScreenshotCanvas : Control
                 case ScreenshotTool.Rectangle:
                     if (bounds.Width > 0 && bounds.Height > 0)
                     {
-                        g.DrawRectangle(pen, bounds);
+                        if (Filled)
+                        {
+                            // 填充只占拖选范围，不受上一次框线宽度影响。
+                            g.SmoothingMode = SmoothingMode.None;
+                            g.FillRectangle(ink, bounds);
+                        }
+                        else { g.DrawRectangle(pen, bounds); }
                     }
                     break;
                 case ScreenshotTool.Ellipse:
                     if (bounds.Width > 0 && bounds.Height > 0)
                     {
-                        g.DrawEllipse(pen, bounds);
+                        if (Filled) { g.FillEllipse(ink, bounds); }
+                        else { g.DrawEllipse(pen, bounds); }
                     }
                     break;
                 case ScreenshotTool.Arrow:
@@ -437,6 +448,7 @@ internal sealed class ScreenshotCanvas : Control
         get; private set;
     }
     public bool CanUndo => draft != null || history.Count != 0;
+    public bool FillShape { get; set; }
     public bool HasRedaction => gesture is MosaicStroke ||
         history.Skip(history.FindLastIndex(mark => mark is ClearMark) + 1).Any(mark => mark is MosaicStroke or RedactionMark);
     public string WatermarkText => (draft ?? VisibleWatermark())?.Text ?? "";
@@ -656,7 +668,7 @@ internal sealed class ScreenshotCanvas : Control
             });
             return;
         }
-        gesture = new Stroke(tool, point, InkColor, StrokeWidth, TextSize);
+        gesture = new Stroke(tool, point, InkColor, StrokeWidth, TextSize) { Filled = FillShape };
         Capture = true;
         Invalidate();
     }
@@ -992,7 +1004,7 @@ internal sealed class ScreenshotCanvas : Control
         Settings = Settings with { Watermark = mark.Style };
         Commit(mark);
     }
-    internal void Redact(IReadOnlyList<Rectangle> regions, long expectedVersion)
+    internal void Redact(IReadOnlyList<Rectangle> regions, long expectedVersion, bool mosaic = false)
     {
         EndText(true);
         EndGesture();
@@ -1006,7 +1018,9 @@ internal sealed class ScreenshotCanvas : Control
         var clipped = regions.Select(r => Rectangle.Intersect(r, bounds)).Where(r => r.Width > 0 && r.Height > 0).ToArray();
         if (clipped.Length > 0)
         {
-            Commit(new RedactionMark(clipped));
+            // 手动预览保留黑色整段遮盖；一键打码与手动马赛克共用不透明格纹，整批只入栈一次。
+            Brush cover = mosaic ? (mosaicTexture ??= CreateMosaicTexture()) : Brushes.Black;
+            Commit(new RedactionMark(clipped, cover));
         }
     }
     public Bitmap RenderImage()

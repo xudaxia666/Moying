@@ -37,6 +37,8 @@ internal static partial class Program
             var bar = Field<FlowLayoutPanel>(editor, "editBar");
             var properties = Field<FlowLayoutPanel>(editor, "annotationBar");
             var canvas = Field<ScreenshotCanvas>(editor, "editing");
+            var palette = Field<FlowLayoutPanel>(editor, "inkPalette");
+            var colors = palette.Controls.OfType<AnnotationSwatch>().ToArray();
             var icons = Field<Dictionary<CaptureIcon, CaptureIconButton>>(editor, "iconButtons");
             var arrows = bar.Controls.OfType<CaptureIconButton>().Where(b => b.IconKind == CaptureIcon.Chevron).ToArray();
             ToolbarPopup? Current() => Field<ToolbarPopup?>(editor, "annotationMenu");
@@ -84,9 +86,14 @@ internal static partial class Program
             }
             var effects = icons[CaptureIcon.Mosaic];
             effects.PerformClick();
+            Check(!palette.Visible && Field<CaptureIconButton>(editor, "autoMosaic").Visible &&
+                Field<CaptureIconButton>(editor, "ruleSettings").Visible, "马赛克显示一键打码和规则，不显示色板");
+            Preview("brush");
             var popup = Open(arrows[1]);
             Check(popup.Items.OfType<ToolStripMenuItem>().Single(i => i.Checked).Text == "马赛克" && arrows[1].MenuOpen,
                 "展开时仅勾选当前工具");
+            Check(popup.Items.OfType<ToolStripMenuItem>().Count(i => i.Text is "一键打码" or "打码规则…") == 2,
+                "特效菜单可直接打码或导入规则");
             Preview("effects");
             PressTestKey(arrows[1], Keys.Escape);
             Check(Current() == null && !editor.IsDisposed && canvas.Tool == ScreenshotTool.Mosaic && !arrows[1].MenuOpen,
@@ -102,7 +109,15 @@ internal static partial class Program
             Check(Field<WatermarkAdjustment>(editor, "watermarkSize").Left < Field<WatermarkAdjustment>(editor, "watermarkDensity").Left &&
                 Field<WatermarkAdjustment>(editor, "watermarkDensity").Left < Field<WatermarkAdjustment>(editor, "watermarkAngle").Left,
                 "切换后水印字号、密度和方向保持原顺序");
+            Field<WatermarkField>(editor, "watermarkField").Value = "示例";
+            colors[4].Focus();
+            colors[4].PerformClick();
+            Check(canvas.WatermarkColor == Color.DodgerBlue, "水印直接选择常用色");
             Preview("watermark");
+            canvas.Undo();
+            Check(colors[0].Selected && canvas.WatermarkColor.ToArgb() == Color.FromArgb(249, 59, 58).ToArgb(),
+                "撤销水印改色时常用色勾选同步恢复");
+            colors[0].PerformClick();
             Choose(Open(arrows[1]), "高亮", ScreenshotTool.Highlight);
             effects.PerformClick();
             Check(canvas.Tool == ScreenshotTool.Select && !properties.Visible, "重复点击主图标停止绘制");
@@ -122,18 +137,37 @@ internal static partial class Program
             Check(canvas.NumberStyle == NumberStyle.Alphabetic && Field<RadioButton>(editor, "numberDecimal").Left <
                 Field<RadioButton>(editor, "numberAlphabetic").Left, "序号切换为字母，保持数字在左、字母在右");
             Preview("numbers");
-            var swatch = Field<AnnotationSwatch>(editor, "swatch");
-            popup = Open(swatch);
-            var tiles = popup.Items.OfType<AnnotationMenuItem>().Where(i => i.Kind == MenuRowKind.ColorTile).ToList();
-            Check(tiles.Count == 8 && tiles.GroupBy(t => t.Bounds.Top).Count(g => g.Count() == 4) == 2 &&
-                tiles.Single(t => t.Checked).Text == "红色", "八种颜色分两行排列并勾选当前颜色");
-            Preview("colors");
-            Choose(popup, "蓝色", ScreenshotTool.Number);
-            Check(canvas.InkColor == Color.DodgerBlue && swatch.Ink == canvas.InkColor, "色板与绘图颜色同步");
+            Check(colors.Length == 9 && colors.All(c => c.Visible && c.Top == colors[0].Top && palette.ClientRectangle.Contains(c.Bounds))
+                && colors[^1].AccessibleName == "调色盘" && colors.Single(c => c.Selected).AccessibleName == "红色",
+                "八种颜色平铺并勾选当前颜色，调色盘在末尾");
+            colors[4].PerformClick();
+            Check(canvas.InkColor == Color.DodgerBlue && colors.Single(c => c.Selected) == colors[4] && Current() == null,
+                "单击蓝色更新画布，不再弹出颜色菜单");
+            foreach (var icon in new[] { CaptureIcon.Arrow, CaptureIcon.Pen })
+            {
+                icons[icon].PerformClick();
+                Check(palette.Visible && colors[4].Selected && !Field<CaptureIconButton>(editor, "fillShape").Visible,
+                    $"{icon} 共享色板，不显示实心开关");
+                if (icon == CaptureIcon.Arrow) { Preview("arrow"); }
+            }
+            canvas.InkColor = Color.Brown;
             icons[CaptureIcon.Shapes].PerformClick();
+            Check(colors[^1].Selected && colors.Count(c => c.Selected) == 1, "自定义色高亮调色盘");
+            colors[0].PerformClick();
+            var fill = Field<CaptureIconButton>(editor, "fillShape");
+            var slider = Field<CaptureValueSlider>(editor, "strokeSlider");
+            Check(!fill.Selected && slider.Enabled && fill.Visible && Field<FlowLayoutPanel>(editor, "shapeChoices").Right <= fill.Left &&
+                (fill.Right <= slider.Parent!.Left || fill.Bottom <= slider.Parent.Top) &&
+                editor.ClientRectangle.Contains(properties.Bounds) && properties.ClientRectangle.Contains(palette.Bounds),
+                "形状默认空心，实心开关位于粗细之前，整组常用色在窗口内");
+            Preview("outline");
+            fill.PerformClick();
+            Check(canvas.FillShape && fill.Selected && !slider.Enabled && canvas.StrokeWidth == 5, "实心填充不改原有线宽");
             Field<FlowLayoutPanel>(editor, "shapeChoices").Controls.OfType<Button>().Last().PerformClick();
-            Check(canvas.Tool == ScreenshotTool.Ellipse, "带文字的形状按钮切换椭圆");
+            Check(canvas.Tool == ScreenshotTool.Ellipse && fill.Selected, "矩形和椭圆共享实心开关");
             Preview("shapes");
+            fill.PerformClick();
+            Check(!canvas.FillShape && slider.Enabled && slider.Value == 5, "再次点击恢复原有描边");
             Choose(Open(arrows[1]), "马赛克", ScreenshotTool.Mosaic);
             Field<RadioButton>(editor, "mosaicRectangle").PerformClick();
             Check(canvas.MosaicMode == MosaicMode.Rectangle && !Field<CaptureValueSlider>(editor, "strokeSlider").Visible,

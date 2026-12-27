@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "rules": [
+    {
+      "name": "员工工号",
+      "pattern": "EMP-(?<mask>[0-9]{4,8})"
+    },
+    {
+      "name": "报告标记",
+      "keyword": "内部评审稿"
+    }
+  ]
+}
