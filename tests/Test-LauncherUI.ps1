@@ -97,6 +97,11 @@ function Assert-PinnedCapture($editor, [Drawing.Rectangle]$expected, [string]$sc
 function Send-SelectionDrag($control, $picker, [int]$x, [int]$y, [int]$endX, [int]$endY) {
     # 只向测试窗体发送拖选消息，不移动系统鼠标，也不写文件或剪贴板。
     [void][ShortcutInputTest]::SendMessage($control.Handle, 0x201, 1, (($y -shl 16) -bor $x))
+    if ($control -ne $picker) {
+        # 超出系统拖动距离后，画布才把鼠标捕获交给外层窗口。
+        $to = $control.PointToClient($picker.PointToScreen([Drawing.Point]::new($endX, $endY)))
+        [void][ShortcutInputTest]::SendMessage($control.Handle, 0x200, 1, (($to.Y -shl 16) -bor ($to.X -band 0xffff)))
+    }
     [void][ShortcutInputTest]::SendMessage($picker.Handle, 0x202, 0, (($endY -shl 16) -bor $endX))
 }
 function Assert-TitleBarPaint($header, [string]$state) {

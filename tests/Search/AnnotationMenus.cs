@@ -212,7 +212,10 @@ internal static partial class Program
             icons[CaptureIcon.Undo].PerformClick();
             Check(canvas.HasErasableRedaction && caption.Text == "单击高亮区域消除", "撤销后恢复手动笔迹和操作提示");
             erase.PerformClick();
-            Open(icons[CaptureIcon.Share]);
+            var share = Open(icons[CaptureIcon.Share]);
+            Check(share.Items.Cast<ToolStripItem>().Select(item => item.Text).SequenceEqual(
+                ["发送到微信", "发送到QQ", "发送到钉钉", "发送到飞书", "发送到企业微信"]),
+                "分享菜单只保留五个客户端，没有多余操作或分隔线");
             Preview("share");
             Current()!.Close();
             Open(icons[CaptureIcon.Menu]);

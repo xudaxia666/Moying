@@ -115,7 +115,7 @@ internal static partial class LongScreenshot
             pen.Enabled = edit != null;
             var share = AddTool(CaptureIcon.Share, "分享长截图", () => { });
             share.Click += (_, _) => ShareMenu(share);
-            AddTool(CaptureIcon.Save, "保存长截图", () => Save(false));
+            AddTool(CaptureIcon.Save, "保存长截图", Save);
             AddTool(CaptureIcon.Cancel, "取消长截图", Close);
             AddTool(CaptureIcon.Done, "完成并复制长截图", Finish);
             frame.Resizing += r =>
@@ -500,11 +500,9 @@ internal static partial class LongScreenshot
         {
             EndDrive();
             pausedForUi = true;
-            var menu = new ToolbarPopup(owner, 108);
-            menu.AddChoice("复制图片用于发送", Finish, icon: CaptureIcon.Done);
-            menu.AddChoice("保存并复制图片文件…", () => Save(true), icon: CaptureIcon.Save);
+            var menu = ImageShare.Menu(owner, Finish, message => Tell(message, 3800));
             menu.Closed += (_, _) => pausedForUi = false;
-            menu.Open();
+            menu.Open(avoid: Bounds);
         }
         private void MoreMenu(Button owner)
         {
@@ -616,14 +614,14 @@ internal static partial class LongScreenshot
             // 捕获终点与最后一次定时采样可能不同；未能对齐时，让用户决定保留已有段或继续调整。
             return MessageBox.Show(this, issue + Environment.NewLine + "要仅使用已经拼好的部分吗？", "滚动长截图", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
         }
-        private void Save(bool attachment) => RunCaptureAction(async () =>
+        private void Save() => RunCaptureAction(async () =>
         {
             if (!await ConfirmTailAsync())
             {
                 return;
             }
             using var image = document.Render();
-            if (await ImageFinish.SaveAsync(this, image, attachment, Archive))
+            if (await ImageFinish.SaveAsync(this, image, Archive))
             {
                 Close();
             }
@@ -644,7 +642,8 @@ internal static partial class LongScreenshot
             }
             finally { image?.Dispose(); }
         }, "打开编辑失败：");
-        private void Finish() => RunCaptureAction(async () =>
+        private void Finish() => Finish(null);
+        private void Finish(ImageShare? share) => RunCaptureAction(async () =>
         {
             if (!await ConfirmTailAsync())
             {
@@ -655,8 +654,9 @@ internal static partial class LongScreenshot
             {
                 // 写入失败时保留整份拼接和重试入口；系统接管图片成功后再退出。
                 image = document.Render();
-                if (!await ImageFinish.CopyAsync(this, image, Archive)) { return; }
+                if (!await ImageFinish.CopyAsync(this, image, Archive, share: share)) { return; }
                 Close();
+                share?.Open(image);
                 completed(image);
                 image = null;
             }

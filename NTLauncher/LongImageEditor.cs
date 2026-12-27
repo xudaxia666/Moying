@@ -72,13 +72,7 @@ internal sealed partial class RecordingAreaForm
             }
             RefreshWatermarkField();
         };
-        canvas.DoubleClick += (_, _) =>
-        {
-            if (canvas.Tool == ScreenshotTool.Select)
-            {
-                RunImageAction(ImageAction.Copy);
-            }
-        };
+        BindSelection(canvas);
         iconButtons[CaptureIcon.Undo].Enabled = false;
     }
 

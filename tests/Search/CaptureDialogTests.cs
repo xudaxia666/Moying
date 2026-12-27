@@ -89,7 +89,6 @@ internal static partial class Program
         icons[CaptureIcon.Shapes].PerformClick();
         Probe(editor, "调色盘", Field<FlowLayoutPanel>(editor, "inkPalette").Controls.OfType<AnnotationSwatch>().Last().PerformClick);
         Probe(editor, "保存截图", icons[CaptureIcon.Save].PerformClick);
-        Probe(editor, "保存附件", () => ImageFinish.SaveAsync(editor, image, true).GetAwaiter().GetResult());
         canvas.Redact([new Rectangle(30, 30, 50, 24)], canvas.ContentVersion, true);
         Probe(editor, "重新采集提示", () => typeof(RecordingAreaForm).GetMethod("ConfirmNewCapture", Hidden)!.Invoke(editor, ["长截图"]));
         using (var rules = new RedactionRulesForm(editor.Font) { TopMost = true })

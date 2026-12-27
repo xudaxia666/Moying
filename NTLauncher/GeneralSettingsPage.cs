@@ -206,7 +206,7 @@ internal sealed partial class GeneralSettingsPage : UserControl
         int row = 0;
         foreach (var (label, editor) in shortcuts)
         {
-            int y = P(editor == autoSave ? 0 : editor == history ? 161 : 118 + row++ * 38);
+            int y = P(editor == autoSave ? 0 : editor == history ? 196 : 118 + row++ * 38);
             label.SetBounds(0, y, x, P(36));
             editor.SetBounds(x, y, w - x, P(36));
         }
@@ -305,6 +305,7 @@ internal sealed partial class GeneralSettingsPage : UserControl
         folderGrouping.Value = p.FolderGrouping;
         historyLayout.Value = p.HistoryLayout;
         historyTime.Value = p.HistoryTime;
+        doubleClickToFinish.Checked = p.Screenshot.DoubleClickToFinish;
         pinnedZoom.Checked = p.PinnedZoomEnabled;
         zoomStep.Value = p.ZoomStepPercent;
         screenshotFolder.Text = p.ScreenshotFolder;
@@ -470,7 +471,7 @@ internal sealed partial class GeneralSettingsPage : UserControl
         var draft = original with
         {
             UiFontSize = fontSize.Value,
-            Screenshot = original.Screenshot with { CopyColorKey = colorKey },
+            Screenshot = original.Screenshot with { CopyColorKey = colorKey, DoubleClickToFinish = doubleClickToFinish.Checked },
             ScreenshotKey = shot.Text,
             AutoSaveKey = autoSave.Text,
             HistoryKey = history.Text,

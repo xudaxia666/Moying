@@ -152,13 +152,17 @@ internal static class ImageFinish
     }
 
     public static async Task<bool> CopyAsync(Form owner, Bitmap image, ScreenshotArchive? archive = null,
-        Action<DataObject>? writeClipboard = null)
+        Action<DataObject>? writeClipboard = null, ImageShare? share = null)
     {
         ArgumentNullException.ThrowIfNull(image);
         using var png = new MemoryStream();
         writeClipboard ??= data => Clipboard.SetDataObject(data, true, 6, 80);
-        return await ExportAsync(owner, () => EncodePngAsync(image, png), () => writeClipboard(ImageData(image, png)),
-            archive == null ? null : () => WriteArchiveAsync(owner, image, archive, png));
+        return await ExportAsync(owner, () => EncodePngAsync(image, png), () =>
+        {
+            writeClipboard(ImageData(image, png));
+            // 在自动归档前记录剪贴板版本。拖入会话继续用这份 PNG，长图无需二次编码。
+            share?.Copied(png.GetBuffer().AsMemory(0, (int)png.Length));
+        }, archive == null ? null : () => WriteArchiveAsync(owner, image, archive, png));
     }
 
     internal static Task<bool> ArchiveAsync(Form owner, Bitmap image, ScreenshotArchive? archive) =>
@@ -197,11 +201,11 @@ internal static class ImageFinish
         return content;
     }
 
-    public static async Task<bool> SaveAsync(Form owner, Bitmap image, bool copyAttachment, ScreenshotArchive? archive = null)
+    public static async Task<bool> SaveAsync(Form owner, Bitmap image, ScreenshotArchive? archive = null)
     {
         using var dialog = new SaveFileDialog
         {
-            Title = copyAttachment ? "保存并复制图片文件" : "保存截图",
+            Title = "保存截图",
             Filter = "PNG 图片 (*.png)|*.png",
             DefaultExt = "png",
             AddExtension = true,
@@ -214,20 +218,8 @@ internal static class ImageFinish
             return false;
         }
         string destination = Path.GetFullPath(dialog.FileName);
-        return await ExportAsync(owner, () => SavePngAsync(image, destination), copyAttachment ? CopyAttachment : null,
+        return await ExportAsync(owner, () => SavePngAsync(image, destination), null,
             archive == null ? null : () => WriteArchiveAsync(owner, image, archive));
-
-        void CopyAttachment()
-        {
-            try
-            {
-                ClipboardTransfer.CopyFile(destination);
-            }
-            catch (Exception ex)
-            {
-                throw new IOException($"图片已保存到 {destination}，复制文件附件失败：{ex.GetBaseException().Message}");
-            }
-        }
     }
 
     internal static Task SavePngAsync(Bitmap image, string destination)
@@ -405,7 +397,7 @@ internal sealed class PinnedCaptureForm : Form
         {
             // 贴图仍会被 WM_PAINT 读取，后台编码不能和窗体共用同一个 GDI+ 对象。
             using var snapshot = (Bitmap)image.Clone();
-            if (save) { await ImageFinish.SaveAsync(this, snapshot, false); }
+            if (save) { await ImageFinish.SaveAsync(this, snapshot); }
             else { await ImageFinish.CopyAsync(this, snapshot); }
         }
         catch (Exception ex)

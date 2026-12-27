@@ -415,7 +415,7 @@ internal sealed partial class RecordingAreaForm : Form, IMessageFilter
             }
             if (editing != null)
             {
-                RunImageAction(ImageAction.Copy);
+                FinishScreenshot();
                 return true;
             }
             Capture = false;
@@ -438,7 +438,7 @@ internal sealed partial class RecordingAreaForm : Form, IMessageFilter
             }
             if (keyData == (Keys.Control | Keys.C))
             {
-                RunImageAction(ImageAction.Copy);
+                FinishScreenshot();
                 return true;
             }
         }

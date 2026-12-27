@@ -218,7 +218,11 @@ internal sealed class AnnotationMenuItem : ToolStripMenuItem
             using var brush = new SolidBrush(bg);
             g.FillPath(brush, shape);
         }
-        if (icon is { } glyph)
+        if (Image is { } logo)
+        {
+            g.DrawImage(logo, P(12), (Height - P(18)) / 2, P(18), P(18));
+        }
+        else if (icon is { } glyph)
         {
             var state = g.Save();
             g.TranslateTransform(13 * d, cy - 8 * d);

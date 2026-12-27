@@ -10,7 +10,7 @@ internal enum CaptureMode
 }
 internal enum ImageAction
 {
-    None, Copy, Save, ShareFile, Pin, Extract, Translate, Long
+    None = 0, Copy = 1, Save = 2, Pin = 4, Extract = 5, Translate = 6, Long = 7
 }
 
 internal sealed partial class RecordingAreaForm
@@ -29,6 +29,7 @@ internal sealed partial class RecordingAreaForm
     private ScreenshotCanvas? editing;
     private ScreenshotSettings screenshotSettings;
     internal ScreenshotArchive? Archive { get; init; }
+    internal Action<DataObject>? WriteClipboard { get; init; }
     internal ScreenshotSettings? FinishedSettings { get; private set; }
     private Bitmap? output;
     private WindowHideLease? hiddenWindow;
@@ -154,11 +155,13 @@ internal sealed partial class RecordingAreaForm
         AddIcon(CaptureIcon.TextScan, "提取文字", _ => RunImageAction(ImageAction.Extract));
         Separator();
         AddIcon(CaptureIcon.Undo, "撤销 · Ctrl+Z", _ => editing?.Undo());
-        AddIcon(CaptureIcon.Share, "分享", b => MenuAt(b, ("复制图片用于发送", CaptureIcon.Share, () => RunImageAction(ImageAction.Copy)), ("保存并复制 PNG 附件…", CaptureIcon.Save, () => RunImageAction(ImageAction.ShareFile))));
+        AddIcon(CaptureIcon.Share, "分享", b => ShowAnnotationMenu(ImageShare.Menu(b,
+            share => RunImageAction(ImageAction.Copy, share),
+            message => hoverTips.Show(message, b, 0, b.Height, 3800))));
         AddIcon(CaptureIcon.Save, "保存 · Ctrl+S", _ => RunImageAction(ImageAction.Save));
         Separator();
         AddIcon(CaptureIcon.Cancel, "取消 · Esc", _ => { Choice = null; Close(); });
-        AddIcon(CaptureIcon.Done, "完成 · 复制图片", _ => RunImageAction(ImageAction.Copy));
+        AddIcon(CaptureIcon.Done, "完成 · 复制图片", _ => FinishScreenshot());
         InitializeAnnotationBar();
         foreach (var (x, y) in new[] { (-1, -1), (0, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (0, 1), (1, 1) })
         {
@@ -171,7 +174,10 @@ internal sealed partial class RecordingAreaForm
             }
             Controls.Add(h);
             handles.Add((h, x, y));
-            BindDrag(h, x, y);
+            h.MouseDown += (_, e) =>
+            {
+                if (e.Button == MouseButtons.Left && editing != null) { BeginAdjustment(h.PointToScreen(e.Location), x, y); }
+            };
         }
         editBar.Hide();
         sizeBar.Hide();
@@ -342,7 +348,6 @@ internal sealed partial class RecordingAreaForm
         }
         using var crop = FrozenDesktop.Clone(r, PixelFormat.Format32bppArgb);
         AttachCanvas(crop, this, r);
-        BindDrag(editing!, 0, 0);
         Use(ScreenshotTool.Select, false);
         sizeBar.Show();
         editBar.Show();
@@ -413,24 +418,66 @@ internal sealed partial class RecordingAreaForm
         catch (Exception ex) { if (!IsDisposed && !Disposing) { MessageBox.Show(this, ex.Message, "隐私打码"); } }
         finally { redacting = null; job.Dispose(); }
     }
-    private void BindDrag(Control c, int dx, int dy)
+    private void FinishScreenshot() => RunImageAction(ImageAction.Copy);
+
+    private void BindSelection(ScreenshotCanvas canvas)
     {
-        c.MouseDown += (_, e) =>
+        // 按下时仍由画布接收鼠标，让 Windows 按系统双击速度和距离判定第二击。
+        // 真正拖动才隐藏画布并转交外层窗口，第二击拖走、收起菜单或失去捕获都不算完成。
+        Point? pressed = null;
+        bool clicked = false, second = false;
+        canvas.MouseDown += (_, e) =>
         {
-            if (e.Button != MouseButtons.Left || editing == null || (c == editing && editing.Tool != ScreenshotTool.Select))
-            {
-                return;
-            }
-            adjusting = true;
-            dragX = dx;
-            dragY = dy;
-            initialRange = range;
-            initialMouse = c.PointToScreen(e.Location);
-            Capture = true;
-            editing.Hide();
-            UpdatePixelLoupe(initialMouse);
-            Invalidate();
+            second = clicked && e.Clicks == 2;
+            clicked = false;
+            pressed = e.Button == MouseButtons.Left && canvas.Tool == ScreenshotTool.Select
+                ? canvas.PointToScreen(e.Location) : null;
         };
+        canvas.MouseCaptureChanged += (_, _) => { if (!canvas.Capture) { pressed = null; } };
+        bool StartMove(Point current)
+        {
+            if (pressed is not Point start) { return false; }
+            var size = SystemInformation.DragSize;
+            if (new Rectangle(start.X - size.Width / 2, start.Y - size.Height / 2, size.Width, size.Height).Contains(current))
+            {
+                return false;
+            }
+            pressed = null;
+            if (documentViewport != null || canvas.Tool != ScreenshotTool.Select) { return false; }
+            BeginAdjustment(start, 0, 0);
+            return true;
+        }
+        canvas.MouseMove += (_, e) =>
+        {
+            if (pressed == null) { return; }
+            var current = canvas.PointToScreen(e.Location);
+            if (StartMove(current)) { TrackSelectionPointer(current); }
+        };
+        canvas.MouseUp += (_, e) =>
+        {
+            if (pressed == null || e.Button != MouseButtons.Left) { return; }
+            var current = canvas.PointToScreen(e.Location);
+            if (StartMove(current)) { FinishAdjustment(current); return; }
+            if (pressed == null || !canvas.ClientRectangle.Contains(e.Location) || canvas.Tool != ScreenshotTool.Select) { return; }
+            pressed = null;
+            clicked = !second;
+            if (second && canvas.Settings.DoubleClickToFinish && redacting == null && annotationMenu == null)
+            {
+                FinishScreenshot();
+            }
+        };
+    }
+    private void BeginAdjustment(Point start, int dx, int dy)
+    {
+        adjusting = true;
+        dragX = dx;
+        dragY = dy;
+        initialRange = range;
+        initialMouse = start;
+        Capture = true;
+        editing!.Hide();
+        UpdatePixelLoupe(start);
+        Invalidate();
     }
     private void FinishAdjustment(Point screenPoint)
     {
@@ -594,7 +641,7 @@ internal sealed partial class RecordingAreaForm
         using var p = new Pen(Color.DodgerBlue, ScalePx(1));
         g.DrawRectangle(p, range.Left - 1, range.Top - 1, range.Width + 1, range.Height + 1);
     }
-    private async void RunImageAction(ImageAction action)
+    private async void RunImageAction(ImageAction action, ImageShare? share = null)
     {
         if (editing == null || !Enabled)
         {
@@ -610,16 +657,16 @@ internal sealed partial class RecordingAreaForm
                 image.Dispose();
                 image = styled;
             }
-            if (action == ImageAction.Save || action == ImageAction.ShareFile)
+            if (action == ImageAction.Save)
             {
-                if (!await ImageFinish.SaveAsync(this, image, action == ImageAction.ShareFile, Archive))
+                if (!await ImageFinish.SaveAsync(this, image, Archive))
                 {
                     return;
                 }
             }
             else if (action == ImageAction.Copy)
             {
-                if (!await ImageFinish.CopyAsync(this, image, Archive)) { return; }
+                if (!await ImageFinish.CopyAsync(this, image, Archive, WriteClipboard, share)) { return; }
             }
             else
             {
@@ -632,13 +679,19 @@ internal sealed partial class RecordingAreaForm
                 image = null;
             }
             // 图片输出成功后才记住样式，取消对话框或复制失败时保留上次完成的参数。
-            if (action is ImageAction.Save or ImageAction.ShareFile or ImageAction.Copy)
+            if (action is ImageAction.Save or ImageAction.Copy)
             {
                 FinishedSettings = documentViewport == null
                     ? editing.Settings with { CornerRadius = radius.Value, Shadow = shade.Checked }
                     : editing.Settings;
             }
             ExitWith(action);
+            if (share != null && image != null)
+            {
+                // 等主窗口还原截图前隐藏的窗口，再把焦点交给聊天客户端。
+                await Task.Yield();
+                share.Open(image);
+            }
         }
         catch (Exception ex)
         {

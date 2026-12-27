@@ -60,6 +60,7 @@ internal static partial class Program
                 "[General]\r\nEnableHotKey=true\r\nHotKey=\r\n[Recording]\r\nHotKey=\r\nPauseHotKey=\r\n[FileSearch]\r\nHotKey=Ctrl+Alt+F18\r\n");
             if (args.FirstOrDefault() == "--history") { HistoryTests(work, args.ElementAtOrDefault(1)); return 0; }
             if (args.FirstOrDefault() == "--annotation") { AnnotationMenus(args.ElementAtOrDefault(1)); return 0; }
+            if (args.FirstOrDefault() == "--capture-share") { CaptureShareTests(work, args.ElementAtOrDefault(1)); return 0; }
             if (args.FirstOrDefault() == "--redaction") { TestRedaction(work, args); return 0; }
             if (args.FirstOrDefault() == "--capture-dialogs") { TestCaptureDialogs(); return 0; }
             if (args.FirstOrDefault() == "--history-preview") { HistoryPreviewTests(work, args.ElementAtOrDefault(1)); return 0; }

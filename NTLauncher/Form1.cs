@@ -482,6 +482,7 @@ internal sealed partial class Form1 : Form
         }
         bool fromHome = Visible, fromBar = toolbar is { Visible: true, Busy: false };
         var foreground = WindowHideLease.GetForegroundWindow();
+        ShareCard.Dismiss();
         historyWindow?.Close();
         Hide();
         toolbar?.SuspendSelection();

@@ -58,6 +58,7 @@ internal sealed record ScreenshotSettings
 {
     public const int MaxMosaicBrushSize = 128;
     public Shortcut CopyColorKey { get; init; } = new(KeyModifiers.None, Keys.C);
+    public bool DoubleClickToFinish { get; init; } = true;
     public int ShapeWidth { get; init; } = 5;
     public int StrokeWidth { get; init; } = 2;
     public MosaicMode MosaicMode { get; init; } = MosaicMode.Brush;
@@ -154,6 +155,7 @@ internal sealed record LauncherSettings
         [("Recording", "Cursor")] = Flag(Pointer),
         [("Recording", "ClickHighlight")] = Flag(Clicks),
         [("Screenshot", "CopyColorKey")] = Screenshot.CopyColorKey.ToString(),
+        [("Screenshot", "DoubleClickToFinish")] = Flag(Screenshot.DoubleClickToFinish),
         [("Screenshot", "ShapeWidth")] = Screenshot.ShapeWidth.ToString(CultureInfo.InvariantCulture),
         [("Screenshot", "StrokeWidth")] = Screenshot.StrokeWidth.ToString(CultureInfo.InvariantCulture),
         [("Screenshot", "MosaicMode")] = ((int)Screenshot.MosaicMode).ToString(CultureInfo.InvariantCulture),
@@ -333,6 +335,7 @@ internal sealed class SettingsFile
                 Screenshot = d.Screenshot with
                 {
                     CopyColorKey = Shortcut.TryParse(copyColor, out var key, forSelection: true) ? key : d.Screenshot.CopyColorKey,
+                    DoubleClickToFinish = Bool("Screenshot", "DoubleClickToFinish", d.Screenshot.DoubleClickToFinish),
                     ShapeWidth = screenshotNumber("ShapeWidth", d.Screenshot.ShapeWidth, 1, 32),
                     StrokeWidth = screenshotNumber("StrokeWidth", d.Screenshot.StrokeWidth, 1, 32),
                     MosaicMode = (MosaicMode)screenshotNumber("MosaicMode", (int)d.Screenshot.MosaicMode, (int)MosaicMode.Brush, (int)MosaicMode.Rectangle),

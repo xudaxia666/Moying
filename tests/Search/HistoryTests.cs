@@ -96,6 +96,8 @@ internal static partial class Program
         var key = Field<ShortcutEditor>(settings, "history");
         var field = Field<FolderField>(settings, "screenshotField").Editor;
         var grouping = Field<SettingsChoice<ArchiveGrouping>>(settings, "folderGrouping");
+        var doubleClick = Field<LauncherSwitch>(settings, "doubleClickToFinish");
+        Check(store.Read().Screenshot.DoubleClickToFinish && doubleClick.Checked, "旧配置默认开启双击选区完成");
         var timeDisplay = Field<SettingsChoice<HistoryTimeDisplay>>(settings, "historyTime");
         var registry = Field<ShortcutRegistry>(home, "shortcuts");
         var regular = new Shortcut(KeyModifiers.Ctrl | KeyModifiers.Alt, Keys.F14);
@@ -155,10 +157,13 @@ internal static partial class Program
         Check(grouping.Value == ArchiveGrouping.Direct && timeDisplay.Value == HistoryTimeDisplay.OnHover,
             "两个下拉菜单均可用键盘选到最后一项");
         Check(!Field<Label>(settings, "sample").Text.Contains(Path.DirectorySeparatorChar), "直接保存的路径预览没有子目录");
+        doubleClick.Checked = false;
         Field<Button>(settings, "cancelButton").PerformClick();
         home.ShowPage(true);
         settings.ShowArchiveSettings();
         Check(grouping.Value == ArchiveGrouping.Day && timeDisplay.Value == HistoryTimeDisplay.PastDays, "取消不改变分类和时间偏好");
+        Check(doubleClick.Checked && store.Read().Screenshot.DoubleClickToFinish, "取消后保留双击完成设置");
+        doubleClick.Checked = false;
         special.CaptureShortcut(hotkey);
         grouping.Value = ArchiveGrouping.Month;
         timeDisplay.Value = HistoryTimeDisplay.Always;
@@ -167,10 +172,13 @@ internal static partial class Program
         save.PerformClick();
         Check(store.Read() is { FolderGrouping: ArchiveGrouping.Month, HistoryTime: HistoryTimeDisplay.Always },
             "保存后分类和时间可从配置恢复");
+        Check(!store.Read().Screenshot.DoubleClickToFinish, "关闭双击完成后写入截图配置");
         home.ShowPage(false);
         Press(CaptureAction.Screenshot);
         CheckPicker(false);
         Press(CaptureAction.AutoSave);
+        Check(!Field<ScreenshotSettings>(Field<RecordingAreaForm>(home, "picker"), "screenshotSettings").DoubleClickToFinish,
+            "保存后新选区按新设置处理双击");
         CheckPicker(true, ArchiveGrouping.Month);
         Check(!Directory.EnumerateFileSystemEntries(folder).Any(), "取消以上选区没有写入任何图片");
         SaveImage(home, images, "home");
@@ -178,6 +186,9 @@ internal static partial class Program
         Application.DoEvents();
         SaveImage(home, images, "keys");
         settings.ShowArchiveSettings();
+        doubleClick.Checked = true;
+        save.PerformClick();
+        Check(store.Read().Screenshot.DoubleClickToFinish, "重新开启双击完成后保存生效");
         Field<Button>(settings, "browseScreenshots").Focus();
         Application.DoEvents();
         // 预览只显示示例路径，真实测试仍使用隔离目录。

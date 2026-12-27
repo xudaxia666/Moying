@@ -116,7 +116,13 @@ Windows x64 版使用 Rust 保存和查询索引，.NET 继续处理用户授权
 
 打开截图工作区即可取色。鼠标右侧的放大镜常驻显示选区尺寸、屏幕坐标、十六进制和 RGB 色值，靠近屏幕边缘时会自动换位。黑白框标出鼠标所指的原始像素。按 C 将该点的 `#RRGGBB` 和 `rgb(r, g, b)` 分两行复制，可以连续取色、继续拖框或按 Esc 退出。在「通用设置 → 快捷键 → 选区复制色值」中可更换按键。
 
-截图选区有八个调整点，顶部可设置圆角和阴影。下方单击形状、箭头或画笔即可绘制，属性条可调粗细和颜色。左侧「截图选项」可识别敏感文字并预览遮盖范围。绿勾或 Enter 复制图片，Ctrl+S 保存 PNG，Esc 取消。转发菜单可复制图片，或将 PNG 保存为文件附件后复制。
+截图选区有八个调整点，顶部可设置圆角和阴影。下方单击形状、箭头或画笔即可绘制，属性条可调粗细和颜色。左侧「截图选项」可识别敏感文字并预览遮盖范围。绿勾或 Enter 复制图片，Ctrl+S 保存 PNG，Esc 取消。
+
+从 1.7.1 起，「通用设置 → 截图与历史 → 双击选区完成」默认开启。选好范围后，在图内双击左键等同于点绿勾。普通截图复制图片，「截图并保存」同时自动归档。拖动仍可移动选区。使用标注工具时先再次点击当前工具停止绘制，再双击完成。此开关也适用于长图编辑器，不改变贴图和历史预览的双击还原。
+
+点击[分享箭头](docs/images/capture-share-menu.png)，选择微信、QQ、钉钉、飞书或企业微信。墨影会复制成图并尝试唤起桌面客户端。选择会话后，把右上角浮窗中的缩略图拖入聊天框，或按 Ctrl+V 粘贴，然后在客户端确认发送。墨影不会自动选择联系人、上传或代发。显示「未找到」时，可先打开客户端再展开分享菜单。
+
+分享浮窗约 20 秒后收起。剪贴板被其他内容替换时，仍可从浮窗拖出原图。仅在拖动时生成临时 PNG，取消时立即清理。接收拖放后会为客户端保留约 10 分钟，正常退出墨影时会提前清理。
 
 点小箭头切换[文本和序号](docs/images/annotation-pen.png)或[马赛克、高亮和水印](docs/images/annotation-effects.png)。每项都标有用途，勾选表示正在使用。主图标保留本次编辑中上次选择的工具，再点一次可停止绘制。菜单展开时，再点小箭头、点画布或按 Esc 可收起菜单。工具按钮获得焦点后也可以按 ↓ 展开，用方向键选择、Enter 确认。[属性条](docs/images/annotation-number-style.png)直接列出八种常用色，点最右侧调色盘可自定义颜色。
 
@@ -238,10 +244,13 @@ pwsh -NoProfile -STA -File .\tests\Test-LauncherUI.ps1 -ProgramDirectory .\NTLau
 dotnet build .\tests\Search\Moying.SearchTests.csproj -c Release -p:Platform=x64
 .\tests\Search\bin\x64\Release\net10.0-windows\Moying.SearchTests.exe --history
 .\tests\Search\bin\x64\Release\net10.0-windows\Moying.SearchTests.exe --annotation
+.\tests\Search\bin\x64\Release\net10.0-windows\Moying.SearchTests.exe --capture-share
 .\tests\Search\bin\x64\Release\net10.0-windows\Moying.SearchTests.exe --capture-dialogs
 .\tests\Search\bin\x64\Release\net10.0-windows\Moying.SearchTests.exe --redaction
 .\tests\Search\bin\x64\Release\net10.0-windows\Moying.SearchTests.exe --redaction --windows-ocr
 ~~~
+
+`--capture-share` 用合成像素验证双击、绿勾、拖动及自动归档，检查本机客户端入口，使用独立测试窗口和模拟剪贴板核对 PNG 与拖放附件。不会向聊天客户端投递消息。
 
 `--capture-dialogs` 用合成图片检查打码规则、识别进度、隐私预览、调色盘和文件选择器的实际窗口层级，打开后自动取消。`--redaction` 检查实心绘制、局部遮盖、规则导入、手动与自动打码的逐处消除和撤销。加上 `--windows-ocr` 会用本机中英文 OCR 识别合成的深浅色表单、多字号及横纵长图，识别结果受语言包与字体版本影响。
 
