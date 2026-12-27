@@ -65,6 +65,11 @@ internal sealed partial class RecordingAreaForm
         canvas.HistoryChanged += (_, _) =>
         {
             iconButtons[CaptureIcon.Undo].Enabled = canvas.CanUndo;
+            if (canvas.Tool == ScreenshotTool.EraseRedaction && strokeCaption.Text != EraseHint(canvas))
+            {
+                strokeCaption.Text = EraseHint(canvas);
+                LayoutSelection();
+            }
             RefreshWatermarkField();
         };
         canvas.DoubleClick += (_, _) =>

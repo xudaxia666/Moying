@@ -11,6 +11,7 @@ internal sealed partial class RecordingAreaForm
     private readonly FlowLayoutPanel shapeChoices = Strip(48);
     private readonly CaptureIconButton fillShape = new(CaptureIcon.Fill, "实心", 30) { Text = "实心" };
     private readonly CaptureIconButton autoMosaic = new(CaptureIcon.AutoMosaic, "一键打码", 30) { Text = "一键打码" };
+    private readonly CaptureIconButton eraseMosaic = new(CaptureIcon.Eraser, "消除打码", 30) { Text = "消除打码" };
     private readonly CaptureIconButton ruleSettings = new(CaptureIcon.Rules, "打码规则", 30);
     private readonly RadioButton mosaicBrush = new(), mosaicRectangle = new();
     private readonly RadioButton numberDecimal = new(), numberAlphabetic = new();
@@ -87,13 +88,15 @@ internal sealed partial class RecordingAreaForm
                 editing.StrokeWidth = strokeSlider.Value;
             }
         };
-        autoMosaic.Size = new Size(ScalePx(94), ScalePx(30));
+        eraseMosaic.Size = autoMosaic.Size = new Size(ScalePx(94), ScalePx(30));
         ruleSettings.Size = new Size(ScalePx(30), ScalePx(30));
         autoMosaic.Click += (_, _) => ApplyAutoMosaic();
+        eraseMosaic.Click += (_, _) => ToggleEraseRedaction();
         ruleSettings.Click += (_, _) => ShowRedactionRules();
         hoverTips.SetToolTip(autoMosaic, "本机识别选区内的敏感文字并打码，Ctrl+Z 整批撤销");
+        hoverTips.SetToolTip(eraseMosaic, "单击高亮区域消除一处自动打码，保留手动补码。Ctrl+Z 恢复");
         hoverTips.SetToolTip(ruleSettings, "查看、导入或导出打码规则");
-        mosaicActions.Controls.AddRange([Divider(), autoMosaic, ruleSettings]);
+        mosaicActions.Controls.AddRange([Divider(), autoMosaic, eraseMosaic, ruleSettings]);
         inkPalette.Controls.Add(Divider());
         foreach (var (name, ink) in AnnotationSwatch.Colors)
         {
@@ -228,7 +231,8 @@ internal sealed partial class RecordingAreaForm
         hoverTips.SetToolTip(choice, tip);
         choice.Click += (_, _) =>
         {
-            if (editing is not { } canvas || canvas.Tool != tool)
+            if (editing is not { } canvas || (canvas.Tool != tool &&
+                !(tool == ScreenshotTool.Mosaic && canvas.Tool == ScreenshotTool.EraseRedaction)))
             {
                 return;
             }
@@ -236,6 +240,20 @@ internal sealed partial class RecordingAreaForm
             Use(tool, false);
         };
     }
+
+    private void ToggleEraseRedaction()
+    {
+        if (editing == null) { return; }
+        // 消除仅为本次编辑的临时工具。主按钮与下次截图仍使用上次选择的笔刷或框选。
+        lastEffect = ScreenshotTool.Mosaic;
+        var primary = iconButtons[CaptureIcon.Mosaic];
+        primary.IconKind = CaptureIcon.Mosaic;
+        primary.AccessibleName = "马赛克";
+        hoverTips.SetToolTip(primary, "马赛克");
+        Use(editing.Tool == ScreenshotTool.EraseRedaction ? ScreenshotTool.Mosaic : ScreenshotTool.EraseRedaction, false);
+    }
+
+    private static string EraseHint(ScreenshotCanvas canvas) => canvas.HasAutomaticRedaction ? "单击高亮区域消除" : "暂无自动打码";
 
     private void RefreshStrokeValue()
     {
@@ -254,8 +272,9 @@ internal sealed partial class RecordingAreaForm
         bool shape = tool is ScreenshotTool.Rectangle or ScreenshotTool.Ellipse;
         bool text = tool is ScreenshotTool.Number or ScreenshotTool.Text;
         bool watermark = tool == ScreenshotTool.Watermark;
-        bool mosaic = tool == ScreenshotTool.Mosaic;
-        bool rectangle = mosaic && editing.MosaicMode == MosaicMode.Rectangle;
+        bool erasing = tool == ScreenshotTool.EraseRedaction;
+        bool mosaic = tool == ScreenshotTool.Mosaic || erasing;
+        bool rectangle = tool == ScreenshotTool.Mosaic && editing.MosaicMode == MosaicMode.Rectangle;
         updatingProperties = true;
         annotationBar.SuspendLayout();
         try
@@ -277,13 +296,15 @@ internal sealed partial class RecordingAreaForm
             // 首次显示时按从左到右的顺序创建子控件，避免已展开的属性栏切换工具后选项次序颠倒。
             mosaicBrush.Visible = mosaic;
             mosaicRectangle.Visible = mosaic;
-            mosaicBrush.Checked = mosaic && !rectangle;
+            mosaicBrush.Checked = tool == ScreenshotTool.Mosaic && !rectangle;
             mosaicRectangle.Checked = rectangle;
+            eraseMosaic.Selected = erasing;
+            eraseMosaic.Invalidate();
             numberDecimal.Visible = tool == ScreenshotTool.Number;
             numberAlphabetic.Visible = tool == ScreenshotTool.Number;
             numberDecimal.Checked = tool == ScreenshotTool.Number && editing.NumberStyle == NumberStyle.Decimal;
             numberAlphabetic.Checked = tool == ScreenshotTool.Number && editing.NumberStyle == NumberStyle.Alphabetic;
-            strokeCaption.Text = rectangle ? "拖动框选要遮盖的区域" : mosaic ? "直径" : text ? "字号" : "粗细";
+            strokeCaption.Text = erasing ? EraseHint(editing) : rectangle ? "拖动框选要遮盖的区域" : mosaic ? "直径" : text ? "字号" : "粗细";
             strokeSlider.AccessibleName = mosaic ? "马赛克笔刷直径" : strokeCaption.Text;
             strokeSlider.Width = ScalePx(mosaic ? 142 : 90);
             // 按可能显示的最长值预留宽度，避免大字号下单位换行或拖动时工具条抖动。
@@ -294,8 +315,8 @@ internal sealed partial class RecordingAreaForm
             strokeSlider.Value = mosaic ? editing.MosaicBrushSize : text ? editing.TextSize : editing.StrokeWidth;
             RefreshStrokeValue();
             strokeGroup.Visible = !watermark;
-            strokeSlider.Visible = !watermark && !rectangle;
-            strokeValue.Visible = !watermark && !rectangle;
+            strokeSlider.Visible = !watermark && !rectangle && !erasing;
+            strokeValue.Visible = !watermark && !rectangle && !erasing;
             mosaicActions.Visible = mosaic;
             watermarkField.Visible = watermark;
             inkPalette.Visible = !mosaic;
@@ -381,6 +402,8 @@ internal sealed partial class RecordingAreaForm
         {
             menu.AddDivider();
             menu.AddChoice("一键打码", ApplyAutoMosaic, icon: CaptureIcon.AutoMosaic, hint: "识别当前选区");
+            menu.AddChoice("消除打码", ToggleEraseRedaction, editing.Tool == ScreenshotTool.EraseRedaction,
+                CaptureIcon.Eraser, hint: "逐处取消自动打码");
             menu.AddChoice("打码规则…", ShowRedactionRules, icon: CaptureIcon.Rules, hint: "管理与导入");
         }
         ShowAnnotationMenu(menu);

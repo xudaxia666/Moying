@@ -92,8 +92,8 @@ internal static partial class Program
             var popup = Open(arrows[1]);
             Check(popup.Items.OfType<ToolStripMenuItem>().Single(i => i.Checked).Text == "马赛克" && arrows[1].MenuOpen,
                 "展开时仅勾选当前工具");
-            Check(popup.Items.OfType<ToolStripMenuItem>().Count(i => i.Text is "一键打码" or "打码规则…") == 2,
-                "特效菜单可直接打码或导入规则");
+            Check(popup.Items.OfType<ToolStripMenuItem>().Count(i => i.Text is "一键打码" or "消除打码" or "打码规则…") == 3,
+                "特效菜单可直接打码、消除打码或导入规则");
             Preview("effects");
             PressTestKey(arrows[1], Keys.Escape);
             Check(Current() == null && !editor.IsDisposed && canvas.Tool == ScreenshotTool.Mosaic && !arrows[1].MenuOpen,
@@ -173,6 +173,36 @@ internal static partial class Program
             Check(canvas.MosaicMode == MosaicMode.Rectangle && !Field<CaptureValueSlider>(editor, "strokeSlider").Visible,
                 "框选模式隐藏无关的笔刷直径");
             Preview("rectangle");
+            var erase = Field<CaptureIconButton>(editor, "eraseMosaic");
+            var caption = Field<Label>(editor, "strokeCaption");
+            var previous = canvas.Settings;
+            Choose(Open(arrows[1]), "消除打码", ScreenshotTool.EraseRedaction);
+            Check(erase.Selected && caption.Text == "暂无自动打码" && !slider.Visible && !palette.Visible &&
+                !Field<RadioButton>(editor, "mosaicRectangle").Checked && !Field<RadioButton>(editor, "mosaicBrush").Checked,
+                "没有可消除的打码时提示空状态，不激活笔刷或框选");
+            Click(canvas, canvas.ClientRectangle);
+            long initialVersion = canvas.ContentVersion;
+            using var snapshot = canvas.RenderImage();
+            canvas.Redact([new Rectangle(snapshot.Width / 2 - 30, snapshot.Height / 2 - 12, 60, 24)], initialVersion, true);
+            Check(caption.Text == "单击高亮区域消除" && erase.Visible && erase.Parent!.ClientRectangle.Contains(erase.Bounds),
+                "新增自动打码后提示可点击消除");
+            Preview("erase");
+            popup = Open(arrows[1]);
+            Check(popup.Items.OfType<ToolStripMenuItem>().Single(i => i.Checked).Text == "消除打码", "菜单只勾选消除工具");
+            Click(canvas, canvas.ClientRectangle);
+            Check(canvas.HasAutomaticRedaction && Current() == null, "收起菜单时不穿透消除");
+            Click(canvas, canvas.ClientRectangle);
+            Check(!canvas.HasAutomaticRedaction && caption.Text == "暂无自动打码" && canvas.Settings == previous,
+                "点击消除最后一处，模式及原笔刷配置不变");
+            icons[CaptureIcon.Undo].PerformClick();
+            Check(canvas.HasAutomaticRedaction && caption.Text == "单击高亮区域消除", "工具栏撤销恢复自动打码和消除提示");
+            erase.PerformClick();
+            Check(canvas.Tool == ScreenshotTool.Mosaic && canvas.MosaicMode == MosaicMode.Rectangle && !erase.Selected,
+                "再次点击消除打码回到框选");
+            erase.PerformClick();
+            Field<RadioButton>(editor, "mosaicBrush").PerformClick();
+            Check(canvas.Tool == ScreenshotTool.Mosaic && canvas.MosaicMode == MosaicMode.Brush && slider.Visible,
+                "消除工具可直接切回手动笔刷");
             Open(icons[CaptureIcon.Share]);
             Preview("share");
             Current()!.Close();

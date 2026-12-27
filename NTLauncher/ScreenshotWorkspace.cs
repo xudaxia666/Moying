@@ -146,7 +146,7 @@ internal sealed partial class RecordingAreaForm
         AddIcon(CaptureIcon.Pen, "画笔", _ => Use(ScreenshotTool.Pen));
         AddToolGroup(CaptureIcon.Number, "序号", "文本 / 序号", () => lastMark);
         Separator();
-        AddToolGroup(CaptureIcon.Mosaic, "马赛克", "马赛克 / 高亮 / 水印 / 一键打码 / 打码规则", () => lastEffect);
+        AddToolGroup(CaptureIcon.Mosaic, "马赛克", "马赛克 / 高亮 / 水印 / 一键打码 / 消除打码 / 打码规则", () => lastEffect);
         Separator();
         AddIcon(CaptureIcon.Pin, "钉在桌面", _ => RunImageAction(ImageAction.Pin));
         AddIcon(CaptureIcon.Long, "长截图", _ => SwitchMode(CaptureMode.Long));
@@ -244,7 +244,7 @@ internal sealed partial class RecordingAreaForm
                 ScreenshotTool.Arrow => pair.Key == CaptureIcon.Arrow,
                 ScreenshotTool.Pen => pair.Key == CaptureIcon.Pen,
                 ScreenshotTool.Number or ScreenshotTool.Text => pair.Key == CaptureIcon.Number,
-                ScreenshotTool.Mosaic or ScreenshotTool.Highlight or ScreenshotTool.Watermark => pair.Key == CaptureIcon.Mosaic,
+                ScreenshotTool.Mosaic or ScreenshotTool.EraseRedaction or ScreenshotTool.Highlight or ScreenshotTool.Watermark => pair.Key == CaptureIcon.Mosaic,
                 _ => false
             };
             pair.Value.Invalidate();

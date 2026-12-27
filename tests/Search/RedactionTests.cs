@@ -8,6 +8,7 @@ internal static partial class Program
     {
         var folder = args.Skip(1).FirstOrDefault(arg => !arg.StartsWith("--"));
         TestShapes(folder);
+        TestRedactionRemoval();
         var defaults = RedactionRule.Defaults;
         var size = new Size(800, 80);
         static LocalOcr.Word Box(string text, int x, int w) => new(text, new Rectangle(x, 10, w, 20));
@@ -198,6 +199,34 @@ internal static partial class Program
                 using var manual = canvas.RenderImage();
                 int x = source.Width / 2 + 3, y = source.Height / 2 + 3;
                 Check(manual.GetPixel(x, y) != source.GetPixel(x, y), "自动打码后继续手动补码 " + mode);
+                var erase = Field<CaptureIconButton>(editor, "eraseMosaic");
+                erase.PerformClick();
+                var phone = hits.First(h => h.Kind == "手机号").Bounds;
+                float scale = Math.Min(canvas.Width / (float)source.Width, canvas.Height / (float)source.Height);
+                int phonePos = (int)((phone.Top + phone.Height / 2) * scale) << 16 | (int)((phone.Left + phone.Width / 2) * scale);
+                SendMouse(canvas.Handle, 0x200, 0, phonePos);
+                Check(canvas.Cursor == Cursors.Hand, "缩放长图中悬停自动打码显示可点击状态");
+                if (folder != null && mode == "mosaicRectangle")
+                {
+                    using var hover = new Bitmap(canvas.Width, canvas.Height);
+                    canvas.DrawToBitmap(hover, canvas.ClientRectangle);
+                    hover.Save(Path.Combine(folder, $"hover-{style}.png"), ImageFormat.Png);
+                }
+                SendMouse(canvas.Handle, 0x201, 1, phonePos);
+                SendMouse(canvas.Handle, 0x202, 0, phonePos);
+                using var partial = canvas.RenderImage();
+                Check(partial.GetPixel(414, 25) == source.GetPixel(414, 25) && partial.GetPixel(x, y) == manual.GetPixel(x, y) &&
+                    hits.Where(h => h.Bounds != phone).All(h => partial.GetPixel(h.Bounds.X + 1, h.Bounds.Y + 1) ==
+                        actual.GetPixel(h.Bounds.X + 1, h.Bounds.Y + 1)), "只消除一处 OCR 手机号，其余九处及手动补码不变");
+                if (folder != null && mode == "mosaicRectangle")
+                {
+                    partial.Save(Path.Combine(folder, $"removed-{style}.png"), ImageFormat.Png);
+                }
+                typeof(RecordingAreaForm).GetMethod("ProcessCmdKey", Hidden)!.Invoke(editor, [message, Keys.Control | Keys.Z]);
+                using var recovered = canvas.RenderImage();
+                Check(recovered.GetPixel(414, 25) == manual.GetPixel(414, 25) && recovered.GetPixel(x, y) == manual.GetPixel(x, y),
+                    "Ctrl+Z 恢复刚消除的号码，保留补码");
+                erase.PerformClick();
                 typeof(RecordingAreaForm).GetMethod("ProcessCmdKey", Hidden)!.Invoke(editor, [message, Keys.Control | Keys.Z]);
                 using var remaining = canvas.RenderImage();
                 Check(remaining.GetPixel(x, y) == source.GetPixel(x, y) && remaining.GetPixel(138, 25) == actual.GetPixel(138, 25),
@@ -269,6 +298,107 @@ internal static partial class Program
         var job = PrivacyRedaction.ApplyAsync(editor, canvas, true, stop.Token);
         Until(() => job.IsCompleted, "取消一键打码没有退出");
         Check(!canvas.CanUndo && job.GetAwaiter().GetResult() == null, "取消识别不写入撤销历史");
+    }
+
+    private static void TestRedactionRemoval()
+    {
+        using var source = new Bitmap(400, 240);
+        using (var g = Graphics.FromImage(source))
+        {
+            g.Clear(Color.LightYellow);
+            g.FillEllipse(Brushes.Coral, 32, 18, 210, 60);
+        }
+        static byte[] Pixels(ScreenshotCanvas canvas)
+        {
+            using var image = canvas.RenderImage();
+            using var stream = new MemoryStream();
+            image.Save(stream, ImageFormat.Png);
+            return stream.ToArray();
+        }
+        foreach (double scale in new[] { .5, 1, 1.5 })
+        {
+            // 故意留下垂直方向的留白，验证鼠标命中使用图像坐标而非控件坐标。
+            var size = new Size((int)(400 * scale), (int)(240 * scale) + 20);
+            int At(int x, int y) => ((int)(y * scale) + 10) << 16 | (int)(x * scale);
+            static void Click(ScreenshotCanvas target, int from, int? to = null)
+            {
+                SendMouse(target.Handle, 0x201, 1, from);
+                SendMouse(target.Handle, 0x202, 0, to ?? from);
+            }
+            Rectangle first = new(40, 30, 90, 40), second = new(170, 30, 90, 40), third = new(305, 30, 70, 40);
+            ScreenshotCanvas Compose(bool includeFirst)
+            {
+                var c = new ScreenshotCanvas(source, new()) { Size = size, Tool = ScreenshotTool.Mosaic, MosaicMode = MosaicMode.Rectangle };
+                Click(c, At(24, 20), At(58, 55));
+                c.Redact(includeFirst ? [first, second, third] : [second, third], c.ContentVersion, true);
+                c.MosaicMode = MosaicMode.Brush;
+                Click(c, At(117, 60));
+                c.Redact([new Rectangle(62, 30, 11, 35)], c.ContentVersion);
+                c.Tool = ScreenshotTool.Rectangle;
+                c.FillShape = true;
+                Click(c, At(90, 24), At(104, 46));
+                c.PreviewWatermark("示例", Color.Blue);
+                c.CommitWatermark();
+                c.Tool = ScreenshotTool.EraseRedaction;
+                return c;
+            }
+            using var canvas = Compose(true);
+            using var reference = Compose(false);
+            var previous = Pixels(canvas);
+            long revision = canvas.ContentVersion;
+            int a = At(80, 44), b = At(194, 52), c = At(336, 54);
+            SendMouse(canvas.Handle, 0x200, 0, a);
+            Check(canvas.Cursor == Cursors.Hand && !Field<Rectangle>(canvas, "eraseOutline").IsEmpty &&
+                Pixels(canvas).SequenceEqual(previous), $"悬停高亮不进入导出图 {scale:P0}");
+            SendMouse(canvas.Handle, 0x200, 0, At(20, 80));
+            Check(canvas.Cursor == Cursors.Default && Field<Rectangle>(canvas, "eraseOutline").IsEmpty, "移动到空白时边框消失");
+            Click(canvas, At(8, 8));
+            Click(canvas, a, b);
+            SendMouse(canvas.Handle, 0x204, 2, b);
+            SendMouse(canvas.Handle, 0x205, 0, b);
+            Check(canvas.ContentVersion == revision && Pixels(canvas).SequenceEqual(previous), "空白、跨区域拖动和右键均不误消除");
+            Click(canvas, a);
+            Check(canvas.ContentVersion == revision + 1 && Pixels(canvas).SequenceEqual(Pixels(reference)),
+                "逐像素对照未打码画面，保留重叠笔刷、框选、黑色遮盖、实心形状及水印");
+            Click(canvas, At(66, 45));
+            Click(canvas, At(117, 60));
+            Click(canvas, At(38, 34));
+            Check(canvas.ContentVersion == revision + 1, "黑色整段遮盖、手动画笔和框选都不能被消除工具删除");
+            Click(canvas, c);
+            var beforeLast = Pixels(canvas);
+            Click(canvas, b);
+            Check(!canvas.HasAutomaticRedaction && canvas.HasRedaction, "可连续消除全部自动区域，手动遮盖仍在");
+            canvas.Undo();
+            Check(Pixels(canvas).SequenceEqual(beforeLast), "撤销只恢复最后一处");
+            canvas.Undo();
+            canvas.Undo();
+            Check(Pixels(canvas).SequenceEqual(previous), "按非顺序消除并逐步撤销，完整恢复各标注");
+
+            using var stacked = new ScreenshotCanvas(source, new()) { Size = size, Tool = ScreenshotTool.EraseRedaction };
+            stacked.Redact([first, second], stacked.ContentVersion, true);
+            var lower = Pixels(stacked);
+            stacked.Redact([new Rectangle(68, 32, 120, 54)], stacked.ContentVersion, true);
+            Click(stacked, a);
+            Check(Pixels(stacked).SequenceEqual(lower), "点击重叠区只移除最近批次的自动打码");
+            stacked.Clear();
+            long cleared = stacked.ContentVersion;
+            Click(stacked, a);
+            Check(!stacked.HasRedaction && stacked.ContentVersion == cleared, "清空后不能命中已隐藏的打码");
+            stacked.Undo();
+            Check(Pixels(stacked).SequenceEqual(lower), "撤销清空不复活之前消除的区域");
+            Click(stacked, a);
+            stacked.Reframe(source, new Point(80, 70), moving: true);
+            long moved = stacked.ContentVersion;
+            Click(stacked, b);
+            Check(stacked.ContentVersion == moved, "移动选区后原位置不再命中");
+            Click(stacked, At(274, 122));
+            Check(!stacked.HasRedaction, "移动选区后新位置可消除，末处清除后不再提示存在打码");
+            stacked.Undo();
+            stacked.Undo();
+            using var restored = stacked.RenderImage();
+            Check(restored.GetPixel(164, 114) != source.GetPixel(164, 114) && restored.GetPixel(274, 122) != source.GetPixel(274, 122),
+                "移动前后消除的打码都按新坐标恢复");
+        }
     }
 
     private static void TestShapes(string? folder)

@@ -5,7 +5,7 @@ namespace NTLauncher;
 internal enum CaptureIcon
 {
     Menu, Shapes, Arrow, Pen, Number, Chevron, Mosaic, Pin, Long, Translate, TextScan, Undo, Share, Save, Cancel, Done,
-    Text, Highlight, Watermark, Rectangle, Ellipse, Fill, AutoMosaic, Rules
+    Text, Highlight, Watermark, Rectangle, Ellipse, Fill, AutoMosaic, Rules, Eraser
 }
 
 internal sealed class CaptureSwitch : CheckBox
@@ -290,6 +290,11 @@ internal sealed class CaptureIconButton : Button
                 g.FillRectangle(brush, 6, 6, 4, 4);
                 g.FillRectangle(brush, 10, 10, 4, 4);
                 g.DrawRectangle(p, 6, 6, 8, 8);
+                break;
+            case CaptureIcon.Eraser:
+                Lines(new(2, 12), new(12, 2), new(18, 8), new(9, 17), new(7, 17), new(2, 12));
+                g.DrawLine(p, 6, 8, 12, 14);
+                g.DrawLine(p, 8, 17, 18, 17);
                 break;
             case CaptureIcon.Rules:
                 foreach (int y in new[] { 5, 10, 15 })
