@@ -73,7 +73,7 @@ internal sealed partial class Form1
                     {
                         lease?.Dispose();
                         restorePending();
-                        longEditor.Activate();
+                        longEditor.ReactivateLongEditor();
                         return;
                     }
                     if (bounds.IsEmpty)

@@ -16,6 +16,23 @@ internal sealed partial class RecordingAreaForm
     private bool arrangingDocument;
     private bool wheelZoom;
     private Action? resumeCapture;
+
+    protected override void SetVisibleCore(bool value)
+    {
+        base.SetVisibleCore(value);
+        // 隐藏启动后，第一个带标题栏的编辑器可能只在 WinForms 中可见。
+        // 仅补显明确打开的长图，不能把续截、归档时主动隐藏的窗口拉回前台。
+        if (value && documentViewport != null) { WindowVisibility.EnsureShown(this); }
+    }
+
+    internal void ReactivateLongEditor()
+    {
+        if (IsDisposed || Disposing || !Visible || !Enabled) { return; }
+        if (WindowState == FormWindowState.Minimized) { WindowState = FormWindowState.Normal; }
+        WindowVisibility.EnsureShown(this);
+        Activate();
+    }
+
     internal Func<int>? ReadZoomStep { get; init; }
     internal Action? ResumeCapture
     {

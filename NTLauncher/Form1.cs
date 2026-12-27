@@ -458,7 +458,7 @@ internal sealed partial class Form1 : Form
     {
         if (longEditor is { IsDisposed: false, Visible: true } && mode == CaptureMode.Long)
         {
-            longEditor.Activate();
+            longEditor.ReactivateLongEditor();
             return;
         }
         if (mode != CaptureMode.Recording && !prefs.ScreenshotEnabled)
@@ -851,7 +851,7 @@ internal sealed partial class Form1 : Form
         }
         if (longEditor is { IsDisposed: false, Visible: true })
         {
-            longEditor.Activate();
+            longEditor.ReactivateLongEditor();
             MessageBox.Show(longEditor, "请先保存或关闭正在编辑的长截图。", "退出" + AppIdentity.Name);
             return;
         }

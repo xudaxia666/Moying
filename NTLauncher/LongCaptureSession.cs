@@ -156,7 +156,7 @@ internal static partial class LongScreenshot
                         activeEditor.RefreshLongImage(image);
                     }
                     activeEditor.Show();
-                    activeEditor.Activate();
+                    activeEditor.ReactivateLongEditor();
                 }
                 editedRevision = document.Revision;
                 return activeEditor;

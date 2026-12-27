@@ -4,7 +4,7 @@
 
 墨影（Moying）是 Windows x64 独立桌面工具，支持截图、标注、滚动长截图、文字识别、翻译、录屏和本地文件搜索。构建与运行均无需安装 QQ 或携带 QQ 截图组件。录屏使用 ScreenRecorderLib 7.0.1 和 Windows Media Foundation 生成 H.264 MP4。[上游启动器](https://github.com/acomma/QQScreenShotLauncher/tree/1.0.3) · [录制交互参考](https://github.com/webadderallorg/Recordly/blob/main/README.zh-CN.md)
 
-**[下载 1.7.2 安装版](https://github.com/xudaxia666/Moying/releases/download/v1.7.2/Moying-1.7.2-win-x64-Setup.exe)** · **[下载 1.7.2 免安装版](https://github.com/xudaxia666/Moying/releases/download/v1.7.2/Moying-1.7.2-win-x64-Portable.zip)** · [版本说明及 SHA-256](https://github.com/xudaxia666/Moying/releases/tag/v1.7.2) · [文件搜索验收](docs/native-search-delivery.md) · [截图与识别性能](docs/performance-2026-12-17.md) · [界面署名许可](LICENSE)
+**[下载 1.7.3 安装版](https://github.com/xudaxia666/Moying/releases/download/v1.7.3/Moying-1.7.3-win-x64-Setup.exe)** · **[下载 1.7.3 免安装版](https://github.com/xudaxia666/Moying/releases/download/v1.7.3/Moying-1.7.3-win-x64-Portable.zip)** · [版本说明及 SHA-256](https://github.com/xudaxia666/Moying/releases/tag/v1.7.3) · [文件搜索验收](docs/native-search-delivery.md) · [截图与识别性能](docs/performance-2026-12-17.md) · [界面署名许可](LICENSE)
 
 <p>
   <img src="docs/images/history-gallery.png" width="33%" alt="历史图片组按日期浏览，截图时间全部常驻" />
@@ -18,7 +18,7 @@
 - **安装版** 支持开始菜单入口和卸载。安装程序会检查 [Microsoft Visual C++ x64 运行库](https://aka.ms/vs/17/release/vc_redist.x64.exe)。升级前从托盘退出旧版，安装到原目录，原有配置和离线模型将保留。
 - **免安装版** 随附应用本地的 x64 VC++ 运行库。完整解压 ZIP 到当前用户可写的位置，运行 `Moying\Moying.exe`。更新前先退出，解压到空目录，按需迁移旧目录的 `config.ini`、`TranslationModels` 和自定义打码规则 `redaction-rules.json`，避免覆盖个人设置。索引仍存放在当前用户的本地应用数据目录。
 
-安装包未使用 Windows Authenticode 签名。请核对发布页中对应的 `.sha256` 文件，例如在 PowerShell 运行 `Get-FileHash .\Moying-1.7.2-win-x64-Portable.zip -Algorithm SHA256`。
+安装包未使用 Windows Authenticode 签名。请核对发布页中对应的 `.sha256` 文件，例如在 PowerShell 运行 `Get-FileHash .\Moying-1.7.3-win-x64-Portable.zip -Algorithm SHA256`。
 
 双击 `Moying.exe` 或单击托盘图标打开墨影。同一 Windows 用户在同一登录会话中共享一个托盘实例。再次双击其他目录里的墨影会调出已运行的实例，重复以 `--tray` 启动会静默退出。通用设置中可以选择让托盘单击直接截图。
 
@@ -169,6 +169,8 @@ Windows x64 版使用 Rust 保存和查询索引，.NET 继续处理用户授权
 
 ### 滚动采集和长图编辑
 
+从托盘启动后，首次点击铅笔会直接显示长图编辑器。编辑器最小化时，可从托盘菜单再次选择「长截图」回到原编辑窗口，继续处理已有标注。
+
 在一块显示器内选区，滚动方向至少 32 像素，另一边至少 16 像素。自动滚动依赖目标应用响应标准滚轮消息。遇到固定页头或悬浮按钮挡住正文时，可在开始拼接前缩小选区，只框住滚动内容。
 
 | 操作 | 使用方法 |
@@ -267,7 +269,10 @@ dotnet build .\tests\Search\Moying.SearchTests.csproj -c Release -p:Platform=x64
 .\tests\Search\bin\x64\Release\net10.0-windows\Moying.SearchTests.exe --long-capture
 .\tests\Search\bin\x64\Release\net10.0-windows\Moying.SearchTests.exe --long-capture --windows-ocr
 .\tests\Search\bin\x64\Release\net10.0-windows\Moying.SearchTests.exe --long-capture --live
+.\tests\Search\bin\x64\Release\net10.0-windows\Moying.SearchTests.exe --window-visibility
 ~~~
+
+`--window-visibility` 分别在隐藏启动的新进程中打开长图编辑、首页、设置、贴图、分享提示、录屏工具条和标注、历史图片、文字识别、翻译及文件搜索。检查 Windows 原生窗口可见性和屏幕位置，并验证最小化后能恢复原长图。
 
 `--capture-share` 用合成像素验证双击、绿勾、拖动及自动归档，检查本机客户端入口，使用独立测试窗口和模拟剪贴板核对 PNG 与拖放附件。不会向聊天客户端投递消息。
 

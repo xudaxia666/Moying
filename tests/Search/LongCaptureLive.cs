@@ -94,6 +94,7 @@ internal static partial class Program
                 picker.FormClosed += (_, _) => first = picker.TakeOutput();
                 picker.Show();
                 Application.DoEvents();
+                Check(ShownOnScreen(picker), "长截图选区原生窗口可见");
                 int Pack(Point p) => p.Y << 16 | (p.X & 65535);
                 SendMouse(picker.Handle, 0x201, 1, Pack(picker.PointToClient(range.Location)));
                 SendMouse(picker.Handle, 0x202, 0, Pack(picker.PointToClient(new Point(range.Right, range.Bottom))));
@@ -111,7 +112,7 @@ internal static partial class Program
             {
                 editor = new RecordingAreaForm(image)
                 {
-                    Archive = archive, ShowInTaskbar = false,
+                    Archive = archive,
                     WriteClipboard = data => { if (data.TryGetData("PNG", false, out MemoryStream? png)) { clipboard = png.ToArray(); } }
                 };
                 editor.Show();
@@ -166,14 +167,16 @@ internal static partial class Program
                 return !Field<bool>(window, "driving");
             }
             Until(() => doc.Count >= 4 || Guard(), "自动滚动未拼接");
-            Check(doc.Count >= 4 && Field<Form>(window, "mini").Visible, "滚动时拼接预览已出现");
+            Check(doc.Count >= 4 && ShownOnScreen(window) && ShownOnScreen(Field<Form>(window, "mini")), "滚动工具条及拼接预览原生窗口可见");
             drive.PerformClick();
             ButtonAt("编辑长截图").PerformClick();
-            Until(() => editor?.Visible == true, "未进入长图编辑");
+            Until(() => editor != null && ShownOnScreen(editor), "长图编辑器没有实际显示");
+            Check(!IsWindowVisible(window.Handle), "编辑时隐藏滚动采集工具条");
             var canvas = Field<ScreenshotCanvas>(editor!, "editing");
             canvas.Redact([new Rectangle(105, 80, 88, 45)], canvas.ContentVersion);
             Field<Button>(editor!, "resumeButton").PerformClick();
-            Check(!editor!.Visible && window.Visible && !Directory.EnumerateFiles(directory).Any(), "保留标注继续截图，中间状态不归档");
+            Check(!editor!.Visible && !IsWindowVisible(editor.Handle) && ShownOnScreen(window) &&
+                !Directory.EnumerateFiles(directory).Any(), "保留标注继续截图，编辑器按预期隐藏，中间状态不归档");
             Drive();
             Until(Guard, "页尾没有停止", 12500);
             Check(doc.Size == page.Size, $"真实{(across ? "横向" : "纵向")}自动拼接到页尾 {doc.Size}，共 {doc.Count} 段");
@@ -181,6 +184,12 @@ internal static partial class Program
             {
                 Check(EqualLongPixels(page, actual), "实际抓取的整张长图与测试页逐像素相同，不含工具条或预览层");
             }
+            ButtonAt("编辑长截图").PerformClick();
+            Until(() => ShownOnScreen(editor), "续截后编辑器没有实际显示");
+            Check(ReferenceEquals(canvas, Field<ScreenshotCanvas>(editor, "editing")) && canvas.HasRedaction &&
+                canvas.PixelSize == page.Size && !IsWindowVisible(window.Handle), "续截后复用编辑器并保留标注，采集工具条保持隐藏");
+            Field<Button>(editor, "resumeButton").PerformClick();
+            Check(ShownOnScreen(window) && !IsWindowVisible(editor.Handle), "再次返回滚动采集");
             ButtonAt("完成并复制长截图").PerformClick();
             Until(() => released && editor.IsDisposed && window.IsDisposed, "交付后没有释放采集及编辑窗体");
             var file = File.ReadAllBytes(Directory.GetFiles(directory, "*.png").Single());
