@@ -16,18 +16,21 @@ internal static partial class Program
         panel.Controls.Add(clipped);
         panel.Controls.Add(new Panel { Bounds = new Rectangle(22, 16, 191, 106) });
         inner.BringToFront();
-        source.Controls.Add(panel);
+        // 容器套一层同尺寸的布局面板，滚轮应一次跳到下一个不同的可见边界。
+        var wrapper = new Panel { Bounds = panel.Bounds };
+        panel.Location = Point.Empty;
+        wrapper.Controls.Add(panel);
+        source.Controls.Add(wrapper);
         source.Show();
         WindowVisibility.EnsureShown(source);
         source.TopMost = true;
         var center = inner.PointToScreen(new Point(75, 46));
-        Until(() => WindowFromPoint(center) == inner.Handle, "测试子窗体被遮挡", 2000);
-        DwmFlush();
-
         var folder = Directory.CreateDirectory(Path.Combine(work, "直接双击")).FullName;
         var copies = new List<byte[]>();
         RecordingAreaForm Open(bool enabled = true, bool archive = false)
         {
+            Until(() => WindowFromPoint(center) == inner.Handle, "打开截图前测试窗体被遮挡", 2000);
+            DwmFlush();
             // 成图只交给测试回调和临时归档，禁止改动真实剪贴板。
             var picker = new RecordingAreaForm(CaptureMode.Screenshot,
                 settings: new ScreenshotSettings { DoubleClickToFinish = enabled })
@@ -59,6 +62,65 @@ internal static partial class Program
             Application.DoEvents();
         }
         static Rectangle Preview(RecordingAreaForm picker) => Field<CaptureTarget>(picker, "hover").Bounds;
+        static void Wheel(RecordingAreaForm picker, Point point, int delta, bool shift = true)
+        {
+            // 滚轮可能发给仍有焦点的模式按钮，坐标为屏幕坐标。
+            var receiver = picker.ActiveControl ?? picker;
+            PostTestMessage(receiver.Handle, 0x020a, (delta << 16) | (shift ? 4 : 0), (point.Y << 16) | (point.X & 0xffff));
+            Application.DoEvents();
+        }
+
+        using (var picker = Open())
+        {
+            Mouse(picker, 0x200, center);
+            var whole = Preview(picker);
+            var parent = panel.RectangleToScreen(panel.ClientRectangle);
+            var child = inner.RectangleToScreen(inner.ClientRectangle);
+            Wheel(picker, center, 120, shift: false);
+            Check(Preview(picker) == whole, "未按 Shift 时滚轮不改变整窗选区");
+            Shift(picker, true);
+            Wheel(picker, center, 120);
+            Check(Preview(picker) == parent, $"Shift 上滚一格选父窗体 {parent}，实际 {Preview(picker)}");
+            var help = Field<(string Text, Rectangle Bounds)>(picker, "selectionHint");
+            Check(help.Text.Contains("滚轮") && help.Text.Contains("2/3") && help.Bounds.Width <= Screen.FromPoint(center).WorkingArea.Width,
+                "提示显示当前层级，重合的布局面板只算一层");
+            Check(Field<Size>(Field<PixelLoupe>(picker, "pixelLoupe"), "selection") == parent.Size,
+                "滚动选层同步更新放大镜尺寸");
+            Mouse(picker, 0x200, center + new Size(2, 1));
+            Check(Preview(picker) == parent, "同一子窗体内轻微移动保留已选层级");
+            Wheel(picker, center, 120);
+            Check(Preview(picker) == whole, "上滚跳过同尺寸容器到整窗");
+            Wheel(picker, center, 360);
+            Check(Preview(picker) == whole, "最外层继续上滚不穿到其他窗口");
+            Wheel(picker, center, -120);
+            Check(Preview(picker) == parent, "下滚一格返回父容器");
+            Wheel(picker, center, -360);
+            Check(Preview(picker) == child, "最内层继续下滚不循环");
+            Wheel(picker, center, 60);
+            Check(Preview(picker) == child, "高精度滚轮半格不跳层");
+            Wheel(picker, center, 60);
+            Check(Preview(picker) == parent, "高精度滚轮累计一格选父级");
+            Wheel(picker, center, 60);
+            Wheel(picker, center, -120);
+            Check(Preview(picker) == child, "反向滚动不受上一方向余量影响");
+            Wheel(picker, center, 240);
+            Check(Preview(picker) == whole, "一次收到两格上滚可以跨两层");
+            Wheel(picker, center, -120);
+            Shift(picker, false);
+            Check(Preview(picker) == whole, "滚动后松开 Shift 恢复整窗");
+            Shift(picker, true);
+            Check(Preview(picker) == child, "重新按住 Shift 从最内层开始");
+            Wheel(picker, center, 180);
+            var other = clipped.PointToScreen(new Point(15, 12));
+            var visible = Rectangle.Intersect(parent, clipped.RectangleToScreen(clipped.ClientRectangle));
+            Mouse(picker, 0x200, other);
+            Wheel(picker, other, 60);
+            Check(Preview(picker) == visible, "移动到另一子窗体不沿用原层级和滚轮余量");
+            Mouse(picker, 0x201, other, 1);
+            Wheel(picker, other, 120);
+            Mouse(picker, 0x202, other);
+            Check(picker.Choice?.Bounds == visible, "按下左键后滚轮不再切换已锁定的目标");
+        }
 
         using (var picker = Open(archive: true))
         {
@@ -119,6 +181,10 @@ internal static partial class Program
             Check(header.Left == whole.Left && header.Right == whole.Right && header.Top == whole.Top &&
                 header.Contains(title) && Math.Abs(header.Bottom - clientTop) <= 2,
                 $"Shift 贴合整条标题栏 {header}，客户区起点 {clientTop}");
+            Wheel(picker, title, 120);
+            Check(Preview(picker) == whole, "从标题栏上滚选整窗");
+            Wheel(picker, title, -120);
+            Check(Preview(picker) == header, "下滚恢复标题栏");
             Click(picker, title);
             Click(Field<ScreenshotCanvas>(picker, "editing"), title);
             Until(() => picker.IsDisposed, "标题栏直接双击没有完成", 1600);
@@ -136,10 +202,14 @@ internal static partial class Program
             var handle = Field<List<(Panel Handle, int X, int Y)>>(picker, "handles").Single(h => h.X == -1 && h.Y == 0).Handle;
             var p = handle.PointToClient(edge);
             Check(handle.ClientRectangle.Contains(p), "第一击后调整点覆盖了原点击位置");
+            // 连续投递按下、松开，在按下事件里检查捕获。中途泵消息会把测试点以外的真实鼠标移动当成拖动。
+            bool captured = false;
+            canvas.MouseDown += (_, _) => captured = canvas.Capture && !Field<bool>(picker, "adjusting");
+            var up = canvas.PointToClient(edge);
             PostTestMessage(handle.Handle, 0x201, 1, p.Y << 16 | (p.X & 0xffff));
+            PostTestMessage(canvas.Handle, 0x202, 0, up.Y << 16 | (up.X & 0xffff));
             Application.DoEvents();
-            Check(canvas.Capture && !Field<bool>(picker, "adjusting"), "第二击被调整点挡住时由画布接收");
-            Mouse(canvas, 0x202, edge);
+            Check(captured, "第二击被调整点挡住时由画布接收");
             Until(() => picker.IsDisposed, "边缘双击没有完成", 1600);
             Check(copies.Count == 4, "在窗口边缘双击也只完成一次");
         }
@@ -176,7 +246,25 @@ internal static partial class Program
             Mouse(canvas, 0x201, center, 1);
             Mouse(canvas, 0x200, center + offset, 1);
             Mouse(picker, 0x202, center + offset);
-            Check(!picker.IsDisposed && canvas.Location == original + offset && copies.Count == 4, "第二击拖动仍然移动选区");
+            Check(!picker.IsDisposed && canvas.Location == original + offset && copies.Count == 4,
+                $"第二击拖动仍然移动选区，预期 {original + offset}，实际 {canvas.Location}，输出次数 {copies.Count}");
+        }
+        using (var picker = Open())
+        {
+            var parent = panel.RectangleToScreen(panel.ClientRectangle);
+            Mouse(picker, 0x200, center);
+            Shift(picker, true);
+            Wheel(picker, center, 120);
+            Click(picker, center);
+            var canvas = Field<ScreenshotCanvas>(picker, "editing");
+            Wheel(picker, center, -120);
+            Check(picker.Choice?.Bounds == parent && canvas.PixelSize == parent.Size, "单击后保持所选父级，编辑期间不切换层级");
+            Click(canvas, center);
+            Until(() => picker.IsDisposed, "选中父级后双击未完成", 1600);
+            using var png = new Bitmap(new MemoryStream(copies.Last()));
+            Check(copies.Count == 5 && png.Size == parent.Size && png.GetPixel(9, 9).ToArgb() == Color.Wheat.ToArgb() &&
+                png.GetPixel(center.X - parent.X, center.Y - parent.Y).ToArgb() == Color.SteelBlue.ToArgb(),
+                "滚轮选父级后双击只完成一次，成图包含父容器及内部控件");
         }
         using (var picker = Open())
         {

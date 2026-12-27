@@ -11,13 +11,22 @@ internal sealed partial class CaptureWindows
         public Rectangle Client => client;
         public List<WindowPart> Children { get; } = [];
 
-        public CaptureTarget Pick(Point point)
+        public CaptureTarget Pick(Point point, List<CaptureTarget>? levels)
         {
-            if (caption != null && caption.Bounds.Contains(point)) { return caption; }
+            // 从整窗到指针下的最内层只保留一条路径。同尺寸布局容器不消耗一格滚轮。
+            if (levels != null && (levels.Count == 0 || levels[^1].Bounds != target.Bounds))
+            {
+                levels.Add(target);
+            }
+            if (caption != null && caption.Bounds.Contains(point))
+            {
+                levels?.Add(caption);
+                return caption;
+            }
             // 每层只进入最上面的命中项，不能穿到已被遮住的兄弟窗体。
             foreach (var child in Children)
             {
-                if (child.Target.Bounds.Contains(point)) { return child.Pick(point); }
+                if (child.Target.Bounds.Contains(point)) { return child.Pick(point, levels); }
             }
             return target;
         }

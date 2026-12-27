@@ -71,13 +71,14 @@ internal sealed partial class CaptureWindows
         return result;
     }
 
-    public CaptureTarget? At(Point point, CaptureMode mode, bool fine = false)
+    public CaptureTarget? At(Point point, CaptureMode mode, bool fine = false, List<CaptureTarget>? levels = null)
     {
+        levels?.Clear();
         if (mode == CaptureMode.Screenshot)
         {
             foreach (var root in screenshots)
             {
-                if (root.Target.Bounds.Contains(point)) { return fine ? root.Pick(point) : root.Target; }
+                if (root.Target.Bounds.Contains(point)) { return fine ? root.Pick(point, levels) : root.Target; }
             }
             return desktopTarget;
         }

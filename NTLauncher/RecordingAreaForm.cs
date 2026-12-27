@@ -11,7 +11,7 @@ internal sealed partial class RecordingAreaForm : Form, IMessageFilter
     private readonly PixelLoupe? pixelLoupe;
     private Bitmap? shadedDesktop;
     private (string Text, Rectangle Bounds) selectionHint;
-    private (string Target, bool Fine, string Text) snapHelp;
+    private (string Target, bool Fine, int Index, int Count, string Text) snapHelp;
     private Bitmap FrozenDesktop => backdrop ?? throw new InvalidOperationException("长图编辑器没有桌面快照。");
     private CaptureWindows? windows;
     private Point? anchor;
@@ -21,6 +21,8 @@ internal sealed partial class RecordingAreaForm : Form, IMessageFilter
     private CaptureTarget? hover;
     private Point hoverPoint;
     private bool fineSnap;
+    private readonly List<CaptureTarget> snapLevels = [];
+    private int snapIndex, snapWheelDelta;
     private Rectangle drag;
     public CaptureTarget? Choice
     {
@@ -110,10 +112,30 @@ internal sealed partial class RecordingAreaForm : Form, IMessageFilter
     }
     [DllImport("user32.dll")] private static extern bool LogicalToPhysicalPointForPerMonitorDPI(IntPtr handle, ref Point point);
 
-    private void UpdateHover(Point screenPoint)
+    private void UpdateHover(Point screenPoint, int wheelDelta = 0)
     {
         hoverPoint = screenPoint;
-        var window = windows?.At(screenPoint, Mode, fineSnap);
+        var previousLeaf = snapLevels.Count == 0 ? null : snapLevels[^1];
+        var window = windows?.At(screenPoint, Mode, fineSnap, snapLevels);
+        if (snapLevels.Count != 0)
+        {
+            // 同一快照、同一命中项内的指针微移和按下复核，都要保留手动选中的层级。
+            if (!ReferenceEquals(previousLeaf, window))
+            {
+                snapIndex = snapLevels.Count - 1;
+                snapWheelDelta = 0;
+            }
+            if (wheelDelta != 0)
+            {
+                // 高精度滚轮累积满一格再切换，反向时丢弃上个方向未满一格的余量。
+                if (Math.Sign(wheelDelta) != Math.Sign(snapWheelDelta)) { snapWheelDelta = 0; }
+                snapWheelDelta += wheelDelta;
+                int step = SystemInformation.MouseWheelScrollDelta;
+                snapIndex = Math.Clamp(snapIndex - snapWheelDelta / step, 0, snapLevels.Count - 1);
+                snapWheelDelta %= step;
+            }
+            window = snapLevels[snapIndex];
+        }
         if (window != null)
         {
             hover = window;
@@ -248,10 +270,13 @@ internal sealed partial class RecordingAreaForm : Form, IMessageFilter
             { Kind: TargetKind.Area } part when part.Bounds != desktop => part.Title,
             _ => "桌面"
         };
-        if (snapHelp.Target == target && snapHelp.Fine == fineSnap) { return snapHelp.Text; }
+        if (snapHelp.Target == target && snapHelp.Fine == fineSnap &&
+            snapHelp.Index == snapIndex && snapHelp.Count == snapLevels.Count) { return snapHelp.Text; }
         string finish = screenshotSettings.DoubleClickToFinish ? "   ·   双击完成" : "";
+        string levels = snapLevels.Count > 1 ? $"   ·   滚轮选层 {snapIndex + 1}/{snapLevels.Count}" : "";
         string finer = target == "桌面" ? "" : fineSnap ? "   ·   松开 Shift 选整窗" : "   ·   按住 Shift 细选";
-        snapHelp = (target, fineSnap, $"拖动选区   ·   单击{target}{finish}{finer}   ·   Enter 整屏   ·   Esc 取消");
+        snapHelp = (target, fineSnap, snapIndex, snapLevels.Count,
+            $"拖动选区   ·   单击{target}{finish}{levels}{finer}   ·   Enter 整屏   ·   Esc 取消");
         return snapHelp.Text;
     }
 
@@ -384,7 +409,19 @@ internal sealed partial class RecordingAreaForm : Form, IMessageFilter
         TrackSelectionPointer(PointToScreen(e.Location));
     }
 
-    private void TrackSelectionPointer(Point p)
+    protected override void OnMouseWheel(MouseEventArgs e)
+    {
+        if (Mode != CaptureMode.Screenshot || !fineSnap || editing != null || anchor.HasValue ||
+            !Visible || !Enabled || !ClientRectangle.Contains(e.Location))
+        {
+            base.OnMouseWheel(e);
+            return;
+        }
+        if (e is HandledMouseEventArgs handled) { handled.Handled = true; }
+        TrackSelectionPointer(PointToScreen(e.Location), e.Delta);
+    }
+
+    private void TrackSelectionPointer(Point p, int wheelDelta = 0)
     {
         if (adjusting)
         {
@@ -404,7 +441,7 @@ internal sealed partial class RecordingAreaForm : Form, IMessageFilter
         }
         else
         {
-            UpdateHover(p);
+            UpdateHover(p, wheelDelta);
         }
         InvalidateRangeChange(previous, PreviewBounds());
         UpdateSelectionHint(p);

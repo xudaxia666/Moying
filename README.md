@@ -4,7 +4,7 @@
 
 墨影（Moying）是 Windows x64 独立桌面工具，支持截图、标注、滚动长截图、文字识别、翻译、录屏和本地文件搜索。构建与运行均无需安装 QQ 或携带 QQ 截图组件。录屏使用 ScreenRecorderLib 7.0.1 和 Windows Media Foundation 生成 H.264 MP4。[上游启动器](https://github.com/acomma/QQScreenShotLauncher/tree/1.0.3) · [录制交互参考](https://github.com/webadderallorg/Recordly/blob/main/README.zh-CN.md)
 
-**[下载 1.7.5 安装版](https://github.com/xudaxia666/Moying/releases/download/v1.7.5/Moying-1.7.5-win-x64-Setup.exe)** · **[下载 1.7.5 免安装版](https://github.com/xudaxia666/Moying/releases/download/v1.7.5/Moying-1.7.5-win-x64-Portable.zip)** · [版本说明及 SHA-256](https://github.com/xudaxia666/Moying/releases/tag/v1.7.5) · [文件搜索验收](docs/native-search-delivery.md) · [截图与识别性能](docs/performance-2026-12-17.md) · [界面署名许可](LICENSE)
+**[下载 1.7.6 安装版](https://github.com/xudaxia666/Moying/releases/download/v1.7.6/Moying-1.7.6-win-x64-Setup.exe)** · **[下载 1.7.6 免安装版](https://github.com/xudaxia666/Moying/releases/download/v1.7.6/Moying-1.7.6-win-x64-Portable.zip)** · [版本说明及 SHA-256](https://github.com/xudaxia666/Moying/releases/tag/v1.7.6) · [文件搜索验收](docs/native-search-delivery.md) · [截图与识别性能](docs/performance-2026-12-17.md) · [界面署名许可](LICENSE)
 
 <p>
   <img src="docs/images/history-gallery.png" width="33%" alt="历史图片组按日期浏览，截图时间全部常驻" />
@@ -18,7 +18,7 @@
 - **安装版** 支持开始菜单入口和卸载。安装程序会检查 [Microsoft Visual C++ x64 运行库](https://aka.ms/vs/17/release/vc_redist.x64.exe)。升级前从托盘退出旧版，安装到原目录，原有配置和离线模型将保留。
 - **免安装版** 随附应用本地的 x64 VC++ 运行库。完整解压 ZIP 到当前用户可写的位置，运行 `Moying\Moying.exe`。更新前先退出，解压到空目录，按需迁移旧目录的 `config.ini`、`TranslationModels` 和自定义打码规则 `redaction-rules.json`，避免覆盖个人设置。索引仍存放在当前用户的本地应用数据目录。
 
-安装包未使用 Windows Authenticode 签名。请核对发布页中对应的 `.sha256` 文件，例如在 PowerShell 运行 `Get-FileHash .\Moying-1.7.5-win-x64-Portable.zip -Algorithm SHA256`。
+安装包未使用 Windows Authenticode 签名。请核对发布页中对应的 `.sha256` 文件，例如在 PowerShell 运行 `Get-FileHash .\Moying-1.7.6-win-x64-Portable.zip -Algorithm SHA256`。
 
 双击 `Moying.exe` 或单击托盘图标打开墨影。同一 Windows 用户在同一登录会话中共享一个托盘实例。再次双击其他目录里的墨影会调出已运行的实例，重复以 `--tray` 启动会静默退出。通用设置中可以选择让托盘单击直接截图。
 
@@ -116,7 +116,9 @@ Windows x64 版使用 Rust 保存和查询索引，.NET 继续处理用户授权
 
 进入截图后，蓝框默认贴合鼠标下最上层的整个窗口，包括无标题窗口和独立弹窗。**双击直接完成截图**，单击进入编辑，按住左键拖动可自由框选。窗口被遮挡时，截图保留屏幕上实际显示的内容。
 
-**按住 Shift 细选**，将鼠标移到标题栏或子窗体上，蓝框会缩小到相应区域。松开 Shift 恢复整窗。单击选好范围后再松开 Shift，选区会保留。细选也支持直接双击。对于没有向 Windows 提供独立边界的自绘区域，蓝框会停留在可识别的外层窗口。
+**按住 Shift 细选**，将鼠标移到标题栏或子窗体上，蓝框会贴合指针下最内层的区域。保持按住 Shift，**滚轮向上选上一级，向下回到下一级**。顶部的「滚轮选层 2/3」表示当前选中三层里的第二层，第 1 层是整窗。相同边界只算一层，滚到两端会停住。
+
+选好后单击进入编辑，或直接双击完成。单击前松开 Shift 会恢复整窗，单击后松开则保留已选范围。移到另一个子窗体时会从它的最内层开始。对于没有向 Windows 提供独立边界的自绘区域，蓝框会停留在可识别的外层窗口。
 
 鼠标移到桌面空白处，蓝框会覆盖整个桌面，单击即可选中。多屏时包含所有显示器。只想截鼠标所在的一屏，可在选区前按 Enter。
 
@@ -281,7 +283,7 @@ dotnet build .\tests\Search\Moying.SearchTests.csproj -c Release -p:Platform=x64
 
 `--window-visibility` 分别在隐藏启动的新进程中打开长图编辑、首页、设置、贴图、分享提示、录屏工具条和标注、历史图片、文字识别、翻译及文件搜索。检查 Windows 原生窗口可见性和屏幕位置，并验证最小化后能恢复原长图。
 
-`--window-snap` 用临时窗口验证无标题弹窗、透明层、Shift 细选标题栏和嵌套子窗体、直接双击完成、单击、拖选、成图像素和模式切换，模拟空白桌面和多屏负坐标。加 `--dpi96` 可复测 DPI 虚拟化。测试不移动指针，使用模拟剪贴板和临时目录校验测试窗体的成图。
+`--window-snap` 用临时窗口验证无标题弹窗、透明层、Shift 细选标题栏和嵌套子窗体、滚轮逐层选择、直接双击完成、单击、拖选、成图像素和模式切换，模拟空白桌面和多屏负坐标。加 `--dpi96` 可复测 DPI 虚拟化。测试不移动指针，使用模拟剪贴板和临时目录校验测试窗体的成图。
 
 `--capture-share` 用合成像素验证双击、绿勾、拖动及自动归档，检查本机客户端入口，使用独立测试窗口和模拟剪贴板核对 PNG 与拖放附件。不会向聊天客户端投递消息。
 
