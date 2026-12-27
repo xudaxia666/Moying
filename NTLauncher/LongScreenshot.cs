@@ -6,13 +6,16 @@ namespace NTLauncher;
 
 internal static partial class LongScreenshot
 {
+    internal static bool ValidRegion(Rectangle r) => Math.Min(r.Width, r.Height) >= 16 &&
+        Math.Max(r.Width, r.Height) >= 32 && Screen.AllScreens.Any(screen => screen.Bounds.Contains(r));
+
     internal static void Start(Rectangle region, Bitmap first, Action<Bitmap> completed, Action? closed = null,
-        Action<Bitmap>? edit = null, UiFontSize uiFontSize = UiFontSize.Standard, ScreenshotArchive? archive = null)
+        Func<Bitmap, RecordingAreaForm?>? edit = null, UiFontSize uiFontSize = UiFontSize.Standard, ScreenshotArchive? archive = null)
     {
         ScrollWindow? window = null;
         try
         {
-            if (region.Size != first.Size)
+            if (region.Size != first.Size || !ValidRegion(region))
             {
                 throw new ArgumentException("选区像素尺寸已变化，请重新框选。");
             }
@@ -33,7 +36,7 @@ internal static partial class LongScreenshot
         }
     }
 
-    internal sealed class ScrollDocument : IDisposable
+    internal sealed partial class ScrollDocument : IDisposable
     {
         private const long MaxPixels = 32_000_000;
         private const int MaxLength = 32760;
@@ -63,36 +66,14 @@ internal static partial class LongScreenshot
                 return false;
             }
             int length = across ? next.Width : next.Height;
-            int breadth = across ? next.Height : next.Width;
             int shift = FindShift(previous, next, across);
             if (shift <= 0)
             {
                 message = shift == 0 ? "画面尚未滚动，请滚动后再追加。" : "未找到可靠重叠，请回滚一些再追加。";
                 return false;
             }
-            int newLength = (pieces.Count == 0 ? length : total) + shift;
-            if (newLength > MaxLength || (long)newLength * breadth > MaxPixels || pieces.Count >= 511)
-            {
-                message = "已到单张长图上限，请完成当前图。";
-                return false;
-            }
             // 接缝放在重叠区中间，保留首段顶部和末段底部，避免在接缝处重复固定页眉、页脚。
-            int seam = (length - shift) / 2;
-            int cut = shift + seam;
-            var bounds = across ? new Rectangle(tailStart, 0, cut - tailStart, breadth) : new Rectangle(0, tailStart, breadth, cut - tailStart);
-            Bitmap nextTail = next.Clone(new Rectangle(Point.Empty, next.Size), PixelFormat.Format32bppArgb);
-            try
-            {
-                pieces.Add(previous.Clone(bounds, PixelFormat.Format32bppArgb));
-            }
-            catch { nextTail.Dispose(); throw; }
-            previous.Dispose();
-            tail = nextTail;
-            tailStart = seam;
-            total = newLength;
-            horizontal = across;
-            message = $"已拼接 {pieces.Count + 1} 段 · {(across ? total : breadth)} × {(across ? breadth : total)} 像素";
-            return true;
+            return Join(next, across, shift, Math.Max((length - shift) / 2, tailStart + 1 - shift), false, out message);
         }
 
         internal Bitmap Render()
@@ -245,6 +226,7 @@ internal static partial class LongScreenshot
 
         public void Dispose()
         {
+            ReleaseBackups();
             tail?.Dispose();
             tail = null;
             foreach (var piece in pieces)

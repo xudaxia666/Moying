@@ -6,6 +6,8 @@ internal sealed partial class Form1
     private WindowHideLease? longHidden;
     private RecordingAreaForm? longEditor;
     private bool longActive, recordingStarted;
+    // 续截需要保留后台采集会话，编辑期间仍允许原有的普通截图和历史入口。
+    private bool CapturingLong => longActive && longEditor is not { IsDisposed: false, Visible: true };
     private readonly HashSet<PinnedCaptureForm> pinned = [];
 
     // 每次滚轮输入取已提交的值，现有窗口无需重建，也不会让未保存的草稿提前生效。
@@ -103,16 +105,16 @@ internal sealed partial class Form1
         }
     }
 
-    private void EditLongScreenshot(Bitmap image, ScreenshotArchive? archive)
+    private RecordingAreaForm? EditLongScreenshot(Bitmap image, ScreenshotArchive? archive)
     {
         using (image)
         {
             if (exiting)
             {
-                return;
+                return null;
             }
             var before = prefs;
-            var form = new RecordingAreaForm(image, before.Screenshot, before.UiFontSize) { Archive = archive };
+            var form = new RecordingAreaForm(image, before.Screenshot, before.UiFontSize) { Archive = archive, ReadZoomStep = CurrentZoomStep };
             longEditor = form;
             form.FormClosed += (_, _) =>
             {
@@ -128,6 +130,7 @@ internal sealed partial class Form1
             {
                 form.Show();
                 form.Activate();
+                return form;
             }
             catch { longEditor = null; form.Dispose(); throw; }
         }

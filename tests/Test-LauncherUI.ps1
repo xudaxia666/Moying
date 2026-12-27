@@ -416,7 +416,7 @@ Preserve=hello
         # 用合成长图走编辑器的钉图入口，验证整张图能放进显示器工作区。
         $area = [Windows.Forms.Screen]::FromPoint([Windows.Forms.Cursor]::Position).WorkingArea
         $sample = [Drawing.Bitmap]::new(240, $area.Height * 2)
-        $type.GetMethod('EditLongScreenshot', $flags).Invoke($window, @($sample, $null))
+        [void]$type.GetMethod('EditLongScreenshot', $flags).Invoke($window, @($sample, $null))
         $editor = Get-LauncherField $window 'longEditor'
         try {
             [Windows.Forms.Application]::DoEvents()

@@ -47,6 +47,7 @@ internal static partial class Program
     {
         Application.SetHighDpiMode(args.Contains("--dpi96") ? HighDpiMode.DpiUnaware : HighDpiMode.PerMonitorV2);
         Application.EnableVisualStyles();
+        if (args.FirstOrDefault() == "--long-source") { RunLongSource(args); return 0; }
         string work = Directory.CreateTempSubdirectory("MoyingSearchTest-").FullName;
         string before = AppContext.BaseDirectory;
         try
@@ -58,6 +59,7 @@ internal static partial class Program
             AppContext.SetData("APP_CONTEXT_BASE_DIRECTORY", work + "\\");
             File.WriteAllText(Path.Combine(work, "config.ini"),
                 "[General]\r\nEnableHotKey=true\r\nHotKey=\r\n[Recording]\r\nHotKey=\r\nPauseHotKey=\r\n[FileSearch]\r\nHotKey=Ctrl+Alt+F18\r\n");
+            if (args.FirstOrDefault() == "--long-capture") { CheckLongImages(work, args); return 0; }
             if (args.FirstOrDefault() == "--history") { HistoryTests(work, args.ElementAtOrDefault(1)); return 0; }
             if (args.FirstOrDefault() == "--annotation") { AnnotationMenus(args.ElementAtOrDefault(1)); return 0; }
             if (args.FirstOrDefault() == "--capture-share") { CaptureShareTests(work, args.ElementAtOrDefault(1)); return 0; }

@@ -158,6 +158,8 @@ internal static partial class Program
             editor.Show();
             editor.Size = editor.MinimumSize;
             Application.DoEvents();
+            // 现在控件仅占可见区域，适宽时首行可能在屏幕外。整图模式下按首行原图坐标测试点击与消除。
+            typeof(RecordingAreaForm).GetMethod("SetDocumentZoom", Hidden)!.Invoke(editor, [DocumentZoom.FitAll]);
             var canvas = Field<ScreenshotCanvas>(editor, "editing");
             var buttons = Field<Dictionary<CaptureIcon, CaptureIconButton>>(editor, "iconButtons");
             if (dark)

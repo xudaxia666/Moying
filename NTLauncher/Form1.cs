@@ -207,7 +207,7 @@ internal sealed partial class Form1 : Form
 
     private void OpenHistory()
     {
-        if (exiting || picker != null || longActive || Form.ActiveForm?.Modal == true ||
+        if (exiting || picker != null || CapturingLong || Form.ActiveForm?.Modal == true ||
             shortcuts?.Active(CaptureAction.History) != true) { return; }
         if (historyWindow is { IsDisposed: false }) { historyWindow.Close(); return; }
         var popup = new HistoryForm(prefs.ScreenshotFolder, prefs.UiFontSize, prefs.HistoryLayout)
@@ -456,7 +456,7 @@ internal sealed partial class Form1 : Form
     private void BeginSelection() => OpenWorkspace(CaptureMode.Recording);
     private void OpenWorkspace(CaptureMode mode, ScreenshotArchive? archive = null)
     {
-        if (longEditor is { IsDisposed: false } && mode == CaptureMode.Long)
+        if (longEditor is { IsDisposed: false, Visible: true } && mode == CaptureMode.Long)
         {
             longEditor.Activate();
             return;
@@ -465,7 +465,7 @@ internal sealed partial class Form1 : Form
         {
             return;
         }
-        if (longActive)
+        if (CapturingLong)
         {
             MessageBox.Show("请先完成或取消当前长截图。", "截图");
             return;
@@ -849,7 +849,7 @@ internal sealed partial class Form1 : Form
             MessageBox.Show("请等待图片复制或保存完成。", "退出" + AppIdentity.Name);
             return;
         }
-        if (longEditor is { IsDisposed: false })
+        if (longEditor is { IsDisposed: false, Visible: true })
         {
             longEditor.Activate();
             MessageBox.Show(longEditor, "请先保存或关闭正在编辑的长截图。", "退出" + AppIdentity.Name);

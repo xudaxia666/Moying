@@ -212,6 +212,7 @@ internal sealed partial class RecordingAreaForm : Form, IMessageFilter
 
     bool IMessageFilter.PreFilterMessage(ref Message m)
     {
+        if (DocumentInput(ref m)) { return true; }
         const int wmMouseMove = 0x0200, wmLeftDown = 0x0201;
         // 菜单打开时再点入口只收起，点画布不穿透画下一笔。点别的工具仍然一次切换。
         if (m.Msg == wmLeftDown && (annotationMenu?.Trigger ?? dismissedTrigger) is { } trigger)
@@ -390,6 +391,7 @@ internal sealed partial class RecordingAreaForm : Form, IMessageFilter
         {
             return base.ProcessCmdKey(ref msg, keyData);
         }
+        if (DocumentKey(keyData)) { return true; }
         var copyKey = screenshotSettings.CopyColorKey;
         if (!copyKey.Empty && copyKey.Key == (keyData & Keys.KeyCode) && Shortcut.FromKeyData(keyData) == copyKey &&
             UpdatePixelLoupe(MousePosition))

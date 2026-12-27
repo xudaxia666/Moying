@@ -4,7 +4,7 @@
 
 墨影（Moying）是 Windows x64 独立桌面工具，支持截图、标注、滚动长截图、文字识别、翻译、录屏和本地文件搜索。构建与运行均无需安装 QQ 或携带 QQ 截图组件。录屏使用 ScreenRecorderLib 7.0.1 和 Windows Media Foundation 生成 H.264 MP4。[上游启动器](https://github.com/acomma/QQScreenShotLauncher/tree/1.0.3) · [录制交互参考](https://github.com/webadderallorg/Recordly/blob/main/README.zh-CN.md)
 
-**[下载 1.7.0 安装版](https://github.com/xudaxia666/Moying/releases/download/v1.7.0/Moying-1.7.0-win-x64-Setup.exe)** · **[下载 1.7.0 免安装版](https://github.com/xudaxia666/Moying/releases/download/v1.7.0/Moying-1.7.0-win-x64-Portable.zip)** · [版本说明及 SHA-256](https://github.com/xudaxia666/Moying/releases/tag/v1.7.0) · [文件搜索验收](docs/native-search-delivery.md) · [截图与识别性能](docs/performance-2026-12-17.md) · [界面署名许可](LICENSE)
+**[下载 1.7.2 安装版](https://github.com/xudaxia666/Moying/releases/download/v1.7.2/Moying-1.7.2-win-x64-Setup.exe)** · **[下载 1.7.2 免安装版](https://github.com/xudaxia666/Moying/releases/download/v1.7.2/Moying-1.7.2-win-x64-Portable.zip)** · [版本说明及 SHA-256](https://github.com/xudaxia666/Moying/releases/tag/v1.7.2) · [文件搜索验收](docs/native-search-delivery.md) · [截图与识别性能](docs/performance-2026-12-17.md) · [界面署名许可](LICENSE)
 
 <p>
   <img src="docs/images/history-gallery.png" width="33%" alt="历史图片组按日期浏览，截图时间全部常驻" />
@@ -18,7 +18,7 @@
 - **安装版** 支持开始菜单入口和卸载。安装程序会检查 [Microsoft Visual C++ x64 运行库](https://aka.ms/vs/17/release/vc_redist.x64.exe)。升级前从托盘退出旧版，安装到原目录，原有配置和离线模型将保留。
 - **免安装版** 随附应用本地的 x64 VC++ 运行库。完整解压 ZIP 到当前用户可写的位置，运行 `Moying\Moying.exe`。更新前先退出，解压到空目录，按需迁移旧目录的 `config.ini`、`TranslationModels` 和自定义打码规则 `redaction-rules.json`，避免覆盖个人设置。索引仍存放在当前用户的本地应用数据目录。
 
-安装包未使用 Windows Authenticode 签名。请核对发布页中对应的 `.sha256` 文件，例如在 PowerShell 运行 `Get-FileHash .\Moying-1.7.0-win-x64-Portable.zip -Algorithm SHA256`。
+安装包未使用 Windows Authenticode 签名。请核对发布页中对应的 `.sha256` 文件，例如在 PowerShell 运行 `Get-FileHash .\Moying-1.7.2-win-x64-Portable.zip -Algorithm SHA256`。
 
 双击 `Moying.exe` 或单击托盘图标打开墨影。同一 Windows 用户在同一登录会话中共享一个托盘实例。再次双击其他目录里的墨影会调出已运行的实例，重复以 `--tray` 启动会静默退出。通用设置中可以选择让托盘单击直接截图。
 
@@ -118,7 +118,7 @@ Windows x64 版使用 Rust 保存和查询索引，.NET 继续处理用户授权
 
 截图选区有八个调整点，顶部可设置圆角和阴影。下方单击形状、箭头或画笔即可绘制，属性条可调粗细和颜色。左侧「截图选项」可识别敏感文字并预览遮盖范围。绿勾或 Enter 复制图片，Ctrl+S 保存 PNG，Esc 取消。
 
-从 1.7.1 起，「通用设置 → 截图与历史 → 双击选区完成」默认开启。选好范围后，在图内双击左键等同于点绿勾。普通截图复制图片，「截图并保存」同时自动归档。拖动仍可移动选区。使用标注工具时先再次点击当前工具停止绘制，再双击完成。此开关也适用于长图编辑器，不改变贴图和历史预览的双击还原。
+「通用设置 → 截图与历史 → 双击选区完成」默认开启。选好范围后，在图内双击左键等同于点绿勾。普通截图复制图片，「截图并保存」同时自动归档。拖动仍可移动选区。使用标注工具时先再次点击当前工具停止绘制，再双击完成。此开关也适用于长图编辑器，不改变贴图和历史预览的双击还原。
 
 点击[分享箭头](docs/images/capture-share-menu.png)，选择微信、QQ、钉钉、飞书或企业微信。墨影会复制成图并尝试唤起桌面客户端。选择会话后，把右上角浮窗中的缩略图拖入聊天框，或按 Ctrl+V 粘贴，然后在客户端确认发送。墨影不会自动选择联系人、上传或代发。显示「未找到」时，可先打开客户端再展开分享菜单。
 
@@ -166,6 +166,22 @@ Windows x64 版使用 Rust 保存和查询索引，.NET 继续处理用户授权
 - **截图翻译**　点击「中/A」，在同一窗口对照原文和译文。「只看译文」和「显示原文」切换阅读布局，保留手工校对的内容和当前翻译任务。可切回「提取文字」核对截图。修改原文后旧译文会清空，重新翻译后可单独复制或导出译文。
 
 遇到疑似断开的英文单词或容易混淆的字母，墨影会根据字号和本机已有的 OCR 语言包尝试复核一次。复核在本机完成，不下载语言包。校对时请特别留意编号和数字。
+
+### 滚动采集和长图编辑
+
+在一块显示器内选区，滚动方向至少 32 像素，另一边至少 16 像素。自动滚动依赖目标应用响应标准滚轮消息。遇到固定页头或悬浮按钮挡住正文时，可在开始拼接前缩小选区，只框住滚动内容。
+
+| 操作 | 使用方法 |
+| --- | --- |
+| 检查拼接 | 浮窗显示整张缩略图和段数。点撤销箭头回退最近一段，回滚到有重叠的位置后继续。撤销缓存按视口大小限制，较早的片段可能无法撤销。 |
+| 调整接缝 | 点撤销旁的接缝按钮核对最后一处拼接。调整新增高度或宽度、接缝偏移后点「应用」。自动匹配失败时可在长截图选项中选择「手动拼接当前画面」，应用前请核对是否漏行或重复。 |
+| 缩放与定位 | 点铅笔进入编辑器。普通滚轮滚动，Ctrl + 滚轮围绕指针缩放，按住中键或空格拖动平移。缩放菜单支持适合宽度、适合高度、显示整图、实际像素、滚轮直接缩放和缩略导航。点按或拖动缩略图可跳转。 |
+| 裁剪与删段 | 「裁剪」框选保留部分，「删段」拖选要移除的整行或整列，点「切换行 / 列」切换方向。按 Enter 应用，Esc 取消本次选择。 |
+| 修改标注 | 点「选择」，单击已有形状、画笔、高亮、箭头、文字或序号，拖动可移动。双击、按 F2 或点「修改标注」调整内容或样式，Delete 删除。打码用「消除打码」逐处移除，水印在原属性条修改。 |
+| 外观和撤销 | 「外观」设置本张长图的圆角、阴影。Ctrl+Z 撤销，Ctrl+Y 重做。完成、保存、贴图和分享使用原图尺寸，开启阴影时四周各增加 16 像素。 |
+| 继续截图 | 点「继续截图」返回原窗口。采集浮窗显示未标注的原始画面。已有编辑会保留，此时只能撤销或调整新追加的片段。点铅笔复查结果，新内容需重新检查打码。使用「截图并保存」时只归档最终成图。 |
+
+长图任意一边超过 4000 像素时，提取文字、翻译前识别和隐私预览会分块识别并合并接缝。请校对识别结果，尤其是编号、长串数字和跨栏文字。
 
 ### 选择翻译引擎
 
@@ -248,11 +264,16 @@ dotnet build .\tests\Search\Moying.SearchTests.csproj -c Release -p:Platform=x64
 .\tests\Search\bin\x64\Release\net10.0-windows\Moying.SearchTests.exe --capture-dialogs
 .\tests\Search\bin\x64\Release\net10.0-windows\Moying.SearchTests.exe --redaction
 .\tests\Search\bin\x64\Release\net10.0-windows\Moying.SearchTests.exe --redaction --windows-ocr
+.\tests\Search\bin\x64\Release\net10.0-windows\Moying.SearchTests.exe --long-capture
+.\tests\Search\bin\x64\Release\net10.0-windows\Moying.SearchTests.exe --long-capture --windows-ocr
+.\tests\Search\bin\x64\Release\net10.0-windows\Moying.SearchTests.exe --long-capture --live
 ~~~
 
 `--capture-share` 用合成像素验证双击、绿勾、拖动及自动归档，检查本机客户端入口，使用独立测试窗口和模拟剪贴板核对 PNG 与拖放附件。不会向聊天客户端投递消息。
 
 `--capture-dialogs` 用合成图片检查打码规则、识别进度、隐私预览、调色盘和文件选择器的实际窗口层级，打开后自动取消。`--redaction` 检查实心绘制、局部遮盖、规则导入、手动与自动打码的逐处消除和撤销。加上 `--windows-ocr` 会用本机中英文 OCR 识别合成的深浅色表单、多字号及横纵长图，识别结果受语言包与字体版本影响。
+
+`--long-capture` 检查编辑、接缝、撤销和定位。加 `--windows-ocr` 单独验证长图分块识别。加 `--live` 在可交互的 Windows 桌面打开独立滚动测试页，走真实选区、标准滚轮、读屏、续截和归档流程。测试期间请勿遮挡测试页，复制内容由测试回调接收。
 
 截图快捷键回归使用两个普通权限进程临时注册 F20–F23，模拟无授权启动、主动授权、取消、静默恢复和已有管理员权限，检查热键交接、断线恢复、改键和退出。加上 `-CheckCapture` 会在测试窗口发送 F23 并取消选区。此测试不创建真实任务或弹出管理员授权提示，跨权限场景需另行实测。
 

@@ -244,6 +244,7 @@ internal static partial class LongScreenshot
                 b = Math.Clamp(b + d.Y, t + 16, screen.Bottom);
             }
             var next = Rectangle.FromLTRB(l, t, r, b);
+            if (Math.Max(next.Width, next.Height) < 32) { return; }
             Place(next);
             Resizing?.Invoke(next);
         }

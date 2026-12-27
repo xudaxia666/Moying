@@ -8,7 +8,7 @@ internal enum ScreenshotTool
     Select, Rectangle, Ellipse, Arrow, Pen, Highlight, Mosaic, Text, Number, Watermark, EraseRedaction
 }
 
-internal sealed class ScreenshotCanvas : Control
+internal sealed partial class ScreenshotCanvas : Control
 {
     private abstract class Mark
     {
@@ -394,10 +394,14 @@ internal sealed class ScreenshotCanvas : Control
     {
         public ScreenshotTool Kind { get; } = kind;
         public NumberStyle NumberStyle { get; init; }
-        public bool Filled { get; init; }
-        private List<Point> Points { get; } = [start];
+        public bool Filled { get; set; }
+        public Color Ink { get; set; } = color;
+        public int Thickness { get; set; } = width;
+        // 落笔后只读坐标，修改时只复制样式和位置。
+        public Stroke Duplicate() => (Stroke)MemberwiseClone();
+        public List<Point> Points { get; } = [start];
         public string Caption { get; set; } = "";
-        public float TextSize { get; } = textSize;
+        public float TextSize { get; set; } = textSize;
 
         public override bool Empty => Kind switch
         {
@@ -423,13 +427,15 @@ internal sealed class ScreenshotCanvas : Control
                 Points.Add(point);
             }
             // 可缩回的形状必须擦除旧轮廓，箭头还要覆盖自定义箭头帽。自由笔只改变末端。
-            int pad = Kind == ScreenshotTool.Arrow ? width * 6 : Kind == ScreenshotTool.Highlight ? Math.Max(5, width * 2) : width;
+            int pad = Kind == ScreenshotTool.Arrow ? Thickness * 6 : Kind == ScreenshotTool.Highlight ? Math.Max(5, Thickness * 2) : Thickness;
             return shape ? Rectangle.Union(Segment(Points[0], last, pad), Segment(Points[0], point, pad))
                 : Segment(last, point, pad);
         }
 
         protected override void Paint(Graphics g)
         {
+            var color = Ink;
+            int width = Thickness;
             Point first = Points[0], last = Points[^1];
             var bounds = Rectangle.FromLTRB(Math.Min(first.X, last.X), Math.Min(first.Y, last.Y),
                 Math.Max(first.X, last.X), Math.Max(first.Y, last.Y));
@@ -526,6 +532,8 @@ internal sealed class ScreenshotCanvas : Control
     {
         get; private set;
     }
+    internal bool CanRedo => draft == null && redo.Count > 0;
+    internal Size PixelSize => rendered.Size;
     public bool CanUndo => draft != null || history.Count != 0;
     public bool FillShape { get; set; }
     public bool HasRedaction => gesture is MosaicStroke ||
@@ -538,7 +546,7 @@ internal sealed class ScreenshotCanvas : Control
     public WatermarkStyle WatermarkOptions => draft?.Style ?? Settings.Watermark;
     private static float ResolveWatermarkSize(WatermarkStyle style, Size frame) =>
         style.FontSize == 0 ? Math.Clamp(frame.Width / 24f, 16, 52) : style.FontSize;
-    public float WatermarkFontSize => (draft ?? VisibleWatermark())?.FontSize ?? ResolveWatermarkSize(Settings.Watermark, original.Size);
+    public float WatermarkFontSize => (draft ?? VisibleWatermark())?.FontSize ?? ResolveWatermarkSize(Settings.Watermark, rendered.Size);
     public Color InkColor
     {
         get => Settings.InkColor;
@@ -594,6 +602,7 @@ internal sealed class ScreenshotCanvas : Control
             {
                 return;
             }
+            ClearDocumentSelection();
             EndText(true);
             CommitWatermark();
             DiscardGesture();
@@ -643,12 +652,13 @@ internal sealed class ScreenshotCanvas : Control
         catch { copy.Dispose(); throw; }
     }
 
-    private float ScaleFactor => Math.Max(.0001f, Math.Min(ClientSize.Width / (float)original.Width, ClientSize.Height / (float)original.Height));
+    private float ScaleFactor => viewScale ?? Math.Max(.0001f, Math.Min(ClientSize.Width / (float)rendered.Width, ClientSize.Height / (float)rendered.Height));
     private RectangleF ImageBounds
     {
         get
         {
-            float scale = ScaleFactor, w = original.Width * scale, h = original.Height * scale;
+            float scale = ScaleFactor, w = rendered.Width * scale, h = rendered.Height * scale;
+            if (viewScale.HasValue) { return new RectangleF(viewOrigin.X, viewOrigin.Y, w, h); }
             return new RectangleF((ClientSize.Width - w) / 2, (ClientSize.Height - h) / 2, w, h);
         }
     }
@@ -656,15 +666,15 @@ internal sealed class ScreenshotCanvas : Control
     {
         var b = ImageBounds;
         float scale = ScaleFactor;
-        int x = Math.Clamp((int)((location.X - b.Left) / scale), 0, original.Width - 1);
-        int y = Math.Clamp((int)((location.Y - b.Top) / scale), 0, original.Height - 1);
-        if (tool is not (ScreenshotTool.Mosaic or ScreenshotTool.EraseRedaction) || scale >= 1)
+        int x = Math.Clamp((int)((location.X - b.Left) / scale), 0, rendered.Width - 1);
+        int y = Math.Clamp((int)((location.Y - b.Top) / scale), 0, rendered.Height - 1);
+        if ((Cutting == CutMode.None && tool is not (ScreenshotTool.Mosaic or ScreenshotTool.EraseRedaction)) || scale >= 1)
         {
             return new Rectangle(x, y, 1, 1);
         }
         // 缩小预览时一个屏幕像素可能对应多个原图像素，框选须覆盖首尾两端的完整像素范围。
-        int right = Math.Clamp((int)Math.Ceiling((location.X + 1 - b.Left) / scale), x + 1, original.Width);
-        int bottom = Math.Clamp((int)Math.Ceiling((location.Y + 1 - b.Top) / scale), y + 1, original.Height);
+        int right = Math.Clamp((int)Math.Ceiling((location.X + 1 - b.Left) / scale), x + 1, rendered.Width);
+        int bottom = Math.Clamp((int)Math.Ceiling((location.Y + 1 - b.Top) / scale), y + 1, rendered.Height);
         return Rectangle.FromLTRB(x, y, right, bottom);
     }
 
@@ -692,6 +702,7 @@ internal sealed class ScreenshotCanvas : Control
         {
             var mark = history[i];
             if (mark is ClearMark) { break; }
+            if (mark is ImageCut cut) { pixel = cut.ToSource(pixel); continue; }
             var local = pixel;
             local.Offset(-mark.Offset.X, -mark.Offset.Y);
             if (mark is MosaicStroke stroke && stroke.HitTest(local, ref eraseSample))
@@ -712,14 +723,14 @@ internal sealed class ScreenshotCanvas : Control
         var next = Rectangle.Empty;
         if (hit is { } target)
         {
-            var region = target.Bounds;
+            var region = CurrentBounds(target.Layer, target.Bounds);
             var image = ImageBounds;
             var scale = ScaleFactor;
             next = Rectangle.Intersect(ClientRectangle, Rectangle.FromLTRB(
                 (int)Math.Floor(image.Left + region.Left * scale), (int)Math.Floor(image.Top + region.Top * scale),
                 (int)Math.Ceiling(image.Left + region.Right * scale), (int)Math.Ceiling(image.Top + region.Bottom * scale)));
         }
-        var brush = hit?.Layer is MosaicStroke { IsBrush: true } stroke ? stroke : null;
+        var brush = hit?.Layer is MosaicStroke { IsBrush: true } stroke && !HasCuts ? stroke : null;
         if (next == eraseOutline && hoveredBrush == brush) { return; }
         int pad = LogicalToDeviceUnits(4);
         if (!eraseOutline.IsEmpty) { Invalidate(Rectangle.Inflate(eraseOutline, pad, pad)); }
@@ -748,7 +759,21 @@ internal sealed class ScreenshotCanvas : Control
         g.InterpolationMode = ScaleFactor >= 1 ? InterpolationMode.NearestNeighbor : InterpolationMode.HighQualityBilinear;
         g.PixelOffsetMode = PixelOffsetMode.Half;
         var surface = draft == null ? rendered : PreviewBase();
-        g.DrawImage(surface, dest, new RectangleF(0, 0, surface.Width, surface.Height), GraphicsUnit.Pixel);
+        var clip = g.Save();
+        if (viewScale.HasValue) { PaintDocumentFrame(g, dest); }
+        if (IsDocument)
+        {
+            // 放大时目标尺寸可能远大于 GDI 的单边限制，只采样视口内的原图，并为插值保留边缘。
+            float k = ScaleFactor;
+            var src = RectangleF.Intersect(new RectangleF(0, 0, surface.Width, surface.Height),
+                new RectangleF(-dest.Left / k - 2, -dest.Top / k - 2, ClientSize.Width / k + 4, ClientSize.Height / k + 4));
+            if (src.Width > 0 && src.Height > 0)
+            {
+                g.DrawImage(surface, new RectangleF(dest.X + src.X * k, dest.Y + src.Y * k, src.Width * k, src.Height * k),
+                    src, GraphicsUnit.Pixel);
+            }
+        }
+        else { g.DrawImage(surface, dest, new RectangleF(0, 0, surface.Width, surface.Height), GraphicsUnit.Pixel); }
         if (draft != null || gesture != null)
         {
             var state = g.Save();
@@ -762,6 +787,8 @@ internal sealed class ScreenshotCanvas : Control
             }
             finally { g.Restore(state); }
         }
+        g.Restore(clip);
+        PaintDocumentSelection(g);
         // 提示圈只画在控件上，不能写入截图或随撤销记录重放。
         if (brushPointer is Point pointer && tool == ScreenshotTool.Mosaic && MosaicMode == MosaicMode.Brush)
         {
@@ -789,6 +816,7 @@ internal sealed class ScreenshotCanvas : Control
     protected override void OnMouseDown(MouseEventArgs e)
     {
         base.OnMouseDown(e);
+        if (HandleDocumentDown(e)) { return; }
         if (tool is ScreenshotTool.Select or ScreenshotTool.Watermark || e.Button != MouseButtons.Left || !ImageBounds.Contains(e.Location))
         {
             return;
@@ -820,10 +848,18 @@ internal sealed class ScreenshotCanvas : Control
             // 两套序号独立递增。以当前可见历史为准，撤销或清空后不会跳号，切换样式也不会重排旧标记。
             int next = history.Skip(history.FindLastIndex(m => m is ClearMark) + 1).OfType<Stroke>()
                 .Count(s => s.Kind == ScreenshotTool.Number && s.NumberStyle == NumberStyle) + 1;
+            string Label(int n) => NumberStyle == NumberStyle.Alphabetic ? AlphabeticLabel(n) : n.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            if (IsDocument)
+            {
+                // 长图允许单独删除或改写序号，按剩余个数直接编号可能与后续仍可见的标记冲突。
+                var labels = history.Skip(history.FindLastIndex(m => m is ClearMark) + 1).OfType<Stroke>()
+                    .Where(s => s.Kind == ScreenshotTool.Number && s.NumberStyle == NumberStyle).Select(s => s.Caption).ToHashSet();
+                while (labels.Contains(Label(next))) { next++; }
+            }
             Commit(new Stroke(tool, point, InkColor, 2, TextSize)
             {
                 NumberStyle = NumberStyle,
-                Caption = NumberStyle == NumberStyle.Alphabetic ? AlphabeticLabel(next) : next.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                Caption = Label(next)
             });
             return;
         }
@@ -834,6 +870,7 @@ internal sealed class ScreenshotCanvas : Control
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
+        if (HandleDocumentMove(e)) { return; }
         if (tool == ScreenshotTool.EraseRedaction)
         {
             ShowEraseOutline(FindRedaction(e.Location));
@@ -867,6 +904,7 @@ internal sealed class ScreenshotCanvas : Control
     protected override void OnMouseUp(MouseEventArgs e)
     {
         base.OnMouseUp(e);
+        if (HandleDocumentUp(e)) { return; }
         if (e.Button == MouseButtons.Left && tool == ScreenshotTool.EraseRedaction)
         {
             // 按下与释放必须命中同一处，拖过其他打码不会连带消除。
@@ -888,7 +926,7 @@ internal sealed class ScreenshotCanvas : Control
     protected override void OnMouseCaptureChanged(EventArgs e)
     {
         base.OnMouseCaptureChanged(e);
-        if (!Capture) { pressedRedaction = null; }
+        if (!Capture) { pressedRedaction = null; CancelDocumentDrag(); }
         if (!Capture && gesture != null)
         {
             DiscardGesture();
@@ -1005,6 +1043,11 @@ internal sealed class ScreenshotCanvas : Control
     private void Commit(Mark mark)
     {
         ResetErasePointer();
+        if (mark is ImageCut or StrokeChange || mark is RemoveRedaction && HasCuts)
+        {
+            ApplyDocumentChange(mark);
+            return;
+        }
         using (var g = Graphics.FromImage(rendered))
         {
             if (mark is RemoveRedaction removal)
@@ -1025,6 +1068,7 @@ internal sealed class ScreenshotCanvas : Control
             }
         }
         history.Add(mark);
+        redo.Clear();
         ContentVersion++;
         Invalidate();
         HistoryChanged?.Invoke(this, EventArgs.Empty);
@@ -1037,6 +1081,14 @@ internal sealed class ScreenshotCanvas : Control
     }
     private void Rebuild()
     {
+        if (HasCuts || rendered.Size != original.Size)
+        {
+            var replacement = RenderLayers(VisibleWatermark());
+            rendered.Dispose();
+            rendered = replacement;
+            Invalidate();
+            return;
+        }
         using var g = Graphics.FromImage(rendered);
         ResetSurface(g);
         Replay(g, VisibleWatermark());
@@ -1079,13 +1131,7 @@ internal sealed class ScreenshotCanvas : Control
         {
             return rendered;
         }
-        var surface = (Bitmap)original.Clone();
-        try
-        {
-            using var g = Graphics.FromImage(surface);
-            Replay(g, null);
-        }
-        catch { surface.Dispose(); throw; }
+        var surface = RenderLayers(null);
         withoutWatermark = surface;
         return surface;
     }
@@ -1104,6 +1150,7 @@ internal sealed class ScreenshotCanvas : Control
         ResetErasePointer();
         EndText(true);
         DiscardGesture();
+        if (IsDocument && draft != null) { CommitWatermark(); }
         if (draft != null)
         {
             ResetDraft();
@@ -1116,8 +1163,11 @@ internal sealed class ScreenshotCanvas : Control
         {
             return;
         }
+        ClearDocumentSelection();
         var removed = history[^1];
         history.RemoveAt(history.Count - 1);
+        if (IsDocument) { redo.Push(removed); }
+        if (removed is StrokeChange change) { history[change.Index] = change.Before; }
         if (removed is RemoveRedaction removal) { removal.Restore(); }
         // 撤销改样式或清空时，属性条与下次成功输出的设置都要跟随恢复的水印。
         if (removed is Watermark or ClearMark && VisibleWatermark() is { } restored)
@@ -1125,7 +1175,8 @@ internal sealed class ScreenshotCanvas : Control
             Settings = Settings with { Watermark = restored.Style };
         }
         ContentVersion++;
-        Rebuild();
+        if (removed is FrameChange) { RestoreFrame(); }
+        else { Rebuild(); }
         HistoryChanged?.Invoke(this, EventArgs.Empty);
     }
     public void PreviewWatermark(string text, Color color, WatermarkStyle? style = null)
@@ -1154,9 +1205,9 @@ internal sealed class ScreenshotCanvas : Control
         }
         else
         {
-            draft = new Watermark(text, color, style, previous?.Frame ?? original.Size, watermarkStamp)
+            draft = new Watermark(text, color, style, HasCuts ? rendered.Size : previous?.Frame ?? rendered.Size, watermarkStamp)
             {
-                Offset = previous?.Offset ?? Point.Empty
+                Offset = HasCuts ? Point.Empty : previous?.Offset ?? Point.Empty
             };
         }
         ContentVersion++;
@@ -1202,7 +1253,7 @@ internal sealed class ScreenshotCanvas : Control
         {
             throw new InvalidOperationException("截图内容已变化，请重新识别后遮盖。");
         }
-        var bounds = new Rectangle(Point.Empty, original.Size);
+        var bounds = new Rectangle(Point.Empty, rendered.Size);
         var clipped = regions.Select(r => Rectangle.Intersect(r, bounds)).Where(r => r.Width > 0 && r.Height > 0).ToList();
         if (clipped.Count > 0)
         {

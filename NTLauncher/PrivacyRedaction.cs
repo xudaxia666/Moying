@@ -69,16 +69,11 @@ internal static class PrivacyRedaction
         // 长图整张压缩到 OCR 上限会丢失小字。按原图分块，接缝额外带上相邻的一行文字或一串号码，
         // 仅接收中心在本块的结果，避免重叠区重复计数。所有块成功后才由调用方统一写入。
         var bounds = new Rectangle(Point.Empty, image.Size);
-        int width = image.Width <= 4000 ? image.Width : 3000;
-        int height = image.Height <= 4000 ? image.Height : 3600;
         var numeric = rules.Where(r => r.Enabled && r.Numeric).ToArray();
         var result = new List<Candidate>();
-        for (int y = 0; y < image.Height; y += height)
-        for (int x = 0; x < image.Width; x += width)
+        foreach (var (area, read) in LocalOcr.Tiles(image.Size))
         {
             token.ThrowIfCancellationRequested();
-            var area = new Rectangle(x, y, width, height);
-            var read = Rectangle.Intersect(bounds, Rectangle.Inflate(area, 500, 160));
             using var tile = read == bounds ? null : image.Clone(read, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
             var (words, numbers) = await LocalOcr.RecognizeForMasksAsync(tile ?? image, numeric.Length != 0, token).ConfigureAwait(false);
             var hits = Detect(words, read.Size, rules, token);

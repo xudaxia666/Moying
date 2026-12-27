@@ -7,7 +7,7 @@ using System.Text.RegularExpressions;
 
 namespace NTLauncher;
 
-internal static class LocalOcr
+internal static partial class LocalOcr
 {
     // 现有启动器面向通用 net8.0-windows。系统自带的 Windows PowerShell 5.1 可以直接调用 WinRT；
     // 只传入 PNG 字节，不把截图、文字或文件名拼进命令，也不需要临时图片或网络服务。
@@ -121,7 +121,7 @@ internal static class LocalOcr
                     # 复核失败时仍返回第一次识别的完整结果。
                 }
             }
-            # 部分纯数字在中文模型下会丢失连续几位。仅一键打码可复用同一解码器和本机英文语言包补读。
+            # 部分纯数字在中文模型下会丢失连续几位。打码和长图提取可复用同一解码器和本机英文语言包补读。
             $numbers = $null
             if ($readNumbers -and $engine.RecognizerLanguage.LanguageTag -notlike 'en-*') {
                 try {
@@ -170,8 +170,18 @@ internal static class LocalOcr
 
     public static async Task<string> RecognizeAsync(Bitmap image, CancellationToken cancellationToken = default)
     {
-        var geometry = await RunAsync(image, cancellationToken, reviewEnglish: true).ConfigureAwait(false);
-        string text = string.Join(Environment.NewLine, geometry.Lines.Select(LineText)).Trim();
+        ArgumentNullException.ThrowIfNull(image);
+        string text;
+        if (NeedsTiles(image.Size))
+        {
+            var lines = await ReadLongAsync(image, true, cancellationToken).ConfigureAwait(false);
+            text = string.Join(Environment.NewLine, lines.Select(line => line.Text)).Trim();
+        }
+        else
+        {
+            var geometry = await RunAsync(image, cancellationToken, reviewEnglish: true).ConfigureAwait(false);
+            text = string.Join(Environment.NewLine, geometry.Lines.Select(LineText)).Trim();
+        }
         if (text.Length == 0)
         {
             throw new InvalidOperationException("选区中没有识别到文字。请重新框选清晰的文字区域。");
@@ -249,6 +259,11 @@ internal static class LocalOcr
     internal static async Task<IReadOnlyList<Word[]>> RecognizeWordsAsync(Bitmap image, CancellationToken token)
     {
         Size original = image.Size;
+        if (NeedsTiles(original))
+        {
+            var lines = await ReadLongAsync(image, false, token).ConfigureAwait(false);
+            return lines.Select(line => line.Words).ToArray();
+        }
         var geometry = await RunAsync(image, token, reviewEnglish: false).ConfigureAwait(false);
         return MapWords(geometry, original);
     }

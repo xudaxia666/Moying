@@ -241,6 +241,11 @@ internal sealed partial class RecordingAreaForm
         {
             return;
         }
+        if (documentViewport != null)
+        {
+            editing.ClearDocumentSelection();
+            if (tool != ScreenshotTool.Select) { sizeBar.Hide(); }
+        }
         editing.Tool = toggle && editing.Tool == tool ? ScreenshotTool.Select : tool;
         foreach (var pair in iconButtons)
         {
@@ -308,6 +313,12 @@ internal sealed partial class RecordingAreaForm
     {
         if (Choice == null)
         {
+            return;
+        }
+        if (Mode == CaptureMode.Long && !LongScreenshot.ValidRegion(Choice.Bounds))
+        {
+            ResetRange();
+            hoverTips.Show("请在单个显示器内框选，滚动方向至少 32 像素，另一边至少 16 像素。", modeBar, 0, modeBar.Height, 3000);
             return;
         }
         if (Mode == CaptureMode.Recording)
@@ -461,7 +472,7 @@ internal sealed partial class RecordingAreaForm
             if (pressed == null || !canvas.ClientRectangle.Contains(e.Location) || canvas.Tool != ScreenshotTool.Select) { return; }
             pressed = null;
             clicked = !second;
-            if (second && canvas.Settings.DoubleClickToFinish && redacting == null && annotationMenu == null)
+            if (second && !canvas.HasSelectedStroke && canvas.Cutting == CutMode.None && !canvas.SpacePan && canvas.Settings.DoubleClickToFinish && redacting == null && annotationMenu == null)
             {
                 FinishScreenshot();
             }
@@ -610,6 +621,7 @@ internal sealed partial class RecordingAreaForm
     }
     private void ApplyCanvasCorners()
     {
+        if (documentViewport != null) { return; }
         if (editing == null)
         {
             return;
@@ -645,6 +657,11 @@ internal sealed partial class RecordingAreaForm
     {
         if (editing == null || !Enabled)
         {
+            return;
+        }
+        if (editing.Cutting != CutMode.None)
+        {
+            hoverTips.Show("请先应用或取消裁剪 / 删段。", cutApply!, 0, cutApply!.Height, 2200);
             return;
         }
         Bitmap? image = null;
@@ -707,6 +724,8 @@ internal sealed partial class RecordingAreaForm
         {
             // 长图可能已滚动到屏幕外，沿用整图适屏显示，尽量贴近当前画布。
             var work = Screen.FromControl(documentViewport).WorkingArea;
+            int pad = shade.Checked ? 2 * ImageFinish.ShadowPadding : 0;
+            bounds.Size = new Size(canvas.PixelSize.Width + pad, canvas.PixelSize.Height + pad);
             double scale = Math.Min(1, Math.Min(work.Width / (double)bounds.Width, work.Height / (double)bounds.Height));
             bounds.Size = new Size(Math.Max(1, (int)(bounds.Width * scale)), Math.Max(1, (int)(bounds.Height * scale)));
             bounds.X = Math.Clamp(bounds.X, work.Left, work.Right - bounds.Width);

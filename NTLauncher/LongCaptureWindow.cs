@@ -5,13 +5,13 @@ namespace NTLauncher;
 
 internal static partial class LongScreenshot
 {
-    private sealed class ScrollWindow : Form
+    private sealed partial class ScrollWindow : Form
     {
         internal ScreenshotArchive? Archive { get; init; }
         private Rectangle region;
         private ScrollDocument document;
         private readonly Action<Bitmap> completed;
-        private readonly Action<Bitmap>? edit;
+        private readonly Func<Bitmap, RecordingAreaForm?>? edit;
         private Action? closed;
         private readonly RangeFrame frame = new();
         private readonly CaptionLayer dimensions = new(), hint = new();
@@ -37,7 +37,7 @@ internal static partial class LongScreenshot
         [DllImport("dwmapi.dll")] private static extern int DwmFlush();
         [DllImport("user32.dll")] private static extern bool SetWindowDisplayAffinity(IntPtr h, uint affinity);
 
-        internal ScrollWindow(Rectangle bounds, Bitmap first, Action<Bitmap> finished, Action? onClosed, Action<Bitmap>? editor, UiFonts fonts)
+        internal ScrollWindow(Rectangle bounds, Bitmap first, Action<Bitmap> finished, Action? onClosed, Func<Bitmap, RecordingAreaForm?>? editor, UiFonts fonts)
         {
             region = bounds;
             completed = finished;
@@ -111,12 +111,16 @@ internal static partial class LongScreenshot
             drive.Anchor = AnchorStyles.Left;
             drive.Click += (_, _) => ToggleDrive();
             bar.Controls.Add(drive);
+            mini.Font = fonts.Compact;
+            undoFrame = AddTool(CaptureIcon.Undo, "撤销上一段 · Ctrl+Z", UndoFrame);
+            adjustSeam = AddTool(CaptureIcon.Long, "调整最后一处接缝", () => AdjustSeam(false));
+            SyncFrameTools();
             var pen = AddTool(CaptureIcon.Pen, "编辑长截图", Edit);
             pen.Enabled = edit != null;
             var share = AddTool(CaptureIcon.Share, "分享长截图", () => { });
             share.Click += (_, _) => ShareMenu(share);
             AddTool(CaptureIcon.Save, "保存长截图", Save);
-            AddTool(CaptureIcon.Cancel, "取消长截图", Close);
+            AddTool(CaptureIcon.Cancel, "取消长截图", CancelSession);
             AddTool(CaptureIcon.Done, "完成并复制长截图", Finish);
             frame.Resizing += r =>
             {
@@ -179,6 +183,8 @@ internal static partial class LongScreenshot
         {
             var s = document.Size;
             dimensions.Place($"{s.Width} × {s.Height}", region, false);
+            SyncFrameTools();
+            ShowPreview();
         }
         private static void Round(Control c, int radius)
         {
@@ -218,7 +224,7 @@ internal static partial class LongScreenshot
             frame.Show();
             dimensions.Show();
             BringToFront();
-            foreach (var layer in new Form[] { this, frame, dimensions, hint })
+            foreach (var layer in new Form[] { this, frame, dimensions, hint, mini })
             {
                 if (SetWindowDisplayAffinity(layer.Handle, 0x11))
                 {
@@ -318,7 +324,7 @@ internal static partial class LongScreenshot
             try
             {
                 // 不支持排除捕获的桌面，读屏前临时隐藏盖住选区的本次控件；中心提示可能盖住正文。
-                foreach (var layer in new Form[] { hint, frame, dimensions, this })
+                foreach (var layer in new Form[] { hint, frame, dimensions, mini, this })
                 {
                     if (layer.Visible && !excluded.Contains(layer) && Rectangle.Inflate(layer.Bounds, 4, 4).IntersectsWith(bounds))
                     {
@@ -377,9 +383,11 @@ internal static partial class LongScreenshot
                     var newDocument = new ScrollDocument(preview!);
                     document.Dispose();
                     document = newDocument;
+                    editedRevision = -1;
                     region = next;
                     pending = null;
                     lastAttempt = lastAccepted = signature;
+                    ignored = null;
                     rejectedFrame = null;
                 }
                 finally
@@ -511,13 +519,17 @@ internal static partial class LongScreenshot
             var menu = new ToolbarPopup(owner, 110);
             menu.AddChoice("追加当前画面", () => BeginInvoke(new Action(() => RunCaptureAction(async () =>
             {
+                ignored = null;
+                lastAttempt = lastAccepted;
                 var note = await AppendLatestAsync();
                 if (note != null)
                 {
                     Tell(note);
                 }
             }))), icon: CaptureIcon.Long);
-            menu.AddChoice("取消长截图", Close, icon: CaptureIcon.Cancel);
+            menu.AddChoice("手动拼接当前画面…", () => BeginInvoke(new Action(() => AdjustSeam(true))), icon: CaptureIcon.Long);
+            menu.AddChoice("拼接预览", () => { showMini = !showMini; ShowPreview(); }, showMini);
+            menu.AddChoice(activeEditor == null ? "取消长截图" : "返回编辑", CancelSession, icon: CaptureIcon.Cancel);
             menu.Closed += (_, _) => pausedForUi = false;
             menu.Open();
         }
@@ -546,13 +558,14 @@ internal static partial class LongScreenshot
                 performingAction = false;
                 if (!disposing)
                 {
-                    frame.CanResize = document.Count == 1;
+                    SyncFrameTools();
                     bar.Enabled = true;
                 }
             }
         }
         private string? AppendFrame(ulong signature)
         {
+            if (signature == ignored) { return null; }
             if (signature == lastAccepted)
             {
                 lastAttempt = signature;
@@ -571,6 +584,7 @@ internal static partial class LongScreenshot
                 return info;
             }
             lastAccepted = signature;
+            ignored = null;
             rejectedFrame = null;
             vertical.Enabled = horizontal.Enabled = frame.CanResize = false;
             SetSizeCaption();
@@ -620,9 +634,11 @@ internal static partial class LongScreenshot
             {
                 return;
             }
+            if (activeEditor != null) { OpenEditor()?.OutputLongImage(ImageAction.Save, null); return; }
             using var image = document.Render();
             if (await ImageFinish.SaveAsync(this, image, Archive))
             {
+                ending = true;
                 Close();
             }
         });
@@ -632,15 +648,7 @@ internal static partial class LongScreenshot
             {
                 return;
             }
-            Bitmap? image = null;
-            try
-            {
-                image = document.Render();
-                edit(image);
-                image = null;
-                Close();
-            }
-            finally { image?.Dispose(); }
+            OpenEditor();
         }, "打开编辑失败：");
         private void Finish() => Finish(null);
         private void Finish(ImageShare? share) => RunCaptureAction(async () =>
@@ -649,12 +657,14 @@ internal static partial class LongScreenshot
             {
                 return;
             }
+            if (activeEditor != null) { OpenEditor()?.OutputLongImage(ImageAction.Copy, share); return; }
             Bitmap? image = null;
             try
             {
                 // 写入失败时保留整份拼接和重试入口；系统接管图片成功后再退出。
                 image = document.Render();
                 if (!await ImageFinish.CopyAsync(this, image, Archive, share: share)) { return; }
+                ending = true;
                 Close();
                 share?.Open(image);
                 completed(image);
@@ -666,9 +676,10 @@ internal static partial class LongScreenshot
         {
             if (key == Keys.Escape)
             {
-                Close();
+                CancelSession();
                 return true;
             }
+            if (key == (Keys.Control | Keys.Z)) { UndoFrame(); return true; }
             if (key == Keys.Enter)
             {
                 Finish();
@@ -683,6 +694,7 @@ internal static partial class LongScreenshot
                 disposing = true;
                 watch.Stop();
                 watch.Dispose();
+                mini.Dispose();
                 hint.Dispose();
                 dimensions.Dispose();
                 frame.Dispose();
