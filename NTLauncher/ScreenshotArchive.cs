@@ -4,20 +4,32 @@ using System.Globalization;
 namespace NTLauncher;
 
 internal sealed record ArchivePreset(string AutoSaveKey = "", string Folder = "",
-    ArchiveGrouping Grouping = ArchiveGrouping.Day, string HistoryKey = "")
+    ArchiveGrouping Grouping = ArchiveGrouping.Day, string HistoryKey = "", string Name = "")
 {
-    internal bool Empty => AutoSaveKey.Length == 0 && Folder.Length == 0 && HistoryKey.Length == 0;
+    internal bool Empty => AutoSaveKey.Length == 0 && Folder.Length == 0 && HistoryKey.Length == 0 && Name.Length == 0;
+
+    // 名称仅用于展示。未命名时跟随目录，根目录保留盘符。
+    internal string DisplayName
+    {
+        get
+        {
+            if (Name.Length > 0) { return Name; }
+            string leaf = Path.GetFileName(Path.TrimEndingDirectorySeparator(Folder));
+            return leaf.Length == 0 ? Folder : leaf;
+        }
+    }
 
     internal ArchivePreset Normalize()
     {
         static string Key(string text) => Shortcut.TryParse(text, out var chord) ? chord.ToString() : text;
-        return new(Key(AutoSaveKey), Folder.Trim(), Enum.IsDefined(Grouping) ? Grouping : ArchiveGrouping.Day, Key(HistoryKey));
+        return new(Key(AutoSaveKey), Folder.Trim(), Enum.IsDefined(Grouping) ? Grouping : ArchiveGrouping.Day,
+            Key(HistoryKey), Name?.Trim() ?? "");
     }
 
     internal string Caption(int index, bool includeKey = false)
     {
-        string folder = Path.GetFileName(Path.TrimEndingDirectorySeparator(Folder));
-        return string.Join("  ·  ", new[] { $"预设 {index + 1}", includeKey ? AutoSaveKey : "", folder.Length == 0 ? Folder : folder }
+        return string.Join("  ·  ", new[] { Name.Length == 0 ? $"预设 {index + 1}" : Name,
+            includeKey ? AutoSaveKey : "", Name.Length == 0 ? DisplayName : "" }
             .Where(part => part.Length > 0));
     }
 

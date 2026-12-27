@@ -63,7 +63,7 @@ internal sealed partial class GeneralSettingsPage : UserControl
         ResizeRedraw = true;
         shortcuts = [(Caption("截图"), shot), (Caption("录屏 / 停止"), record),
             (Caption("暂停 / 继续"), pause), (Caption("文件搜索"), search), (Caption("选区复制色值"), copyColor),
-            (Caption("截图并保存"), autoSave), (Caption("历史图片组"), history)];
+            (Caption("截图并保存"), autoSave), (Caption("历史图片组（可选）"), history)];
         keyboard.Controls.AddRange([enable, autoAdminShot, adminShotHint, grantShot, revokeShot]);
         grantShot.Click += (_, _) => AuthorizeRequested?.Invoke();
         revokeShot.Click += (_, _) => RevokeRequested?.Invoke();
@@ -87,6 +87,7 @@ internal sealed partial class GeneralSettingsPage : UserControl
             (editor == autoSave || editor == history ? archive : keyboard).Controls.AddRange([label, editor]);
         }
         BuildStorage();
+        history.AccessibleName = "历史图片组快捷键";
 
         recording.Controls.AddRange([pathLabel, folderField, browse, fpsLabel, fps, modeLabel, windowFrameRate,
             speaker, mic, pointer, clicks, autoCopyVideo, hideToolbarAfterCopy]);
@@ -211,9 +212,11 @@ internal sealed partial class GeneralSettingsPage : UserControl
         int row = 0;
         foreach (var (label, editor) in shortcuts)
         {
-            int y = P(editor == autoSave ? 36 : editor == history ? 193 : 118 + row++ * 38);
-            label.SetBounds(0, y, x, P(36));
-            editor.SetBounds(x, y, w - x, P(36));
+            int y = P(editor == autoSave ? 70 : editor == history ? 214 : 118 + row++ * 38);
+            int height = P(editor == autoSave || editor == history ? 34 : 36);
+            if (editor == history) { label.Font = PreviewFontSize == UiFontSize.ExtraLarge ? fonts.Secondary : fonts.Body; }
+            label.SetBounds(0, y, x, height);
+            editor.SetBounds(x, y, w - x, height);
         }
         ArrangeStorage(w, fonts);
         if (keysHeader.Expanded)
@@ -421,7 +424,7 @@ internal sealed partial class GeneralSettingsPage : UserControl
         }
         for (int i = 0; i < presets.Count; i++)
         {
-            string prefix = presets.Count > 1 ? $"预设 {i + 1} · " : "";
+            string prefix = presets.Count > 1 ? (presets[i].Name.Length > 0 ? presets[i].Name : $"预设 {i + 1}") + " · " : "";
             yield return new(prefix + "截图并保存", autoSave, presets[i].AutoSaveKey, i);
             yield return new(prefix + "历史图片组", history, presets[i].HistoryKey, i);
         }
@@ -522,6 +525,7 @@ internal sealed partial class GeneralSettingsPage : UserControl
             },
             ScreenshotKey = shot.Text,
             AutoSaveKey = first.AutoSaveKey,
+            PresetName = first.Name,
             HistoryKey = first.HistoryKey,
             FolderGrouping = first.Grouping,
             AdditionalPresets = groups.Skip(1).ToArray(),

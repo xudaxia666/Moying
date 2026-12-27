@@ -62,7 +62,11 @@ internal sealed partial class HistoryForm
         g.DrawLine(line, 0, Head - 1, Width, Head - 1);
         int start = Width - P(174);
         var title = new Rectangle(P(13), P(5), start - P(14), P(25));
-        TextRenderer.DrawText(g, "历史图片组", fonts.Heading, title, Ink, Line);
+        if (presetButton == null)
+        {
+            TextRenderer.DrawText(g, Preset.Name.Length == 0 ? "历史图片组" : Preset.Name, fonts.Heading, title, Ink,
+                Line | TextFormatFlags.EndEllipsis);
+        }
         if (ActiveDay >= 0)
         {
             var day = days[ActiveDay];
@@ -344,8 +348,8 @@ internal sealed partial class HistoryForm
             case Command.Folder:
                 try
                 {
-                    if (!Directory.Exists(folder)) { throw new DirectoryNotFoundException("截图目录不可用。"); }
-                    Process.Start(new ProcessStartInfo(folder) { UseShellExecute = true })?.Dispose();
+                    if (!Directory.Exists(Folder)) { throw new DirectoryNotFoundException("截图目录不可用。"); }
+                    Process.Start(new ProcessStartInfo(Folder) { UseShellExecute = true })?.Dispose();
                 }
                 catch (Exception ex) { MessageBox.Show(ex.GetBaseException().Message, "打开截图目录"); }
                 break;
@@ -417,6 +421,17 @@ internal sealed partial class HistoryForm
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
         if (busy) { return true; }
+        if (presetButton != null && keyData is (Keys.Control | Keys.Tab) or (Keys.Control | Keys.Shift | Keys.Tab))
+        {
+            int step = keyData.HasFlag(Keys.Shift) ? -1 : 1;
+            SelectPreset(presets[(Array.IndexOf(presets, Preset) + step + presets.Length) % presets.Length]);
+            return true;
+        }
+        if (presetButton != null && keyData == (Keys.Alt | Keys.Down))
+        {
+            presetButton.PerformClick();
+            return true;
+        }
         switch (keyData)
         {
             case Keys.Escape: Close(); return true;

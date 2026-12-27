@@ -285,6 +285,8 @@ internal sealed class ShortcutRegistry : IDisposable
     private Dictionary<int, Binding> dispatch = new();
     private int nextId = 0x3100;
     public ElevatedScreenshotHotKey? Elevated { get; private set; }
+    // 浏览入口使用已提交且目录有效的预设，不依赖某个全局按键是否注册。
+    internal ArchivePreset[] HistoryPresets { get; private set; } = [];
     public Shortcut ScreenshotKey => Screenshot.Key;
     public ShortcutRegistry(IntPtr windowHandle)
     {
@@ -349,7 +351,7 @@ internal sealed class ShortcutRegistry : IDisposable
         }
     }
 
-    private static IEnumerable<(CaptureAction Action, string Key, ArchivePreset? Preset)> Bindings(LauncherSettings p, List<string> errors)
+    private static ArchivePreset[] ValidPresets(LauncherSettings p, List<string> errors)
     {
         var presets = p.ArchivePresets;
         var valid = new List<ArchivePreset>();
@@ -364,6 +366,11 @@ internal sealed class ShortcutRegistry : IDisposable
             }
             valid.Add(preset);
         }
+        return valid.ToArray();
+    }
+
+    private static IEnumerable<(CaptureAction Action, string Key, ArchivePreset? Preset)> Bindings(LauncherSettings p, ArchivePreset[] valid)
+    {
         if (!p.HotkeysEnabled) { yield break; }
         // 仅允许一组复用普通截图键。连同目录一起绑定到原来的消息和管理员助手。
         ArchivePreset? shared = null;
@@ -392,9 +399,10 @@ internal sealed class ShortcutRegistry : IDisposable
         var desired = new Dictionary<int, Binding>();
         var reserved = new List<Shortcut>();
         var errors = new List<string>();
+        var presets = ValidPresets(prefs, errors);
         try
         {
-            foreach (var (action, text, preset) in Bindings(prefs, errors))
+            foreach (var (action, text, preset) in Bindings(prefs, presets))
             {
                 if (string.IsNullOrWhiteSpace(text))
                 {
@@ -439,6 +447,10 @@ internal sealed class ShortcutRegistry : IDisposable
             }
         }
         dispatch = desired;
+        // 菜单显示所有有效目录，只在实际注册成功时标出直达键。关闭总开关不会清掉配置中的原键。
+        var registered = Presets(CaptureAction.History).ToHashSet();
+        HistoryPresets = presets.Select(p => p.HistoryKey.Length == 0 || registered.Contains(p)
+            ? p : p with { HistoryKey = "" }).ToArray();
         if (Elevated is { } worker && worker.Key != ScreenshotKey)
         {
             // 截图键和录屏键互换时旧键仍在 desired 内。保存成功后把它还给普通注册，不能让辅助进程触发录屏。
@@ -468,5 +480,6 @@ internal sealed class ShortcutRegistry : IDisposable
             Release(key);
         }
         dispatch.Clear();
+        HistoryPresets = [];
     }
 }

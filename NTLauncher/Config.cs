@@ -89,9 +89,10 @@ internal sealed record LauncherSettings
     public string ScreenshotFolder { get; init; } = "";
     public ArchiveGrouping FolderGrouping { get; init; } = ArchiveGrouping.Day;
     public string HistoryKey { get; init; } = "";
-    // 第一组沿用旧版四个字段，升级时无需改写配置。其余组作为一个值参与原有的原子保存。
+    public string PresetName { get; init; } = "";
+    // 第一组沿用旧版字段，升级时无需改写配置。其余组作为一个值参与原有的原子保存。
     public ArchivePreset[] AdditionalPresets { get; init; } = [];
-    public ArchivePreset[] ArchivePresets => [new(AutoSaveKey, ScreenshotFolder, FolderGrouping, HistoryKey), .. AdditionalPresets];
+    public ArchivePreset[] ArchivePresets => [new(AutoSaveKey, ScreenshotFolder, FolderGrouping, HistoryKey, PresetName), .. AdditionalPresets];
     public HistoryLayout HistoryLayout { get; init; } = HistoryLayout.Vertical;
     public HistoryTimeDisplay HistoryTime { get; init; } = HistoryTimeDisplay.PastDays;
     // 贴图原本只支持移动，旧配置和新安装均不主动接管滚轮。
@@ -140,6 +141,7 @@ internal sealed record LauncherSettings
         [("Screenshot", "Folder")] = ScreenshotFolder,
         [("Screenshot", "FolderGrouping")] = FolderGrouping.ToString(),
         [("Screenshot", "HistoryHotKey")] = HistoryKey,
+        [("Screenshot", "PresetName")] = PresetName,
         [("Screenshot", "AdditionalPresets")] = JsonSerializer.Serialize(AdditionalPresets),
         [("Screenshot", "HistoryLayout")] = HistoryLayout.ToString(),
         [("Screenshot", "HistoryTime")] = HistoryTime.ToString(),
@@ -394,6 +396,7 @@ internal sealed class SettingsFile
                 FolderGrouping = Enum.TryParse<ArchiveGrouping>(Get("Screenshot", "FolderGrouping", ""), true, out var grouping)
                     && Enum.IsDefined(grouping) ? grouping : d.FolderGrouping,
                 HistoryKey = hotkey("Screenshot", "HistoryHotKey", d.HistoryKey),
+                PresetName = Get("Screenshot", "PresetName", d.PresetName),
                 AdditionalPresets = ReadPresets(),
                 HistoryLayout = Enum.TryParse<HistoryLayout>(Get("Screenshot", "HistoryLayout", ""), true, out var layout)
                     && Enum.IsDefined(layout) ? layout : d.HistoryLayout,

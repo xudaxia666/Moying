@@ -6,8 +6,9 @@ namespace NTLauncher.History;
 
 internal sealed partial class HistoryForm : Form
 {
-    private readonly string folder;
-    internal string Folder => folder;
+    private readonly ArchivePreset[] presets;
+    internal ArchivePreset Preset { get; private set; }
+    internal string Folder => Preset.Folder;
     private readonly UiFonts fonts;
     internal Action<string>? RecycleFile { get; init; }
     internal Action<Bitmap, Rectangle> ShowPin { get; init; } = (image, bounds) => new PinnedCaptureForm(image, bounds).Show();
@@ -17,7 +18,7 @@ internal sealed partial class HistoryForm : Form
     private HistoryLayout layout;
     private bool Horizontal => layout == HistoryLayout.Horizontal;
     private readonly ToolTip tips = new() { InitialDelay = 450, ReshowDelay = 120 };
-    private readonly CancellationTokenSource lifetime = new();
+    private CancellationTokenSource lifetime = new();
     private bool scrolling;
     private int motion;
     private double timeline;
@@ -64,8 +65,12 @@ internal sealed partial class HistoryForm : Form
     private Size ThumbnailSize => ThumbnailAt(0).Size;
 
     internal HistoryForm(string folder, UiFontSize size, HistoryLayout layout = HistoryLayout.Vertical)
+        : this([], new(Folder: folder), size, layout) { }
+
+    internal HistoryForm(ArchivePreset[] presets, ArchivePreset preset, UiFontSize size, HistoryLayout layout)
     {
-        this.folder = folder;
+        this.presets = presets;
+        Preset = preset;
         this.layout = layout;
         fonts = UiFonts.For(size);
         Text = AccessibleName = AppIdentity.Caption("历史图片组");
@@ -77,6 +82,7 @@ internal sealed partial class HistoryForm : Form
         FormBorderStyle = FormBorderStyle.None;
         TopMost = true;
         ShowInTaskbar = false;
+        InitializePresetButton();
         previewDelay.Tick += PreviewReady;
         previewExit.Tick += (_, _) =>
         {
@@ -95,6 +101,7 @@ internal sealed partial class HistoryForm : Form
         int h = Math.Min(P(Horizontal ? 232 : 506), area.Height - P(24));
         Bounds = new Rectangle(Math.Clamp(center.X - w / 2, area.Left, area.Right - w),
             Math.Clamp(center.Y - h / 2, area.Top, area.Bottom - h), w, h);
+        ArrangePresetButton();
     }
 
     private void SelectLayout(HistoryLayout next)
@@ -155,6 +162,8 @@ internal sealed partial class HistoryForm : Form
     private async Task DiscoverAsync()
     {
         if (IsDisposed) { return; }
+        // 目录与取消令牌必须来自同一次选择，后台开始执行时窗口可能已经切到下一组。
+        string folder = Folder;
         var token = lifetime.Token;
         try
         {
@@ -395,7 +404,11 @@ internal sealed partial class HistoryForm : Form
             }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
-        finally { pumping = false; }
+        finally
+        {
+            // 旧组的读取可能晚于新组才结束，不能在这里解开新组的加载保护。
+            if (!token.IsCancellationRequested) { pumping = false; }
+        }
     }
 
     private static long Bytes(Bitmap? bitmap) => bitmap == null ? 0 : (long)bitmap.Width * bitmap.Height * 4;
@@ -414,29 +427,40 @@ internal sealed partial class HistoryForm : Form
     {
         int next = (int)Math.Round(offset * (double)e.DeviceDpiNew / e.DeviceDpiOld);
         base.OnDpiChanged(e);
+        ArrangePresetButton();
         ClearIcons();
         foreach (var item in recent.ToArray()) { DropThumbnail(item); }
         ArrangeDays();
         ScrollTo(next, false);
     }
 
+    private void ReleasePictures()
+    {
+        lifetime.Cancel();
+        lifetime.Dispose();
+        StopMotion();
+        pointer = null;
+        ResetPointer();
+        hits.Clear();
+        foreach (var image in thumbnails.Values) { image?.Dispose(); }
+        thumbnails.Clear();
+        stamps.Clear();
+        recent.Clear();
+        days.Clear();
+        memory = 0;
+        pumping = false;
+    }
+
     protected override void Dispose(bool disposing)
     {
         if (disposing && !lifetime.IsCancellationRequested)
         {
-            lifetime.Cancel();
-            lifetime.Dispose();
-            CancelPreview();
+            presetMenu?.Close();
+            ReleasePictures();
             previewDelay.Dispose();
             previewExit.Dispose();
-            StopMotion();
             tips.Dispose();
             ClearIcons();
-            foreach (var image in thumbnails.Values) { image?.Dispose(); }
-            thumbnails.Clear();
-            stamps.Clear();
-            recent.Clear();
-            days.Clear();
         }
         base.Dispose(disposing);
     }

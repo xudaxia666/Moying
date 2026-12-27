@@ -203,27 +203,23 @@ internal sealed partial class Form1 : Form
 
     private void ChooseHistory()
     {
-        var presets = shortcuts?.Presets(CaptureAction.History) ?? [];
+        var presets = shortcuts?.HistoryPresets ?? [];
         if (presets.Length == 0) { ShowPage(true); settings.ShowArchiveSettings(); return; }
         if (presets.Length == 1) { OpenHistory(presets[0]); return; }
-        var choices = new ToolbarPopup(historyTile);
-        foreach (var preset in presets)
-        {
-            choices.AddChoice($"{preset.HistoryKey}  ·  {preset.Folder}", () => OpenHistory(preset));
-        }
-        choices.Open(preferBelow: true);
+        HistoryForm.CreatePresetMenu(historyTile, presets, OpenHistory).Open(preferBelow: true);
     }
 
     private void OpenHistory(ArchivePreset preset)
     {
-        if (exiting || picker != null || CapturingLong || Form.ActiveForm?.Modal == true ||
-            shortcuts?.Presets(CaptureAction.History).Contains(preset) != true) { return; }
+        var presets = shortcuts?.HistoryPresets ?? [];
+        if (exiting || picker != null || CapturingLong || Form.ActiveForm?.Modal == true || !presets.Contains(preset)) { return; }
         if (historyWindow is { IsDisposed: false } current)
         {
-            current.Close();
-            if (current.Folder == preset.Folder) { return; }
+            if (current.Preset == preset) { current.Close(); }
+            else { current.SelectPreset(preset); }
+            return;
         }
-        var popup = new HistoryForm(preset.Folder, prefs.UiFontSize, prefs.HistoryLayout)
+        var popup = new HistoryForm(presets, preset, prefs.UiFontSize, prefs.HistoryLayout)
         {
             ShowPin = ShowPin, ReadZoomStep = CurrentZoomStep, TimeDisplay = prefs.HistoryTime
         };
@@ -375,19 +371,19 @@ internal sealed partial class Form1 : Form
             _ => $"截图并保存   {saves.Length} 组预设"
         };
         recordTile.Detail = key(CaptureAction.Record, prefs.RecordKey);
-        var histories = shortcuts?.Presets(CaptureAction.History) ?? [];
+        var histories = shortcuts?.HistoryPresets ?? [];
         historyTile.Detail = histories.Length switch
         {
-            0 => "设置快捷键",
-            1 => histories[0].HistoryKey,
+            0 => "设置图片组",
+            1 => histories[0].HistoryKey.Length > 0 ? histories[0].HistoryKey : histories[0].DisplayName,
             _ => $"选择图片组（{histories.Length}）"
         };
         searchTile.Enabled = prefs.FileSearchEnabled;
         searchTile.Detail = prefs.FileSearchEnabled ? key(CaptureAction.Search, prefs.SearchKey) : "已停用";
         historyTile.Invalidate();
         searchTile.Invalidate();
-        tips.SetToolTip(historyTile, histories.Length == 0 ? "在「截图与历史」中设置目录和快捷键" :
-            string.Join(Environment.NewLine, histories.Select(p => $"{p.HistoryKey}  ·  {p.Folder}")));
+        tips.SetToolTip(historyTile, histories.Length == 0 ? "在「截图与历史」中设置截图并保存快捷键和目录" :
+            string.Join(Environment.NewLine, histories.Select(p => $"{p.DisplayName}  ·  {p.Folder}")));
         tips.SetToolTip(searchTile, prefs.FileSearchEnabled ? searchTile.Detail : "请在「启动与托盘」中启用文件搜索");
         shotTile.Enabled = trayShot.Enabled = prefs.ScreenshotEnabled;
         shotTile.Invalidate();
@@ -410,7 +406,8 @@ internal sealed partial class Form1 : Form
         files.Invalidate();
         tips.SetToolTip(files, prefs.Folder);
         tips.SetToolTip(shotTile, saves.Length == 0 ? shotTile.Detail : "点击仅截图，按快捷键截图并保存" + Environment.NewLine +
-            string.Join(Environment.NewLine, saves.Select(p => $"{p.AutoSaveKey}  ·  {p.Folder}")));
+            string.Join(Environment.NewLine, saves.Select(p =>
+                p.Name.Length == 0 ? $"{p.AutoSaveKey}  ·  {p.Folder}" : $"{p.AutoSaveKey}  ·  {p.Name}  ·  {p.Folder}")));
         tips.SetToolTip(recordTile, recordTile.Detail);
         notice.Text = hotkeyError;
         notice.Visible = notice.Text.Length > 0;

@@ -6,8 +6,11 @@ internal sealed partial class GeneralSettingsPage
     private readonly SettingsSection cacheHeader = new("缓存清理", LauncherStyle.Glyph.Storage);
     private readonly Panel archive = new(), cache = new();
     private readonly ShortcutEditor autoSave = new(), history = new();
-    private readonly LauncherButton presetChoice = new("图片组预设") { DropDown = true, AccessibleRole = AccessibleRole.ButtonDropDown };
+    private readonly LauncherButton presetChoice = new("图片组预设") { DropDown = true, UseMnemonic = false, AccessibleRole = AccessibleRole.ButtonDropDown };
     private readonly LauncherButton addPreset = new("新增预设");
+    private readonly Label presetNameLabel = Caption("预设名称");
+    private readonly FolderField presetNameField = new();
+    private TextBox presetName => presetNameField.Editor;
     private readonly List<ArchivePreset> presets = [new()];
     private int presetIndex;
     private bool switchingPreset;
@@ -72,19 +75,20 @@ internal sealed partial class GeneralSettingsPage
 
     private void SelectPreset(int index)
     {
-        // 四个编辑框共用一份预设草稿。回填时屏蔽逐项触发的事件，避免把上一组的目录写入下一组。
+        // 回填时屏蔽逐项触发的事件，避免把上一组的名称或目录写入下一组。
         switchingPreset = true;
         try
         {
             presetIndex = index;
             var preset = presets[index];
+            presetName.Text = preset.Name;
             autoSave.Text = preset.AutoSaveKey;
             history.Text = preset.HistoryKey;
             screenshotFolder.Text = preset.Folder;
             folderGrouping.Value = preset.Grouping;
             clearArchive.Text = clearArchive.AccessibleName = presets.Count == 1 ? "清空存储设置" : "移除预设";
             tips.SetToolTip(clearArchive, presets.Count == 1
-                ? "清空两个快捷键和截图目录，恢复默认分类、排版和时间显示。已保存的图片不会删除。"
+                ? "清空预设名称、快捷键和截图目录，恢复默认分类、排版和时间显示。已保存的图片不会删除。"
                 : "仅移除当前预设，保存设置后生效。保留文件夹和图片。");
         }
         finally { switchingPreset = false; }
@@ -97,7 +101,7 @@ internal sealed partial class GeneralSettingsPage
         for (int i = 0; i < presets.Count; i++)
         {
             int index = i;
-            menu.AddChoice(presets[i].Caption(i, includeKey: true), () =>
+            menu.AddChoice(presets[i].Caption(i, includeKey: true).Replace("&", "&&"), () =>
             {
                 SelectPreset(index);
                 ValidateShortcuts(autoSave);
@@ -108,6 +112,8 @@ internal sealed partial class GeneralSettingsPage
 
     private void BuildStorage()
     {
+        presetName.AccessibleName = "预设名称";
+        presetName.PlaceholderText = "选填，留空时使用文件夹名";
         presetChoice.Click += (_, _) => ShowPresets();
         addPreset.Click += (_, _) =>
         {
@@ -138,7 +144,7 @@ internal sealed partial class GeneralSettingsPage
         };
         tips.SetToolTip(folderGrouping, "仅影响新截图，历史图片组仍可浏览之前的分类。");
         tips.SetToolTip(historyTime, "设置缩略图左下角的时间。默认今天悬停显示，往日常驻。");
-        foreach (var control in new Control[] { autoSave, shot, history, screenshotFolder, folderGrouping, historyLayout, historyTime })
+        foreach (var control in new Control[] { presetName, autoSave, shot, history, screenshotFolder, folderGrouping, historyLayout, historyTime })
         {
             control.TextChanged += (_, _) => UpdateArchiveHint();
         }
@@ -159,7 +165,7 @@ internal sealed partial class GeneralSettingsPage
             ValidateShortcuts(copyColor);
         };
         copyColor.AccessibleDescription = "在「截图与历史」中开启选区取色放大镜后生效。" + copyColor.AccessibleDescription;
-        history.AccessibleDescription = "可选，按快捷键浏览当前预设目录中的图片。" + history.AccessibleDescription;
+        history.AccessibleDescription = "可选。历史窗口内可切换全部预设，无需为每组设键。" + history.AccessibleDescription;
         zoomValue.ForeColor = LauncherStyle.Red;
         zoomValue.TextAlign = ContentAlignment.MiddleCenter;
         tips.SetToolTip(zoomStep, $"预览和贴图每格缩放 {ImageZoom.MinStep}%～{ImageZoom.MaxStep}%，可用左右方向键微调。");
@@ -175,16 +181,16 @@ internal sealed partial class GeneralSettingsPage
             if (feedback.Text == "设置已保存") { feedback.Text = ""; }
         };
         RefreshZoomValue();
-        archive.Controls.AddRange([presetChoice, addPreset, archiveHint, screenshotLabel, screenshotField, browseScreenshots, groupingLabel, folderGrouping,
+        archive.Controls.AddRange([presetChoice, addPreset, presetNameLabel, presetNameField, archiveHint, screenshotLabel, screenshotField, browseScreenshots, groupingLabel, folderGrouping,
             sample, layoutLabel, historyLayout, timeLabel, historyTime, zoomLabel, zoomStep, zoomValue, resetZoomStep,
             pinnedZoom, doubleClickToFinish, showPixelLoupe, hideMoying, clearArchive]);
-        Control[] order = [presetChoice, addPreset, clearArchive, autoSave, screenshotField, browseScreenshots, folderGrouping,
+        Control[] order = [presetChoice, addPreset, clearArchive, presetNameField, autoSave, screenshotField, browseScreenshots, folderGrouping,
             history, historyLayout, historyTime, showPixelLoupe, hideMoying, doubleClickToFinish, pinnedZoom, zoomStep, resetZoomStep];
         for (int i = 0; i < order.Length; i++) { order[i].TabIndex = i; }
         archive.Paint += (_, e) =>
         {
             using var pen = new Pen(LauncherStyle.Divider);
-            foreach (int y in new[] { LogicalToDeviceUnits(232), LogicalToDeviceUnits(276) })
+            foreach (int y in new[] { LogicalToDeviceUnits(249), LogicalToDeviceUnits(290) })
             {
                 e.Graphics.DrawLine(pen, 0, y, archive.Width, y);
             }
@@ -198,12 +204,12 @@ internal sealed partial class GeneralSettingsPage
     private void UpdateArchiveHint()
     {
         if (switchingPreset) { return; }
-        var preset = new ArchivePreset(autoSave.Text, screenshotFolder.Text.Trim(), folderGrouping.Value, history.Text);
+        var preset = new ArchivePreset(autoSave.Text, screenshotFolder.Text.Trim(), folderGrouping.Value, history.Text, presetName.Text.Trim());
         presets[presetIndex] = preset;
         presetChoice.Text = presetChoice.AccessibleDescription = preset.Caption(presetIndex);
-        tips.SetToolTip(presetChoice, preset.Folder.Length == 0 ? "切换图片组预设" : preset.Folder);
+        tips.SetToolTip(presetChoice, presetChoice.Text + Environment.NewLine + preset.Folder);
         bool key = autoSave.Text.Length > 0, path = !string.IsNullOrWhiteSpace(screenshotFolder.Text);
-        bool incomplete = key != path || !key && history.Text.Length > 0;
+        bool incomplete = key != path || !key && !preset.Empty;
         archiveHint.ForeColor = incomplete ? LauncherStyle.Red : LauncherStyle.Muted;
         archiveHint.Text = incomplete ? key ? "还需选择截图目录，保存后才能生效。" : "还需设置「截图并保存」快捷键。"
             : !key ? "快捷键与目录需同时设置，可与普通截图使用同一个键。"
@@ -211,7 +217,7 @@ internal sealed partial class GeneralSettingsPage
             : !captureEnabled.Checked ? "请先在「启动与托盘」中启用截图。"
             : autoSave.Text == shot.Text ? "与普通截图同键，按键完成截图时会同时保存。"
             : "用此快捷键完成截图后，自动保存到下方目录。";
-        clearArchive.Enabled = presets.Count > 1 || key || path || history.Text.Length > 0 || historyLayout.Value != HistoryLayout.Vertical ||
+        clearArchive.Enabled = presets.Count > 1 || !preset.Empty || historyLayout.Value != HistoryLayout.Vertical ||
             historyTime.Value != HistoryTimeDisplay.PastDays || folderGrouping.Value != ArchiveGrouping.Day;
         sample.Text = "示例  " + ScreenshotArchive.RelativePath(folderGrouping.Value, DateTime.Now);
         tips.SetToolTip(sample, sample.Text);
@@ -224,35 +230,37 @@ internal sealed partial class GeneralSettingsPage
     {
         int P(int n) => LogicalToDeviceUnits(n);
         foreach (var hint in new[] { archiveHint, sample, cacheHint, previewHint, keepHint }) { hint.Font = fonts.Compact; }
-        screenshotFolder.Font = presetChoice.Font = addPreset.Font = clearArchive.Font = resetZoomStep.Font = folderGrouping.Font =
+        presetName.Font = screenshotFolder.Font = presetChoice.Font = addPreset.Font = clearArchive.Font = resetZoomStep.Font = folderGrouping.Font =
             historyLayout.Font = historyTime.Font = fonts.Secondary;
         presetChoice.SetBounds(0, 0, w - P(218), P(33));
         addPreset.SetBounds(w - P(210), 0, P(86), P(33));
         clearArchive.SetBounds(w - P(116), 0, P(116), P(33));
-        archiveHint.SetBounds(0, P(72), w, P(23));
-        screenshotLabel.SetBounds(0, P(97), P(90), P(33));
-        screenshotField.SetBounds(P(92), P(97), w - P(179), P(33));
-        browseScreenshots.SetBounds(w - P(79), P(97), P(79), P(33));
-        groupingLabel.SetBounds(0, P(136), P(90), P(33));
-        folderGrouping.SetBounds(P(92), P(136), w - P(92), P(33));
-        sample.SetBounds(0, P(169), w, P(24));
+        presetNameLabel.SetBounds(0, P(38), P(90), P(31));
+        presetNameField.SetBounds(P(92), P(38), w - P(92), P(31));
+        archiveHint.SetBounds(0, P(104), w, P(20));
+        screenshotLabel.SetBounds(0, P(126), P(90), P(31));
+        screenshotField.SetBounds(P(92), P(126), w - P(179), P(31));
+        browseScreenshots.SetBounds(w - P(79), P(126), P(79), P(31));
+        groupingLabel.SetBounds(0, P(162), P(90), P(31));
+        folderGrouping.SetBounds(P(92), P(162), w - P(92), P(31));
+        sample.SetBounds(0, P(193), w, P(21));
         int switchWidth = (w - P(28)) / 2;
-        layoutLabel.SetBounds(0, P(238), P(90), P(33));
+        layoutLabel.SetBounds(0, P(254), P(90), P(31));
         bool narrow = w < P(402);
         int timeWidth = Math.Clamp(w - P(300), P(130), P(148));
         int timeLeft = w - timeWidth - P(narrow ? 53 : 92);
-        historyLayout.SetBounds(P(92), P(238), Math.Min(P(105), timeLeft - P(103)), P(33));
+        historyLayout.SetBounds(P(92), P(254), Math.Min(P(105), timeLeft - P(103)), P(31));
         timeLabel.Text = narrow ? "时间" : "截图时间";
-        timeLabel.SetBounds(timeLeft, P(238), w - timeWidth - timeLeft, P(33));
-        historyTime.SetBounds(w - timeWidth, P(238), timeWidth, P(33));
-        showPixelLoupe.SetBounds(0, P(281), switchWidth, P(32));
-        hideMoying.SetBounds(w - switchWidth, P(281), switchWidth, P(32));
-        doubleClickToFinish.SetBounds(0, P(316), switchWidth, P(32));
-        pinnedZoom.SetBounds(w - switchWidth, P(316), switchWidth, P(32));
-        zoomLabel.SetBounds(0, P(354), P(90), P(32));
-        zoomStep.SetBounds(P(92), P(354), w - P(248), P(32));
-        zoomValue.SetBounds(w - P(153), P(354), P(55), P(32));
-        resetZoomStep.SetBounds(w - P(93), P(354), P(93), P(32));
+        timeLabel.SetBounds(timeLeft, P(254), w - timeWidth - timeLeft, P(31));
+        historyTime.SetBounds(w - timeWidth, P(254), timeWidth, P(31));
+        showPixelLoupe.SetBounds(0, P(294), switchWidth, P(30));
+        hideMoying.SetBounds(w - switchWidth, P(294), switchWidth, P(30));
+        doubleClickToFinish.SetBounds(0, P(324), switchWidth, P(30));
+        pinnedZoom.SetBounds(w - switchWidth, P(324), switchWidth, P(30));
+        zoomLabel.SetBounds(0, P(356), P(90), P(32));
+        zoomStep.SetBounds(P(92), P(356), w - P(248), P(32));
+        zoomValue.SetBounds(w - P(153), P(356), P(55), P(32));
+        resetZoomStep.SetBounds(w - P(93), P(356), P(93), P(32));
         cacheTitle.Font = previewTitle.Font = fonts.Heading;
         cacheSize.Font = fonts.Body;
         cacheTitle.SetBounds(0, 0, w / 2, P(38));

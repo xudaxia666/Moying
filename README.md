@@ -4,11 +4,11 @@
 
 墨影（Moying）是 Windows x64 独立桌面工具，支持截图、标注、滚动长截图、文字识别、翻译、录屏和本地文件搜索。构建与运行均无需安装 QQ 或携带 QQ 截图组件。录屏使用 ScreenRecorderLib 7.0.1 和 Windows Media Foundation 生成 H.264 MP4。[上游启动器](https://github.com/acomma/QQScreenShotLauncher/tree/1.0.3) · [录制交互参考](https://github.com/webadderallorg/Recordly/blob/main/README.zh-CN.md)
 
-**[下载 1.8.0 安装版](https://github.com/xudaxia666/Moying/releases/download/v1.8.0/Moying-1.8.0-win-x64-Setup.exe)** · **[下载 1.8.0 免安装版](https://github.com/xudaxia666/Moying/releases/download/v1.8.0/Moying-1.8.0-win-x64-Portable.zip)** · [版本说明及 SHA-256](https://github.com/xudaxia666/Moying/releases/tag/v1.8.0) · [文件搜索验收](docs/native-search-delivery.md) · [截图与识别性能](docs/performance-2026-12-17.md) · [界面署名许可](LICENSE)
+**[下载 1.8.1 安装版](https://github.com/xudaxia666/Moying/releases/download/v1.8.1/Moying-1.8.1-win-x64-Setup.exe)** · **[下载 1.8.1 免安装版](https://github.com/xudaxia666/Moying/releases/download/v1.8.1/Moying-1.8.1-win-x64-Portable.zip)** · [版本说明及 SHA-256](https://github.com/xudaxia666/Moying/releases/tag/v1.8.1) · [文件搜索验收](docs/native-search-delivery.md) · [截图与识别性能](docs/performance-2026-12-17.md) · [界面署名许可](LICENSE)
 
 <p>
-  <img src="docs/images/history-gallery.png" width="33%" alt="历史图片组按日期浏览，截图时间全部常驻" />
-  <img src="docs/images/history-settings.png" width="64%" alt="截图与历史设置，示例为按 F4 将截图直接保存到学习资料目录" />
+  <img src="docs/images/history-gallery.png" width="33%" alt="点击历史窗口左上角的工作记录切换图片组，截图时间全部常驻" />
+  <img src="docs/images/history-settings.png" width="64%" alt="预设名称为学习笔记，按 F4 直接保存到学习资料目录，历史键留空" />
 </p>
 
 ## 安装与使用
@@ -18,7 +18,7 @@
 - **安装版** 支持开始菜单入口和卸载。安装程序会检查 [Microsoft Visual C++ x64 运行库](https://aka.ms/vs/17/release/vc_redist.x64.exe)。升级前从托盘退出旧版，安装到原目录，原有配置和离线模型将保留。
 - **免安装版** 随附应用本地的 x64 VC++ 运行库。完整解压 ZIP 到当前用户可写的位置，运行 `Moying\Moying.exe`。更新前先退出，解压到空目录，按需迁移旧目录的 `config.ini`、`TranslationModels` 和自定义打码规则 `redaction-rules.json`，避免覆盖个人设置。索引仍存放在当前用户的本地应用数据目录。
 
-安装包未使用 Windows Authenticode 签名。请核对发布页中对应的 `.sha256` 文件，例如在 PowerShell 运行 `Get-FileHash .\Moying-1.8.0-win-x64-Portable.zip -Algorithm SHA256`。
+安装包未使用 Windows Authenticode 签名。请核对发布页中对应的 `.sha256` 文件，例如在 PowerShell 运行 `Get-FileHash .\Moying-1.8.1-win-x64-Portable.zip -Algorithm SHA256`。
 
 双击 `Moying.exe` 或单击托盘图标打开墨影。同一 Windows 用户在同一登录会话中共享一个托盘实例。再次双击其他目录里的墨影会调出已运行的实例，重复以 `--tray` 启动会静默退出。通用设置中可以选择让托盘单击直接截图。
 
@@ -47,14 +47,15 @@
 
 ### 截图并保存与历史图片组
 
-自动保存默认关闭。先启用全局快捷键，再打开「通用设置 → 截图与历史」。升级后原有的保存键、目录、分类和历史快捷键保留为第一组预设。
+自动保存默认关闭。先启用全局快捷键，再打开「通用设置 → 截图与历史」。升级后保留各组已有的快捷键、目录和分类。
 
-1. 在第一组设置「截图并保存」快捷键和已有的「截图目录」。点「新增预设」可再绑定另一组。用顶部下拉框切换预设，每组都可以单独选「文件分类」，还可设置一个「历史图片组」快捷键。最后点「保存设置」一起生效。
+1. 每组设置一个「截图并保存」快捷键和已有的「截图目录」，按需选择「文件分类」。可在「预设名称」填写工作记录、学习笔记等名称，留空时使用文件夹名。改名只影响显示，原目录和图片保持不变。点「新增预设」添加另一组，用顶部下拉框切换，最后点「保存设置」一起生效。
 2. 例如把 F3 设为保存到工作截图，F4 设为保存到学习资料。两组都选「直接保存到截图目录」即可分别直存。按键不能与其他组或历史键重复，如果 F3 已用于打开历史，请先换键。也可以让其中一组与普通截图同键，照常使用管理员窗口截图助手。点击首页或托盘截图仍只走普通截图流程。
 3. 用保存键进入选区，完成后保留原来的复制、贴图或手动保存操作，并将最终图片自动存成 PNG。取消选区不写文件。长图只保存最终结果。
-4. 按某组的历史键即可浏览该目录。再次按同一个键收起，按另一组的历史键可直接切换。也可点击首页「历史图片组」，多个历史键生效时从菜单选目录。默认纵向排列，点「横向」可改为横条，方向会自动记住。鼠标停在左侧或上方的时间轴时，滚轮只翻日期，图片保持原位。点选日期后，该日首图会对齐列表顶部或左侧。点「今天」返回，在图片区滚动或使用方向键时，时间轴重新跟随图片点亮。按 Esc 收起浮窗。
-5. 鼠标移入缩略图时，只有当前图片显示两个半透明按钮，移开后自动隐藏。右下角的图钉将原图置顶，右上角的垃圾桶将磁盘文件交给 Windows 回收。点击缩略图其他位置复制原图。
-6. 鼠标停在缩略图上约 0.4 秒，旁边会自动弹出大图。移入大图后用滚轮缩放，右下角会显示当前比例，停止缩放约 1 秒后提示消失。放大或缩小后按住左键可自由拖动，双击左键恢复初始适屏大小（100%）并居中。移回同一张缩略图会保留倍率和位置，离开两处后预览收起。预览不会改动原图或剪贴板。
+4. **一个历史键就能浏览全部预设。** 按已设置的历史键打开图片组，点击浮窗左上角的组名切换目录。也可以按 Ctrl+Tab 切到下一组，Ctrl+Shift+Tab 切回上一组。切换后窗口位置和排版保持不变，列表回到新组的今天。还可以给常用组设置独立历史键，按当前组的历史键会收起浮窗。
+5. **没有设置历史键时**，点击首页「历史图片组」即可选择已配置的图片组。只有一组时直接打开。默认纵向排列，点「横向」可改为横条，方向会自动记住。鼠标停在左侧或上方的时间轴时，滚轮只翻日期，图片保持原位。点选日期后，该日首图会对齐列表顶部或左侧。点「今天」返回，在图片区滚动或使用方向键时，时间轴重新跟随图片点亮。按 Esc 收起浮窗。
+6. 鼠标移入缩略图时，只有当前图片显示两个半透明按钮，移开后自动隐藏。右下角的图钉将原图置顶，右上角的垃圾桶将磁盘文件交给 Windows 回收。点击缩略图其他位置复制原图。
+7. 鼠标停在缩略图上约 0.4 秒，旁边会自动弹出大图。移入大图后用滚轮缩放，右下角会显示当前比例，停止缩放约 1 秒后提示消失。放大或缩小后按住左键可自由拖动，双击左键恢复初始适屏大小（100%）并居中。移回同一张缩略图会保留倍率和位置，离开两处后预览收起。预览不会改动原图或剪贴板。
 
 在「通用设置 → 截图与历史」调整以下两项后，点「保存设置」生效。
 
@@ -270,12 +271,13 @@ pwsh -File .\tests\Test-ReleasePackages.ps1
 pwsh -NoProfile -STA -File .\tests\Test-LauncherUI.ps1 -ProgramDirectory .\NTLauncher\bin\x64\Release\net10.0-windows\win-x64 -CheckCapture
 ~~~
 
-截图存储与历史回归使用临时配置和样本图片，测试多组预设、截图自身、取色开关、同秒并发、热键分发、时间轴、排版切换、缩略图缓存及索引重建。仅向测试窗口投递按键消息，模拟剪贴板写入和回收站交接。加上 `--dpi96` 可检查 96 DPI 下的控件尺寸。
+截图存储与历史回归使用临时配置和样本图片，测试多组预设、自定义名称、历史窗口切组、截图自身、取色开关、同秒并发、热键分发、时间轴、排版切换、缩略图缓存及索引重建。仅向测试窗口投递按键消息，模拟剪贴板写入和回收站交接。加上 `--dpi96` 可检查 96 DPI 下的控件尺寸。
 
 ~~~powershell
 dotnet build .\tests\Search\Moying.SearchTests.csproj -c Release -p:Platform=x64
 .\tests\Search\bin\x64\Release\net10.0-windows\Moying.SearchTests.exe --history
 .\tests\Search\bin\x64\Release\net10.0-windows\Moying.SearchTests.exe --archive-presets
+.\tests\Search\bin\x64\Release\net10.0-windows\Moying.SearchTests.exe --history-presets
 .\tests\Search\bin\x64\Release\net10.0-windows\Moying.SearchTests.exe --annotation
 .\tests\Search\bin\x64\Release\net10.0-windows\Moying.SearchTests.exe --window-snap
 .\tests\Search\bin\x64\Release\net10.0-windows\Moying.SearchTests.exe --capture-share

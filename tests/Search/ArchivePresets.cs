@@ -232,12 +232,15 @@ internal static partial class Program
             // 示例键仅用于画面展示，不注册、不写配置。
             regular.Text = "F1";
             special.Text = "F3";
+            var name = Field<FolderField>(page, "presetNameField").Editor;
+            name.Text = "工作记录";
             folder.Text = @"D:\图片\工作截图";
             history.Text = "F5";
             add.PerformClick();
             special.Text = "F4";
+            name.Text = "学习笔记";
             folder.Text = @"D:\图片\学习资料";
-            history.Text = "F6";
+            history.Text = "";
             grouping.Value = ArchiveGrouping.Direct;
             Field<Button>(page, "browseScreenshots").Focus();
             Application.DoEvents();
