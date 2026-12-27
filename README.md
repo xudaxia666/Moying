@@ -4,7 +4,7 @@
 
 墨影（Moying）是 Windows x64 独立桌面工具，支持截图、标注、滚动长截图、文字识别、翻译、录屏和本地文件搜索。构建与运行均无需安装 QQ 或携带 QQ 截图组件。录屏使用 ScreenRecorderLib 7.0.1 和 Windows Media Foundation 生成 H.264 MP4。[上游启动器](https://github.com/acomma/QQScreenShotLauncher/tree/1.0.3) · [录制交互参考](https://github.com/webadderallorg/Recordly/blob/main/README.zh-CN.md)
 
-**[下载 1.7.3 安装版](https://github.com/xudaxia666/Moying/releases/download/v1.7.3/Moying-1.7.3-win-x64-Setup.exe)** · **[下载 1.7.3 免安装版](https://github.com/xudaxia666/Moying/releases/download/v1.7.3/Moying-1.7.3-win-x64-Portable.zip)** · [版本说明及 SHA-256](https://github.com/xudaxia666/Moying/releases/tag/v1.7.3) · [文件搜索验收](docs/native-search-delivery.md) · [截图与识别性能](docs/performance-2026-12-17.md) · [界面署名许可](LICENSE)
+**[下载 1.7.4 安装版](https://github.com/xudaxia666/Moying/releases/download/v1.7.4/Moying-1.7.4-win-x64-Setup.exe)** · **[下载 1.7.4 免安装版](https://github.com/xudaxia666/Moying/releases/download/v1.7.4/Moying-1.7.4-win-x64-Portable.zip)** · [版本说明及 SHA-256](https://github.com/xudaxia666/Moying/releases/tag/v1.7.4) · [文件搜索验收](docs/native-search-delivery.md) · [截图与识别性能](docs/performance-2026-12-17.md) · [界面署名许可](LICENSE)
 
 <p>
   <img src="docs/images/history-gallery.png" width="33%" alt="历史图片组按日期浏览，截图时间全部常驻" />
@@ -18,7 +18,7 @@
 - **安装版** 支持开始菜单入口和卸载。安装程序会检查 [Microsoft Visual C++ x64 运行库](https://aka.ms/vs/17/release/vc_redist.x64.exe)。升级前从托盘退出旧版，安装到原目录，原有配置和离线模型将保留。
 - **免安装版** 随附应用本地的 x64 VC++ 运行库。完整解压 ZIP 到当前用户可写的位置，运行 `Moying\Moying.exe`。更新前先退出，解压到空目录，按需迁移旧目录的 `config.ini`、`TranslationModels` 和自定义打码规则 `redaction-rules.json`，避免覆盖个人设置。索引仍存放在当前用户的本地应用数据目录。
 
-安装包未使用 Windows Authenticode 签名。请核对发布页中对应的 `.sha256` 文件，例如在 PowerShell 运行 `Get-FileHash .\Moying-1.7.3-win-x64-Portable.zip -Algorithm SHA256`。
+安装包未使用 Windows Authenticode 签名。请核对发布页中对应的 `.sha256` 文件，例如在 PowerShell 运行 `Get-FileHash .\Moying-1.7.4-win-x64-Portable.zip -Algorithm SHA256`。
 
 双击 `Moying.exe` 或单击托盘图标打开墨影。同一 Windows 用户在同一登录会话中共享一个托盘实例。再次双击其他目录里的墨影会调出已运行的实例，重复以 `--tray` 启动会静默退出。通用设置中可以选择让托盘单击直接截图。
 
@@ -113,6 +113,10 @@ Windows x64 版使用 Rust 保存和查询索引，.NET 继续处理用户授权
 取消授权、任务不可用、助手或发布密钥变更时，普通截图键继续可用，启动时不会弹出提权申请。需要时在「通用设置 → 快捷键」中主动授权或重试。若需切换管理员账户或系统策略禁止注册任务，可使用托盘中的临时功能。
 
 ### 截图和标注
+
+进入截图后，蓝框自动贴合鼠标下最上层的整个窗口，包括无标题窗口和独立弹窗。单击就能选中，直接拖动仍可自由框选。窗口被遮挡时，截图保留屏幕上实际显示的内容。
+
+鼠标移到桌面空白处，蓝框会覆盖整个桌面，单击即可选中。多屏时包含所有显示器。只想截鼠标所在的一屏，可在选区前按 Enter。
 
 打开截图工作区即可取色。鼠标右侧的放大镜常驻显示选区尺寸、屏幕坐标、十六进制和 RGB 色值，靠近屏幕边缘时会自动换位。黑白框标出鼠标所指的原始像素。按 C 将该点的 `#RRGGBB` 和 `rgb(r, g, b)` 分两行复制，可以连续取色、继续拖框或按 Esc 退出。在「通用设置 → 快捷键 → 选区复制色值」中可更换按键。
 
@@ -262,6 +266,7 @@ pwsh -NoProfile -STA -File .\tests\Test-LauncherUI.ps1 -ProgramDirectory .\NTLau
 dotnet build .\tests\Search\Moying.SearchTests.csproj -c Release -p:Platform=x64
 .\tests\Search\bin\x64\Release\net10.0-windows\Moying.SearchTests.exe --history
 .\tests\Search\bin\x64\Release\net10.0-windows\Moying.SearchTests.exe --annotation
+.\tests\Search\bin\x64\Release\net10.0-windows\Moying.SearchTests.exe --window-snap
 .\tests\Search\bin\x64\Release\net10.0-windows\Moying.SearchTests.exe --capture-share
 .\tests\Search\bin\x64\Release\net10.0-windows\Moying.SearchTests.exe --capture-dialogs
 .\tests\Search\bin\x64\Release\net10.0-windows\Moying.SearchTests.exe --redaction
@@ -273,6 +278,8 @@ dotnet build .\tests\Search\Moying.SearchTests.csproj -c Release -p:Platform=x64
 ~~~
 
 `--window-visibility` 分别在隐藏启动的新进程中打开长图编辑、首页、设置、贴图、分享提示、录屏工具条和标注、历史图片、文字识别、翻译及文件搜索。检查 Windows 原生窗口可见性和屏幕位置，并验证最小化后能恢复原长图。
+
+`--window-snap` 用临时窗口验证无标题弹窗、透明层、单击、拖选、成图像素和模式切换，模拟空白桌面和多屏负坐标。加 `--dpi96` 可复测 DPI 虚拟化。测试不移动指针，不保存或复制桌面内容。
 
 `--capture-share` 用合成像素验证双击、绿勾、拖动及自动归档，检查本机客户端入口，使用独立测试窗口和模拟剪贴板核对 PNG 与拖放附件。不会向聊天客户端投递消息。
 

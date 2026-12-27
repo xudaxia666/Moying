@@ -292,6 +292,7 @@ internal sealed partial class RecordingAreaForm
         }
         Mode = next;
         MarkMode();
+        if (editing == null) { UpdateHover(MousePosition); }
         UpdateSelectionHint(MousePosition);
         if (editing != null && Choice != null)
         {
@@ -323,6 +324,10 @@ internal sealed partial class RecordingAreaForm
         }
         if (Mode == CaptureMode.Recording)
         {
+            if (editing != null && windows != null && Choice.Kind == TargetKind.Window)
+            {
+                Choice = windows.ForRecording(Choice);
+            }
             if (Choice.Kind == TargetKind.Area)
             {
                 var b = Choice.Bounds;
@@ -760,7 +765,6 @@ internal sealed partial class RecordingAreaForm
                 return;
             }
             CaptureDesktopPixels();
-            windows = CaptureTarget.Windows();
             UpdateHover(MousePosition);
             UpdateSelectionHint(MousePosition);
             if (editing != null)

@@ -49,7 +49,6 @@ internal sealed partial class RecordingAreaForm
     {
         ArgumentNullException.ThrowIfNull(image);
         screenshotSettings = settings ?? new();
-        windows = Array.Empty<CaptureTarget>();
         documentViewport = new LongViewport();
         Controls.Add(documentViewport);
         AutoScaleMode = AutoScaleMode.None;

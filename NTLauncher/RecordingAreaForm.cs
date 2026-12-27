@@ -1,68 +1,8 @@
 ﻿using System.Drawing.Drawing2D;
-using System.Runtime.InteropServices;
 using System.Drawing.Imaging;
-using ScreenRecorderLib;
+using System.Runtime.InteropServices;
 
 namespace NTLauncher;
-
-internal enum TargetKind
-{
-    Display = 1, Area = 2, Window = 3
-}
-
-internal sealed record CaptureTarget(TargetKind Kind, string Device, Rectangle Bounds, IntPtr Window, int Pid, string Title)
-{
-    public static CaptureTarget Full(Screen s) => new(TargetKind.Display, s.DeviceName, s.Bounds, IntPtr.Zero, 0, "整屏");
-    public static CaptureTarget Area(Screen s, Rectangle bounds) => new(TargetKind.Area, s.DeviceName, bounds, IntPtr.Zero, 0, "区域");
-    public string SizeText => $"{Bounds.Width} × {Bounds.Height}";
-    public static IReadOnlyList<CaptureTarget> Windows()
-    {
-        var list = new List<CaptureTarget>();
-        var allowed = Recorder.GetWindows().Where(w => w.Pid != Environment.ProcessId && !string.IsNullOrWhiteSpace(w.Title))
-            .GroupBy(w => w.Handle).ToDictionary(g => g.Key, g => g.First());
-        // 枚举实际 Z 顺序；选择层显示后仍能识别它下方原有的窗口。
-        EnumWindows((h, _) =>
-        {
-            if (!allowed.TryGetValue(h, out var w) || IsIconic(h))
-            {
-                return true;
-            }
-            if (DwmGetWindowAttribute(h, 9, out var r, Marshal.SizeOf<WinRect>()) != 0 && !GetWindowRect(h, out r))
-            {
-                return true;
-            }
-            var bounds = Rectangle.FromLTRB(r.Left, r.Top, r.Right, r.Bottom);
-            GetWindowThreadProcessId(h, out int owner);
-            if (owner != Environment.ProcessId && owner > 0 && bounds.Width >= 16 && bounds.Height >= 16)
-            {
-                list.Add(new(TargetKind.Window, Screen.FromRectangle(bounds).DeviceName, bounds, h, owner, w.Title));
-            }
-            return true;
-        }, IntPtr.Zero);
-        return list;
-    }
-    public bool WindowAvailable()
-    {
-        if (Window == IntPtr.Zero || !IsWindow(Window) || IsIconic(Window))
-        {
-            return false;
-        }
-        GetWindowThreadProcessId(Window, out var pid);
-        return pid == Pid;
-    }
-    [StructLayout(LayoutKind.Sequential)]
-    private struct WinRect
-    {
-        public int Left, Top, Right, Bottom;
-    }
-    private delegate bool Visit(IntPtr window, IntPtr arg);
-    [DllImport("user32.dll")] private static extern bool EnumWindows(Visit visitor, IntPtr arg);
-    [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr h, out WinRect bounds);
-    [DllImport("dwmapi.dll")] private static extern int DwmGetWindowAttribute(IntPtr h, int attr, out WinRect bounds, int size);
-    [DllImport("user32.dll")] private static extern bool IsWindow(IntPtr h);
-    [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr h);
-    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr h, out int pid);
-}
 
 internal sealed partial class RecordingAreaForm : Form, IMessageFilter
 {
@@ -72,7 +12,7 @@ internal sealed partial class RecordingAreaForm : Form, IMessageFilter
     private Bitmap? shadedDesktop;
     private (string Text, Rectangle Bounds) selectionHint;
     private Bitmap FrozenDesktop => backdrop ?? throw new InvalidOperationException("长图编辑器没有桌面快照。");
-    private IReadOnlyList<CaptureTarget> windows;
+    private CaptureWindows? windows;
     private Point? anchor;
     private Screen? dragDisplay;
     private CaptureTarget? hover;
@@ -98,19 +38,14 @@ internal sealed partial class RecordingAreaForm : Form, IMessageFilter
         Cursor = Cursors.Cross;
         DoubleBuffered = true;
         SetStyle(ControlStyles.Opaque, true);
-        try
-        {
-            windows = CaptureTarget.Windows();
-        }
-        catch { windows = Array.Empty<CaptureTarget>(); }
         backdrop = new Bitmap(desktop.Width, desktop.Height, PixelFormat.Format32bppPArgb);
         try
         {
             CaptureDesktopPixels();
         }
         catch { backdrop.Dispose(); throw; }
-        UpdateHover(Control.MousePosition);
         InitializeCaptureTools(mode, foreground, allowScreenshots);
+        UpdateHover(MousePosition);
         pixelLoupe = new PixelLoupe(FrozenDesktop, desktop.Location, screenshotSettings.CopyColorKey);
         Controls.Add(pixelLoupe);
         modeButtons[CaptureMode.Recording].Enabled = allowRecording;
@@ -130,6 +65,8 @@ internal sealed partial class RecordingAreaForm : Form, IMessageFilter
     {
         shadedDesktop?.Dispose();
         shadedDesktop = null;
+        // 选择层尚未显示，窗口层级与本次桌面快照一起冻结。切换“隐藏当前窗口”时也从这里刷新。
+        var snapshot = CaptureWindows.Snapshot(desktop);
         // 从桌面取 RGB 后一次转为不透明的预乘位图，拖选时可按像素直接复制。
         using var pixels = new Bitmap(desktop.Width, desktop.Height, PixelFormat.Format32bppRgb);
         using (var g = Graphics.FromImage(pixels))
@@ -137,16 +74,39 @@ internal sealed partial class RecordingAreaForm : Form, IMessageFilter
             foreach (var screen in Screen.AllScreens)
             {
                 var b = screen.Bounds;
-                g.CopyFromScreen(b.Location, new Point(b.Left - desktop.Left, b.Top - desktop.Top), b.Size);
+                var source = PhysicalScreenBounds(b);
+                var location = new Point(b.Left - desktop.Left, b.Top - desktop.Top);
+                if (source.Size == b.Size)
+                {
+                    g.CopyFromScreen(source.Location, location, b.Size);
+                    continue;
+                }
+                // 系统强制 DPI 虚拟化时，CopyFromScreen 仍读取物理像素，需映射回选区所用的坐标系。
+                using var frame = new Bitmap(source.Width, source.Height, PixelFormat.Format32bppRgb);
+                using (var raw = Graphics.FromImage(frame)) { raw.CopyFromScreen(source.Location, Point.Empty, source.Size); }
+                g.DrawImage(frame, new Rectangle(location, b.Size), new Rectangle(Point.Empty, source.Size), GraphicsUnit.Pixel);
             }
         }
         using var target = Graphics.FromImage(FrozenDesktop);
         target.CompositingMode = CompositingMode.SourceCopy;
         target.DrawImageUnscaled(pixels, 0, 0);
+        windows = snapshot;
     }
+
+    private Rectangle PhysicalScreenBounds(Rectangle bounds)
+    {
+        if (Application.HighDpiMode is HighDpiMode.PerMonitorV2 or HighDpiMode.PerMonitor) { return bounds; }
+        var start = bounds.Location;
+        var end = new Point(bounds.Right, bounds.Bottom);
+        if (!LogicalToPhysicalPointForPerMonitorDPI(Handle, ref start) || !LogicalToPhysicalPointForPerMonitorDPI(Handle, ref end) ||
+            end.X <= start.X || end.Y <= start.Y) { return bounds; }
+        return Rectangle.FromLTRB(start.X, start.Y, end.X, end.Y);
+    }
+    [DllImport("user32.dll")] private static extern bool LogicalToPhysicalPointForPerMonitorDPI(IntPtr handle, ref Point point);
+
     private void UpdateHover(Point screenPoint)
     {
-        var window = windows.FirstOrDefault(w => w.Bounds.Contains(screenPoint));
+        var window = windows?.At(screenPoint, Mode);
         if (window != null)
         {
             hover = window;
@@ -157,9 +117,15 @@ internal sealed partial class RecordingAreaForm : Form, IMessageFilter
         }
     }
 
+    private const int ClickTolerance = 7;
+    private bool HasDragArea => Math.Min(drag.Width, drag.Height) >= (Mode == CaptureMode.Screenshot ? 3 : 16);
+
     private Rectangle PreviewBounds()
     {
-        var bounds = anchor.HasValue ? drag : hover?.Bounds ?? Rectangle.Empty;
+        // 轻点时保留窗口或桌面的预览，开始拖选才改画手动选区。
+        bool dragging = anchor.HasValue && (Mode != CaptureMode.Screenshot || HasDragArea ||
+            drag.Width >= ClickTolerance || drag.Height >= ClickTolerance);
+        var bounds = dragging ? drag : hover?.Bounds ?? Rectangle.Empty;
         bounds.Offset(-desktop.Left, -desktop.Top);
         return Rectangle.Intersect(bounds, ClientRectangle);
     }
@@ -177,7 +143,10 @@ internal sealed partial class RecordingAreaForm : Form, IMessageFilter
             return;
         }
         var work = Screen.FromPoint(screenPoint).WorkingArea;
-        string text = anchor.HasValue ? $"{drag.Width} × {drag.Height}" : "拖动选区   ·   单击窗口   ·   Enter 整屏   ·   Esc 取消";
+        string text = anchor.HasValue ? $"{drag.Width} × {drag.Height}" :
+            Mode == CaptureMode.Screenshot && hover?.Kind != TargetKind.Window
+                ? "拖动选区   ·   单击桌面   ·   Enter 整屏   ·   Esc 取消"
+                : "拖动选区   ·   单击窗口   ·   Enter 整屏   ·   Esc 取消";
         var size = text == selectionHint.Text ? selectionHint.Bounds.Size : TextRenderer.MeasureText(text, Font) + new Size(24, 14);
         var bounds = new Rectangle(work.Left - desktop.Left + (work.Width - size.Width) / 2, modeBar.Bottom + ScalePx(5), size.Width, size.Height);
         if (selectionHint == (text, bounds))
@@ -306,6 +275,7 @@ internal sealed partial class RecordingAreaForm : Form, IMessageFilter
         }
         var previous = PreviewBounds();
         anchor = PointToScreen(e.Location);
+        if (Mode == CaptureMode.Screenshot) { UpdateHover(anchor.Value); }
         dragDisplay = Screen.FromPoint(anchor.Value);
         Capture = true;
         SetDrag(anchor.Value);
@@ -359,14 +329,14 @@ internal sealed partial class RecordingAreaForm : Form, IMessageFilter
         SetDrag(end);
         Capture = false;
         anchor = null;
-        int minimum = Mode == CaptureMode.Screenshot ? 3 : 16;
-        if (drag.Width >= minimum && drag.Height >= minimum)
+        if (HasDragArea)
         {
             Choice = CaptureTarget.Area(dragDisplay, drag);
         }
-        else if (Math.Abs(end.X - start.X) < 7 && Math.Abs(end.Y - start.Y) < 7)
+        else if (Math.Abs(end.X - start.X) < ClickTolerance && Math.Abs(end.Y - start.Y) < ClickTolerance)
         {
-            UpdateHover(end);
+            // 截图认准按下时高亮的目标，窗口边缘轻微抖动不应选到背后。
+            if (Mode != CaptureMode.Screenshot) { UpdateHover(end); }
             Choice = hover;
         }
         if (Choice != null)
