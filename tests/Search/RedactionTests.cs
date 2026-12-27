@@ -9,6 +9,7 @@ internal static partial class Program
         var folder = args.Skip(1).FirstOrDefault(arg => !arg.StartsWith("--"));
         TestShapes(folder);
         TestRedactionRemoval();
+        TestManualRemoval(folder);
         var defaults = RedactionRule.Defaults;
         var size = new Size(800, 80);
         static LocalOcr.Word Box(string text, int x, int w) => new(text, new Rectangle(x, 10, w, 20));
@@ -361,13 +362,18 @@ internal static partial class Program
             Check(canvas.ContentVersion == revision + 1 && Pixels(canvas).SequenceEqual(Pixels(reference)),
                 "逐像素对照未打码画面，保留重叠笔刷、框选、黑色遮盖、实心形状及水印");
             Click(canvas, At(66, 45));
+            Check(canvas.ContentVersion == revision + 1, "黑色整段隐私遮盖保持不变");
+            var beforeManual = Pixels(canvas);
             Click(canvas, At(117, 60));
             Click(canvas, At(38, 34));
-            Check(canvas.ContentVersion == revision + 1, "黑色整段遮盖、手动画笔和框选都不能被消除工具删除");
+            Check(canvas.ContentVersion == revision + 3, "分别消除一笔手动涂抹和一个框选");
+            canvas.Undo();
+            canvas.Undo();
+            Check(Pixels(canvas).SequenceEqual(beforeManual), "恢复两次手动消除后其他图层逐像素一致");
             Click(canvas, c);
             var beforeLast = Pixels(canvas);
             Click(canvas, b);
-            Check(!canvas.HasAutomaticRedaction && canvas.HasRedaction, "可连续消除全部自动区域，手动遮盖仍在");
+            Check(canvas.HasErasableRedaction && canvas.HasRedaction, "消除全部自动区域后手动补码仍可操作");
             canvas.Undo();
             Check(Pixels(canvas).SequenceEqual(beforeLast), "撤销只恢复最后一处");
             canvas.Undo();
@@ -398,6 +404,131 @@ internal static partial class Program
             using var restored = stacked.RenderImage();
             Check(restored.GetPixel(164, 114) != source.GetPixel(164, 114) && restored.GetPixel(274, 122) != source.GetPixel(274, 122),
                 "移动前后消除的打码都按新坐标恢复");
+        }
+    }
+
+    private static void TestManualRemoval(string? folder)
+    {
+        using var source = new Bitmap(540, 280);
+        using (var g = Graphics.FromImage(source))
+        using (var font = new Font("Microsoft YaHei UI", 22, GraphicsUnit.Pixel))
+        {
+            g.Clear(Color.White);
+            var lines = new[] { "手机", "地址", "备注", "邮箱" };
+            string[] samples = ["138 1234 5678", "示例路 16 号 3 栋", "周五下午送达", "hello@example.com"];
+            for (int row = 0; row < lines.Length; row++)
+            {
+                g.DrawString(lines[row], font, Brushes.SlateGray, 24, row * 62 + 24);
+                g.DrawString(samples[row], font, Brushes.Black, 120, row * 62 + 24);
+            }
+        }
+        static void Drag(ScreenshotCanvas canvas, params int[] path)
+        {
+            SendMouse(canvas.Handle, 0x201, 1, path[0]);
+            foreach (var point in path.Skip(1)) { SendMouse(canvas.Handle, 0x200, 1, point); }
+            SendMouse(canvas.Handle, 0x202, 0, path[^1]);
+        }
+        static byte[] Snapshot(ScreenshotCanvas canvas)
+        {
+            using var image = canvas.RenderImage();
+            using var stream = new MemoryStream();
+            image.Save(stream, ImageFormat.Png);
+            return stream.ToArray();
+        }
+        foreach (double scale in new[] { .5, 1, 1.5 })
+        {
+            int At(int x, int y) => ((int)(y * scale) + 10) << 16 | (int)(x * scale);
+            using var canvas = new ScreenshotCanvas(source, new()) { Size = new Size((int)(540 * scale), (int)(280 * scale) + 20) };
+            canvas.Redact([new Rectangle(223, 24, 66, 34), new Rectangle(118, 210, 56, 33)], canvas.ContentVersion, true);
+            var onlyAuto = Snapshot(canvas);
+            canvas.Tool = ScreenshotTool.Mosaic;
+            canvas.MosaicMode = MosaicMode.Rectangle;
+            Drag(canvas, At(318, 118), At(116, 84));
+            var withBox = Snapshot(canvas);
+            canvas.MosaicMode = MosaicMode.Brush;
+            canvas.MosaicBrushSize = 36;
+            Drag(canvas, At(130, 164), At(168, 160), At(216, 166), At(250, 162));
+            var withBrush = Snapshot(canvas);
+            canvas.Tool = ScreenshotTool.EraseRedaction;
+            SendMouse(canvas.Handle, 0x200, 0, At(198, 166));
+            Check(canvas.Cursor == Cursors.Hand && Snapshot(canvas).SequenceEqual(withBrush), $"曲线悬停高亮不写入导出像素 {scale:P0}");
+            if (folder != null && scale == 1)
+            {
+                using var hover = new Bitmap(canvas.Width, canvas.Height);
+                canvas.DrawToBitmap(hover, canvas.ClientRectangle);
+                using var paper = hover.Clone(new Rectangle(0, 10, source.Width, source.Height), PixelFormat.Format32bppArgb);
+                paper.Save(Path.Combine(folder, "brush-hover.png"), ImageFormat.Png);
+            }
+            Drag(canvas, At(198, 166));
+            Check(Snapshot(canvas).SequenceEqual(withBox), "从两次采样点之间点击，整条手动曲线消失，框选及自动打码完整保留");
+            if (folder != null && scale == 1)
+            {
+                using var after = canvas.RenderImage();
+                after.Save(Path.Combine(folder, "brush-erased.png"), ImageFormat.Png);
+            }
+            canvas.Undo();
+            Drag(canvas, At(180, 100));
+            using (var remaining = canvas.RenderImage())
+            {
+                Check(remaining.GetPixel(180, 100) == source.GetPixel(180, 100) &&
+                    remaining.GetPixel(170, 164) != source.GetPixel(170, 164) && remaining.GetPixel(250, 36) != source.GetPixel(250, 36),
+                    "消除较早的手动框选，后画的笔刷和自动打码均保留");
+            }
+            Drag(canvas, At(185, 165));
+            Check(Snapshot(canvas).SequenceEqual(onlyAuto), "连续消除两处手动打码，其他像素与初始自动打码完全一致");
+            canvas.Undo();
+            canvas.Undo();
+            Check(Snapshot(canvas).SequenceEqual(withBrush), "两次撤销恢复独立手动打码及原顺序");
+            canvas.Tool = ScreenshotTool.Mosaic;
+            canvas.MosaicBrushSize = 13;
+            Drag(canvas, At(250, 36), At(390, 36), At(390, 190), At(160, 190), At(160, 100));
+            canvas.Tool = ScreenshotTool.EraseRedaction;
+            long version = canvas.ContentVersion;
+            Drag(canvas, At(347, 108));
+            Check(version == canvas.ContentVersion, "弯曲笔迹包围盒内部的空白不被命中");
+            foreach (var point in new[] { At(250, 36), At(160, 100), At(160, 164) })
+            {
+                Drag(canvas, point);
+                Check(Snapshot(canvas).SequenceEqual(withBrush), "笔刷分别与自动打码、框选或另一笔交叉，仅消除上层手动笔迹");
+                canvas.Undo();
+            }
+            canvas.Redact([new Rectangle(356, 124, 90, 35)], canvas.ContentVersion, true);
+            var withLatest = Snapshot(canvas);
+            canvas.Undo();
+            var withoutLatest = Snapshot(canvas);
+            canvas.Redact([new Rectangle(356, 124, 90, 35)], canvas.ContentVersion, true);
+            Drag(canvas, At(390, 144));
+            Check(Snapshot(canvas).SequenceEqual(withoutLatest), "最后绘制的是自动打码时只消除该自动区域");
+            canvas.Undo();
+            Check(Snapshot(canvas).SequenceEqual(withLatest), "恢复自动打码后其他笔迹保持原样");
+        }
+        foreach (int width in new[] { 1, 2, 5, 24, 127, 128 })
+        {
+            using var canvas = new ScreenshotCanvas(source, new()) { Size = source.Size, Tool = ScreenshotTool.Mosaic, MosaicBrushSize = width };
+            static int At(int x, int y) => y << 16 | x;
+            Drag(canvas, At(140, 100));
+            Drag(canvas, At(255, 100), At(356, 161), At(465, 82));
+            canvas.Tool = ScreenshotTool.EraseRedaction;
+            using var mask = canvas.RenderImage();
+            // 逐点比较真实绘制与命中，尤其是 1 px、奇偶直径、圆头和拐角。
+            foreach (int x in new[] { 140, 255, 302, 356, 459, 465 })
+            for (int y = 10; y <= 230; y++)
+            {
+                SendMouse(canvas.Handle, 0x200, 0, At(x, y));
+                if ((canvas.Cursor == Cursors.Hand) != (mask.GetPixel(x, y) != source.GetPixel(x, y)))
+                {
+                    throw new Exception($"笔刷 {width}px 命中偏差 ({x},{y})");
+                }
+            }
+            Drag(canvas, At(140, 100));
+            canvas.Reframe(source, new Point(-30, 10), true);
+            Drag(canvas, At(326, 171));
+            Check(!canvas.HasRedaction && !canvas.HasErasableRedaction, $"{width}px 点按和连续笔迹命中范围准确，移动选区后可继续消除");
+            canvas.Undo();
+            canvas.Undo();
+            using var returned = canvas.RenderImage();
+            Check(returned.GetPixel(110, 110) != source.GetPixel(110, 110) && returned.GetPixel(326, 171) != source.GetPixel(326, 171),
+                "整笔撤销跟随选区偏移恢复");
         }
     }
 

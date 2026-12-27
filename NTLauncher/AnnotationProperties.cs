@@ -94,7 +94,7 @@ internal sealed partial class RecordingAreaForm
         eraseMosaic.Click += (_, _) => ToggleEraseRedaction();
         ruleSettings.Click += (_, _) => ShowRedactionRules();
         hoverTips.SetToolTip(autoMosaic, "本机识别选区内的敏感文字并打码，Ctrl+Z 整批撤销");
-        hoverTips.SetToolTip(eraseMosaic, "单击高亮区域消除一处自动打码，保留手动补码。Ctrl+Z 恢复");
+        hoverTips.SetToolTip(eraseMosaic, "单击消除一笔涂抹、一个框或一处自动打码。Ctrl+Z 恢复");
         hoverTips.SetToolTip(ruleSettings, "查看、导入或导出打码规则");
         mosaicActions.Controls.AddRange([Divider(), autoMosaic, eraseMosaic, ruleSettings]);
         inkPalette.Controls.Add(Divider());
@@ -253,7 +253,7 @@ internal sealed partial class RecordingAreaForm
         Use(editing.Tool == ScreenshotTool.EraseRedaction ? ScreenshotTool.Mosaic : ScreenshotTool.EraseRedaction, false);
     }
 
-    private static string EraseHint(ScreenshotCanvas canvas) => canvas.HasAutomaticRedaction ? "单击高亮区域消除" : "暂无自动打码";
+    private static string EraseHint(ScreenshotCanvas canvas) => canvas.HasErasableRedaction ? "单击高亮区域消除" : "暂无可消除的打码";
 
     private void RefreshStrokeValue()
     {
@@ -403,7 +403,7 @@ internal sealed partial class RecordingAreaForm
             menu.AddDivider();
             menu.AddChoice("一键打码", ApplyAutoMosaic, icon: CaptureIcon.AutoMosaic, hint: "识别当前选区");
             menu.AddChoice("消除打码", ToggleEraseRedaction, editing.Tool == ScreenshotTool.EraseRedaction,
-                CaptureIcon.Eraser, hint: "逐处取消自动打码");
+                CaptureIcon.Eraser, hint: "单击消除一处");
             menu.AddChoice("打码规则…", ShowRedactionRules, icon: CaptureIcon.Rules, hint: "管理与导入");
         }
         ShowAnnotationMenu(menu);

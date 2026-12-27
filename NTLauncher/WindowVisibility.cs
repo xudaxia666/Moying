@@ -5,6 +5,14 @@ namespace NTLauncher;
 
 internal static class WindowVisibility
 {
+    // 普通截图工作区全屏置顶，仅指定 ShowDialog 的 owner 时，失去前台激活的对话框可能被工作区挡住。
+    // 只让这次模态窗口继承所属窗口的置顶状态，长图编辑器不会因此盖住其他应用。
+    internal static DialogResult ShowCaptureDialog(Form dialog, IWin32Window owner)
+    {
+        dialog.TopMost = owner is Form { TopMost: true };
+        return dialog.ShowDialog(owner);
+    }
+
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(nint window);
     [DllImport("user32.dll")] private static extern bool ShowWindow(nint window, int command);
     [DllImport("dwmapi.dll")] private static extern int DwmFlush();

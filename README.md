@@ -4,7 +4,7 @@
 
 墨影（Moying）是 Windows x64 独立桌面工具，支持截图、标注、滚动长截图、文字识别、翻译、录屏和本地文件搜索。构建与运行均无需安装 QQ 或携带 QQ 截图组件。录屏使用 ScreenRecorderLib 7.0.1 和 Windows Media Foundation 生成 H.264 MP4。[上游启动器](https://github.com/acomma/QQScreenShotLauncher/tree/1.0.3) · [录制交互参考](https://github.com/webadderallorg/Recordly/blob/main/README.zh-CN.md)
 
-**[下载 1.6.0 安装版](https://github.com/xudaxia666/Moying/releases/download/v1.6.0/Moying-1.6.0-win-x64-Setup.exe)** · **[下载 1.6.0 免安装版](https://github.com/xudaxia666/Moying/releases/download/v1.6.0/Moying-1.6.0-win-x64-Portable.zip)** · [版本说明及 SHA-256](https://github.com/xudaxia666/Moying/releases/tag/v1.6.0) · [文件搜索验收](docs/native-search-delivery.md) · [截图与识别性能](docs/performance-2026-12-17.md) · [界面署名许可](LICENSE)
+**[下载 1.7.0 安装版](https://github.com/xudaxia666/Moying/releases/download/v1.7.0/Moying-1.7.0-win-x64-Setup.exe)** · **[下载 1.7.0 免安装版](https://github.com/xudaxia666/Moying/releases/download/v1.7.0/Moying-1.7.0-win-x64-Portable.zip)** · [版本说明及 SHA-256](https://github.com/xudaxia666/Moying/releases/tag/v1.7.0) · [文件搜索验收](docs/native-search-delivery.md) · [截图与识别性能](docs/performance-2026-12-17.md) · [界面署名许可](LICENSE)
 
 <p>
   <img src="docs/images/history-gallery.png" width="33%" alt="历史图片组按日期浏览，截图时间全部常驻" />
@@ -18,7 +18,7 @@
 - **安装版** 支持开始菜单入口和卸载。安装程序会检查 [Microsoft Visual C++ x64 运行库](https://aka.ms/vs/17/release/vc_redist.x64.exe)。升级前从托盘退出旧版，安装到原目录，原有配置和离线模型将保留。
 - **免安装版** 随附应用本地的 x64 VC++ 运行库。完整解压 ZIP 到当前用户可写的位置，运行 `Moying\Moying.exe`。更新前先退出，解压到空目录，按需迁移旧目录的 `config.ini`、`TranslationModels` 和自定义打码规则 `redaction-rules.json`，避免覆盖个人设置。索引仍存放在当前用户的本地应用数据目录。
 
-安装包未使用 Windows Authenticode 签名。请核对发布页中对应的 `.sha256` 文件，例如在 PowerShell 运行 `Get-FileHash .\Moying-1.6.0-win-x64-Portable.zip -Algorithm SHA256`。
+安装包未使用 Windows Authenticode 签名。请核对发布页中对应的 `.sha256` 文件，例如在 PowerShell 运行 `Get-FileHash .\Moying-1.7.0-win-x64-Portable.zip -Algorithm SHA256`。
 
 双击 `Moying.exe` 或单击托盘图标打开墨影。同一 Windows 用户在同一登录会话中共享一个托盘实例。再次双击其他目录里的墨影会调出已运行的实例，重复以 `--tray` 启动会静默退出。通用设置中可以选择让托盘单击直接截图。
 
@@ -139,7 +139,7 @@ Windows x64 版使用 Rust 保存和查询索引，.NET 继续处理用户授权
 - **笔刷**　单击打点，按住左键连续涂抹。滑杆可将直径调至 1–128 个原图像素，默认 24。滑杆获得焦点后可用左右方向键逐像素微调。画布上的圆圈预览笔刷范围。
 - **框选**　从任意角拖出矩形，松开后遮盖整块区域。每笔、每个框都可以用 Ctrl+Z 单独撤销。复制或保存成功后记住模式和笔刷直径，不改变普通画笔粗细。
 - **一键打码**　在马赛克属性条或小箭头菜单点击「一键打码」，用 Windows 本地 OCR 识别当前选区或拼接后的完整长图。识别成功直接在画布打码，Ctrl+Z 整批撤销。过程中可以取消，不会自动保存或复制图片。[查看合成示例](docs/images/mosaic-automatic.png)
-- **消除打码**　在马赛克属性条或下拉菜单点「消除打码」，把鼠标移到误遮的地方，看到蓝框后单击。可连续消除多处，每按一次 Ctrl+Z 恢复最近消除的一处。其余自动打码、手动补码和其他标注都保留。再点一次「消除打码」回到之前的笔刷或框选。[查看操作示例](docs/screenshot-parity.md#消除一处自动打码)
+- **消除打码**　在马赛克属性条或下拉菜单点「消除打码」，把鼠标移到误遮的地方，看到蓝色高亮后单击。一次可消除一整笔涂抹、一个手动框或一处自动打码。重叠时优先消除最后画的一处，其他打码和标注保留。Ctrl+Z 可逐次恢复，再点一次「消除打码」回到之前的笔刷或框选。[查看操作示例](docs/screenshot-parity.md#消除手动和自动打码)
 - **打码规则**　点马赛克属性条末尾的调节图标，或从小箭头菜单打开「打码规则」。可勾选规则、添加完整遮盖的关键词、导入 TXT 或 JSON，检查后点「保存规则」，下一次一键打码生效。[导入说明](docs/screenshot-parity.md#一键打码与本地规则) · [JSON 示例](docs/redaction-rules.example.json)
 
 默认遮住大陆手机号和银行卡的后四位、18 位身份证的八位出生日期、邮箱 `@` 前的账号、带标签的 4–8 位数字验证码。「姓名」「联系人」「收件人」等字段中的 2–4 字中文姓名只保留首字。没有标签的人名可通过关键词补充。若需整段遮盖手机号、邮箱和身份证，可继续用左侧「截图选项 → 识别敏感文字并遮盖」预览并确认。
@@ -238,11 +238,12 @@ pwsh -NoProfile -STA -File .\tests\Test-LauncherUI.ps1 -ProgramDirectory .\NTLau
 dotnet build .\tests\Search\Moying.SearchTests.csproj -c Release -p:Platform=x64
 .\tests\Search\bin\x64\Release\net10.0-windows\Moying.SearchTests.exe --history
 .\tests\Search\bin\x64\Release\net10.0-windows\Moying.SearchTests.exe --annotation
+.\tests\Search\bin\x64\Release\net10.0-windows\Moying.SearchTests.exe --capture-dialogs
 .\tests\Search\bin\x64\Release\net10.0-windows\Moying.SearchTests.exe --redaction
 .\tests\Search\bin\x64\Release\net10.0-windows\Moying.SearchTests.exe --redaction --windows-ocr
 ~~~
 
-`--redaction` 检查实心绘制、局部遮盖坐标、规则导入与撤销。加上 `--windows-ocr` 会用本机中英文 OCR 识别合成的深浅色表单、多字号及横纵长图，识别结果受语言包与字体版本影响。
+`--capture-dialogs` 用合成图片检查打码规则、识别进度、隐私预览、调色盘和文件选择器的实际窗口层级，打开后自动取消。`--redaction` 检查实心绘制、局部遮盖、规则导入、手动与自动打码的逐处消除和撤销。加上 `--windows-ocr` 会用本机中英文 OCR 识别合成的深浅色表单、多字号及横纵长图，识别结果受语言包与字体版本影响。
 
 截图快捷键回归使用两个普通权限进程临时注册 F20–F23，模拟无授权启动、主动授权、取消、静默恢复和已有管理员权限，检查热键交接、断线恢复、改键和退出。加上 `-CheckCapture` 会在测试窗口发送 F23 并取消选区。此测试不创建真实任务或弹出管理员授权提示，跨权限场景需另行实测。
 

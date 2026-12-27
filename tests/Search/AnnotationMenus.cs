@@ -177,7 +177,7 @@ internal static partial class Program
             var caption = Field<Label>(editor, "strokeCaption");
             var previous = canvas.Settings;
             Choose(Open(arrows[1]), "消除打码", ScreenshotTool.EraseRedaction);
-            Check(erase.Selected && caption.Text == "暂无自动打码" && !slider.Visible && !palette.Visible &&
+            Check(erase.Selected && caption.Text == "暂无可消除的打码" && !slider.Visible && !palette.Visible &&
                 !Field<RadioButton>(editor, "mosaicRectangle").Checked && !Field<RadioButton>(editor, "mosaicBrush").Checked,
                 "没有可消除的打码时提示空状态，不激活笔刷或框选");
             Click(canvas, canvas.ClientRectangle);
@@ -190,12 +190,12 @@ internal static partial class Program
             popup = Open(arrows[1]);
             Check(popup.Items.OfType<ToolStripMenuItem>().Single(i => i.Checked).Text == "消除打码", "菜单只勾选消除工具");
             Click(canvas, canvas.ClientRectangle);
-            Check(canvas.HasAutomaticRedaction && Current() == null, "收起菜单时不穿透消除");
+            Check(canvas.HasErasableRedaction && Current() == null, "收起菜单时不穿透消除");
             Click(canvas, canvas.ClientRectangle);
-            Check(!canvas.HasAutomaticRedaction && caption.Text == "暂无自动打码" && canvas.Settings == previous,
+            Check(!canvas.HasErasableRedaction && caption.Text == "暂无可消除的打码" && canvas.Settings == previous,
                 "点击消除最后一处，模式及原笔刷配置不变");
             icons[CaptureIcon.Undo].PerformClick();
-            Check(canvas.HasAutomaticRedaction && caption.Text == "单击高亮区域消除", "工具栏撤销恢复自动打码和消除提示");
+            Check(canvas.HasErasableRedaction && caption.Text == "单击高亮区域消除", "工具栏撤销恢复自动打码和消除提示");
             erase.PerformClick();
             Check(canvas.Tool == ScreenshotTool.Mosaic && canvas.MosaicMode == MosaicMode.Rectangle && !erase.Selected,
                 "再次点击消除打码回到框选");
@@ -203,6 +203,15 @@ internal static partial class Program
             Field<RadioButton>(editor, "mosaicBrush").PerformClick();
             Check(canvas.Tool == ScreenshotTool.Mosaic && canvas.MosaicMode == MosaicMode.Brush && slider.Visible,
                 "消除工具可直接切回手动笔刷");
+            canvas.Undo();
+            Click(canvas, canvas.ClientRectangle);
+            erase.PerformClick();
+            Check(erase.Selected && caption.Text == "单击高亮区域消除" && canvas.HasErasableRedaction, "只有手动笔刷时也能进入消除模式");
+            Click(canvas, canvas.ClientRectangle);
+            Check(!canvas.HasRedaction && caption.Text == "暂无可消除的打码", "消除最后一笔后恢复空状态");
+            icons[CaptureIcon.Undo].PerformClick();
+            Check(canvas.HasErasableRedaction && caption.Text == "单击高亮区域消除", "撤销后恢复手动笔迹和操作提示");
+            erase.PerformClick();
             Open(icons[CaptureIcon.Share]);
             Preview("share");
             Current()!.Close();

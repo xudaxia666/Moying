@@ -204,7 +204,7 @@ internal static class PrivacyRedaction
         bool accepted;
         try
         {
-            accepted = dialog.ShowDialog(owner) == DialogResult.OK;
+            accepted = WindowVisibility.ShowCaptureDialog(dialog, owner) == DialogResult.OK;
         }
         finally { work.Cancel(); await recognition; }
         if (error != null && !token.IsCancellationRequested) { throw new InvalidOperationException(error.Message); }

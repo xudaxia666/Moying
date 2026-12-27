@@ -380,7 +380,7 @@ internal sealed partial class RecordingAreaForm
     {
         pixelLoupe?.Hide();
         using var rules = new RedactionRulesForm(Font);
-        rules.ShowDialog(this);
+        WindowVisibility.ShowCaptureDialog(rules, this);
         editing?.Focus();
     }
 
