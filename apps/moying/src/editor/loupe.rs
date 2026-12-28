@@ -5,11 +5,17 @@ const ZOOM: i32 = 6;
 const SURFACE: u32 = 0x1d1e21;
 const SUBTLE: u32 = 0xc0c3c9;
 
-fn place(p: Point, screen: Rect, size: Rect, gap: i32, u: &Controls) -> Rect {
+pub(super) fn rgb(color: u32) -> String {
+    format!("{}, {}, {}", color >> 16 & 255, color >> 8 & 255, color & 255)
+}
+
+fn place(p: Point, screen: Rect, size: Rect, gap: i32, u: &Controls, selection: Rect) -> Rect {
     let right = p.x + gap;
     let left = p.x - gap - size.w;
     let below = p.y + gap;
     let above = p.y - gap - size.h;
+    // 反向拖框松手后仍要避开选区。深入选区取色时恢复通常的右下位置。
+    let avoid = if selection.inflate(-gap).contains(p) { Rect::default() } else { selection };
     // 同等条件下固定在右下，靠边优先整体换侧，避免贴边滑动时盖住准星。
     [(right, below), (left, below), (right, above), (left, above)]
         .into_iter()
@@ -24,7 +30,8 @@ fn place(p: Point, screen: Rect, size: Rect, gap: i32, u: &Controls) -> Rect {
                     i64::from(part.w) * i64::from(part.h)
                 })
                 .sum();
-            (r.inflate(gap - 1).contains(p), overlap, r != *candidate)
+            let covered = r.intersect(avoid);
+            (r.inflate(gap - 1).contains(p), overlap, covered.w * covered.h, r != *candidate)
         })
         .unwrap()
         .fitted(screen)
@@ -58,7 +65,7 @@ fn magnify(c: &Canvas, shot: &Pixels, p: Point, view: Rect, scale: f32) {
 }
 
 impl Editor {
-    pub(super) fn draw_loupe(&self, c: &Canvas, u: &Controls) {
+    pub(super) fn draw_loupe(&self, c: &Canvas, u: &Controls, selection: Rect) {
         let Some(bg) = &self.frozen else { return };
         let p = self.pointer;
         if !self.prefs.loupe
@@ -87,9 +94,9 @@ impl Editor {
         if let Some(text) = hint.as_ref().filter(|_| self.prefs.color_key.len() > 4) {
             width = width.max(c.measure(text, Font::body(hint_px), 2048).0 + 2 * pad);
         }
-        let footer = row * if hint.is_some() { 3 } else { 2 } + unit(14);
+        let footer = row * if hint.is_some() { 4 } else { 3 } + unit(14);
         let size = Rect::size(width, width + footer);
-        let area = place(p, screen, size, unit(17), u);
+        let area = place(p, screen, size, unit(17), u, selection);
         let view = Rect::new(area.x, area.y, area.w, (area.h - footer).max(0));
         let color = bg.shot.color(p.x, p.y);
         let radius = unit(8);
@@ -119,8 +126,10 @@ impl Editor {
             c.round(swatch, unit(3) as f32, color);
             c.round_border(swatch, unit(3) as f32, 0x60ffffff, 1.);
             c.text(&format!("#{:06X}", color & 0xffffff), value, Font::body(px).right(), WHITE);
+            c.label("RGB", line(2), px, SUBTLE);
+            c.text(&rgb(color), line(2), Font::body(px).right(), WHITE);
             if let Some(text) = &hint {
-                c.label(text, line(2), hint_px, 0xb2b5bc)
+                c.label(text, line(3), hint_px, 0xb2b5bc)
             }
         });
         c.round_border(area, radius as f32, 0x35000000, d);
@@ -132,19 +141,27 @@ mod tests {
     use super::*;
 
     #[test]
+    fn rgb_uses_the_same_channel_order_as_hex() {
+        assert_eq!(rgb(0xffcddfe3), "205, 223, 227");
+        assert_eq!(rgb(0xff0000ff), "0, 0, 255");
+    }
+
+    #[test]
     fn stays_on_the_pointed_display_and_avoids_tools() {
         let screen = Rect::new(1366, 200, 1920, 1080);
-        let size = Rect::size(260, 408);
+        let size = Rect::size(260, 448);
         let mut controls = Controls::new(null_mut());
         let p = screen.center();
-        let first = place(p, screen, size, 34, &controls);
+        let first = place(p, screen, size, 34, &controls, Rect::default());
         assert_eq!(first.top_left(), p.shift(34, 34));
+        let reverse = Rect::new(p.x, p.y, 550, 320);
+        assert!(place(p, screen, size, 34, &controls, reverse).intersect(reverse).empty());
         controls.hit(BLOCK, first);
-        assert!(place(p, screen, size, 34, &controls).intersect(first).empty());
+        assert!(place(p, screen, size, 34, &controls, Rect::default()).intersect(first).empty());
         for x in [screen.x, p.x, screen.right() - 1] {
             for y in [screen.y, p.y, screen.bottom() - 1] {
                 let point = Point::new(x, y);
-                let rect = place(point, screen, size, 34, &controls);
+                let rect = place(point, screen, size, 34, &controls, Rect::default());
                 assert!(screen.encloses(rect));
                 assert!(!rect.inflate(33).contains(point));
             }

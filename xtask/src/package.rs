@@ -10,6 +10,23 @@ use std::{
 };
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// 长期授权逐字节核对助手。即使源码不变，重新链接产生的时间戳和调试标识也会变化。
+/// 只在正式打包和审计时允许显式复用已核验的 2.0.3 助手，不改变运行时身份校验。
+pub(super) fn hotkey_image(signed: bool) -> Result<PathBuf> {
+    if signed {
+        if let Some(path) = env::var_os("MOYING_RELEASE_HOTKEY") {
+            let path = fs::canonicalize(path)?;
+            ensure!(
+                hash(&path)? == "49B675FCA6CE92EDFD6D62281E4F7872E6D149E377F61C3D915931043C544C3B",
+                "指定的热键助手不是已核验的发布版本。"
+            );
+            return Ok(path);
+        }
+    }
+    Ok(env::current_dir()?.join("target/release/moying-hotkey.exe"))
+}
+
 fn build(names: &[&str], pairs: &[(&str, &str)]) -> Result<()> {
     let mut cmd = Command::new(env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
     cmd.args(["build", "--release", "--locked", "--offline"]);
@@ -173,7 +190,7 @@ pub fn package(root: &Path, signed: bool, verify: bool) -> Result<()> {
     let payload = work.join("Moying");
     let service = work.join("service");
     fs::create_dir(&service)?;
-    let helper = release.join("moying-hotkey.exe");
+    let helper = hotkey_image(signed)?;
     let recorder = release.join("moying-recorder.exe");
     let deploy = release.join("moying-deploy.exe");
     build(&["moying-index-service", "moying-hotkey", "moying-recorder", "moying-deploy"], &[])?;

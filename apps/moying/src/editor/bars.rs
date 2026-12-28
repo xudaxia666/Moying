@@ -92,15 +92,51 @@ pub(super) fn size_id(id: u32) -> bool {
     matches!(id, RADIUS | SIZE | WIDTH | DIAMETER | WM_SIZE_SLIDE | DENSITY | ANGLE | TRANSPARENCY)
 }
 
+/// 优先保留原位。贴边选区可借用另一侧的空白；整屏没有空白时仍须让各条上的按钮可用。
+fn outside_selection(r: Rect, alternate_y: i32, area: Rect, selection: Rect, gap: i32, u: &Controls) -> Rect {
+    let left = area.x + gap;
+    let right = area.right() - gap - r.w;
+    let top = area.y + gap;
+    let bottom = area.bottom() - gap - r.h;
+    let bars = u.hits.iter().filter(|hit| hit.id == BLOCK);
+    let below = bars.clone().map(|hit| hit.r.bottom()).max().unwrap_or(selection.bottom());
+    [
+        r,
+        r.at(r.x, alternate_y),
+        r.at(r.x, below + gap),
+        r.at(area.center().x - r.w / 2, bottom),
+        r.at(left, top),
+        r.at(right, top),
+        r.at(left, bottom),
+        r.at(right, bottom),
+    ]
+    .into_iter()
+    .map(|candidate| candidate.fitted(area))
+    .min_by_key(|candidate| {
+        let padded = candidate.inflate(gap);
+        let blocked = bars.clone().any(|hit| !hit.r.intersect(padded).empty());
+        (blocked, !selection.intersect(padded).empty())
+    })
+    .unwrap()
+}
+
 impl Editor {
-    fn top_bar(&self, c: &Canvas, u: &mut Controls) -> Rect {
+    fn top_bar(&self, c: &Canvas, u: &mut Controls) {
         let width = 336;
         let s = self.dpi.min((self.screen.w - 12) as f32 / width as f32).max(0.5);
         let sz = Rect::size(width, 40).scaled(s);
-        let p = self
-            .mode_at
-            .unwrap_or(Point::new(self.screen.center().x - sz.w / 2, self.screen.y + (12. * s) as i32));
-        let r = sz.at(p.x, p.y).fitted(u.area);
+        let r = if let Some(p) = self.mode_at {
+            sz.at(p.x, p.y).fitted(u.area)
+        } else {
+            let inset = (12. * s) as i32;
+            let top = sz.at(self.screen.center().x - sz.w / 2, self.screen.y + inset);
+            if self.doc.is_some() {
+                let bottom = self.screen.bottom() - inset - sz.h;
+                outside_selection(top, bottom, self.screen, self.range, (8. * s) as i32, u)
+            } else {
+                top.fitted(self.screen)
+            }
+        };
         let b = Bar { r, s, px: (self.prefs.font - 1).clamp(12, 15) };
         b.bg(c, u);
         let grip = b.at(3, 3, 26, 34);
@@ -122,6 +158,13 @@ impl Editor {
         let lease = self.frozen.as_ref().and_then(|v| v.lease.as_ref());
         let available = lease.is_some_and(WindowLease::available);
         let hidden = lease.is_some_and(|v| v.hidden);
+        let hit = b.at(x, 4, 120, 32);
+        if available {
+            if u.hot(hit) {
+                c.round(hit, 5. * s, 0x44464a);
+            }
+            u.hit(HIDE, hit);
+        }
         let color = if available { FG } else { 0x8c8d91 };
         let toggle = b.at(x + 3, 13, 14, 14);
         c.round_border(toggle, 4. * s, color, s);
@@ -129,10 +172,6 @@ impl Editor {
             icon(c, toggle.inflate(b.px(4)), DONE, LIT)
         }
         b.text(c, x + 19, 101, "隐藏当前窗口", color);
-        if available {
-            u.hit(HIDE, b.at(x, 4, 120, 32))
-        }
-        r
     }
     fn hint(&self, c: &Canvas, r: Rect, s: &str, px: i32) {
         let bounds = r.fitted(self.screen);
@@ -142,10 +181,16 @@ impl Editor {
     pub(super) fn draw_editor(&mut self, c: &Canvas, u: &mut Controls) {
         c.clear(0x282c34);
         let a = u.area;
+        let mut drag = None;
         if let Some(bg) = &self.frozen {
             let shot = &bg.shot;
             c.image_rect(shot, shot.size(), shot.size(), true, 1.);
-            let r = if self.doc.is_some() { self.range } else { bg.preview(self.pointer, self.mode) };
+            drag = bg.drag_area(self.pointer, self.mode).map(|r| bg.local(r));
+            let r = if self.doc.is_some() {
+                self.range
+            } else {
+                drag.unwrap_or_else(|| bg.local(bg.hover.bounds))
+            };
             let shade = alpha(BLACK, 110);
             for part in [
                 Rect::new(0, 0, a.w, r.y),
@@ -160,8 +205,9 @@ impl Editor {
                     Projection { origin: self.range.top_left(), zoom: 1., viewport: self.range };
             } else {
                 c.border(r, 0x33a8ff, 2. * self.dpi);
-                let size = if bg.drag.is_some() {
-                    format!("{} × {} px", r.w, r.h)
+                let dragging = bg.drag.is_some();
+                let size = if dragging {
+                    drag.map(|a| format!("{} × {} px", a.w, a.h)).unwrap_or_default()
                 } else {
                     let layers = if let Some((i, n)) = bg.snap.level() {
                         format!("   ·   滚轮选层 {i}/{n}")
@@ -191,19 +237,21 @@ impl Editor {
                         fine
                     )
                 };
-                let font = ((self.prefs.font - 2) as f32 * self.dpi) as i32;
-                let w = c.measure(&size, Font::body(font), 5000).0 + 2 * font;
-                self.hint(
-                    c,
-                    Rect::new(
+                if !size.is_empty() {
+                    let font = ((self.prefs.font - 2) as f32 * self.dpi) as i32;
+                    let w = c.measure(&size, Font::body(font), 5000).0 + 2 * font;
+                    let mut hint = Rect::new(
                         self.screen.center().x - w / 2,
                         self.screen.y + (60. * self.dpi) as i32,
                         w,
                         (30. * self.dpi) as i32,
-                    ),
-                    &size,
-                    font,
-                );
+                    );
+                    if dragging {
+                        let gap = (8. * self.dpi) as i32;
+                        hint = outside_selection(hint, r.bottom() + gap, self.screen, r, gap, u);
+                    }
+                    self.hint(c, hint, &size, font);
+                }
             }
         }
         if let Some(v) = &mut self.long {
@@ -292,14 +340,18 @@ impl Editor {
                 self.edit_bars(c, u)
             }
         }
-        if self.long.is_none() && self.adjust.is_none() {
+        // 从画布按下开始就收起模式条及其热区，穿过原按钮位置时仍可框选、取色。
+        if self.long.is_none()
+            && self.adjust.is_none()
+            && !self.frozen.as_ref().is_some_and(|bg| bg.drag.is_some())
+        {
             self.top_bar(c, u);
         }
         if self.menu != 0 {
             self.draw_menu(c, u)
         }
         if self.frozen.is_some() && self.menu == 0 && self.inline.is_none() && u.at(self.pointer) == 0 {
-            self.draw_loupe(c, u);
+            self.draw_loupe(c, u, drag.unwrap_or(self.range));
         }
         if let Some((id, time)) = &self.tip {
             let r = u.rect(*id);
@@ -472,14 +524,8 @@ impl Editor {
             if !r_size.intersect(r).empty() {
                 r_size = r_size.at(r_size.x, r.y - gap - r_size.h).fitted(area)
             }
-            let top = Rect::new(
-                self.screen.center().x - (168. * d) as i32,
-                self.screen.y + (12. * d) as i32,
-                (336. * d) as i32,
-                (40. * d) as i32,
-            );
-            if !is_long && !r_size.intersect(top).empty() {
-                r_size = r_size.at(r_size.x, top.bottom() + gap).fitted(area)
+            if !is_long {
+                r_size = outside_selection(r_size, self.range.bottom() + gap, area, self.range, gap, u);
             }
             let b = Bar { r: r_size, s: d, px };
             c.round(r_size, 4. * d, HUD);

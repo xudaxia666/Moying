@@ -89,15 +89,31 @@ pub struct WindowLease {
     pub hidden: bool,
 }
 impl WindowLease {
+    fn on_screen(h: HWND) -> bool {
+        win::visible(h) && unsafe { IsIconic(h) == 0 }
+    }
     pub fn take(h: HWND) -> Self {
-        Self { hwnd: h, pid: owner(h), maximized: false, hidden: false }
+        Self::for_capture(h, null_mut())
+    }
+    pub fn for_capture(h: HWND, home: HWND) -> Self {
+        let pid = owner(h);
+        // 只允许本次截图仍可见的主窗（含设置页）。不能借用同进程的截图层、录屏条等窗口。
+        let allowed = pid != 0
+            && (pid != std::process::id() || h == home)
+            && Self::on_screen(h)
+            && !is_shell(h)
+            && unsafe { h != GetShellWindow() && h != GetDesktopWindow() };
+        Self { hwnd: h, pid: if allowed { pid } else { 0 }, maximized: false, hidden: false }
     }
     pub fn available(&self) -> bool {
-        self.pid != 0
-            && self.pid != std::process::id()
-            && owner(self.hwnd) == self.pid
-            && !is_shell(self.hwnd)
-            && unsafe { self.hwnd != GetShellWindow() && self.hwnd != GetDesktopWindow() }
+        self.pid != 0 && owner(self.hwnd) == self.pid
+    }
+    /// ShowWindowAsync 只表示请求已发出，重新采集前以窗口的实际状态校正勾选。
+    pub fn confirm(&mut self) -> bool {
+        let expected = self.hidden;
+        let valid = self.available();
+        self.hidden = valid && !Self::on_screen(self.hwnd);
+        valid && self.hidden == expected
     }
     pub fn set(&mut self, hide: bool) {
         if self.hidden == hide || !self.available() {
@@ -105,14 +121,16 @@ impl WindowLease {
         }
         unsafe {
             if hide {
-                if IsIconic(self.hwnd) != 0 {
+                if !Self::on_screen(self.hwnd) {
                     return;
                 }
                 self.maximized = IsZoomed(self.hwnd) != 0;
                 self.hidden = ShowWindowAsync(self.hwnd, SW_MINIMIZE) != 0;
             } else {
-                ShowWindowAsync(self.hwnd, if self.maximized { SW_SHOWMAXIMIZED } else { SW_SHOWNOACTIVATE });
-                self.hidden = false;
+                let how = if self.maximized { SW_SHOWMAXIMIZED } else { SW_SHOWNOACTIVATE };
+                if ShowWindowAsync(self.hwnd, how) != 0 {
+                    self.hidden = false;
+                }
             }
         }
     }

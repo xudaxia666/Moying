@@ -310,7 +310,9 @@ impl Editor {
             HIDE => {
                 if let Some(bg) = &mut self.frozen {
                     if let Some(lease) = &mut bg.lease {
-                        lease.set(!lease.hidden);
+                        let hide = !lease.hidden;
+                        lease.set(hide);
+                        ensure!(lease.hidden == hide, "无法隐藏或还原当前窗口，请检查窗口状态。");
                         bg.redraw = true;
                         w.hide();
                         win::timer(w.hwnd, 4, 235)
@@ -698,13 +700,7 @@ impl Editor {
                 && bg.shot.size().contains(self.pointer)
             {
                 let color = bg.shot.color(self.pointer.x, self.pointer.y);
-                let value = format!(
-                    "#{:06X}\r\nrgb({}, {}, {})",
-                    color & 0xffffff,
-                    color >> 16 & 255,
-                    color >> 8 & 255,
-                    color & 255
-                );
+                let value = format!("#{:06X}\r\nrgb({})", color & 0xffffff, loupe::rgb(color));
                 let h = w.hwnd;
                 app.submit_clip(
                     h,
@@ -745,7 +741,7 @@ impl Editor {
         }
         Ok(())
     }
-    fn recapture(&mut self, w: &mut Window) -> Result<()> {
+    fn recapture(&mut self, w: &mut Window, app: &App) -> Result<()> {
         win::cancel_timer(w.hwnd, 4);
         if let Some(bg) = &mut self.frozen {
             if !bg.redraw {
@@ -753,12 +749,13 @@ impl Editor {
             }
             bg.redraw = false;
             win::flush();
+            let changed = bg.lease.as_mut().is_some_and(WindowLease::confirm);
             let snapshot = Snapshot::read();
             if snapshot.desktop != bg.windows.desktop {
                 w.close();
                 bail!("显示器布局已改变，请重新截图。")
             }
-            let shot = capture::read_area(snapshot.desktop);
+            let shot = app.capture_pixels(snapshot.desktop);
             w.show();
             bg.shot = shot?;
             bg.windows = snapshot;
@@ -768,6 +765,7 @@ impl Editor {
                 d.reframe(Page::region(bg.shot.clone(), self.range)?, Point::default(), false)
             }
             w.repaint();
+            ensure!(changed, "当前窗口未响应隐藏或还原操作。");
         }
         Ok(())
     }
@@ -840,7 +838,7 @@ impl Editor {
                 _ => {}
             },
             WM_TIMER => match e.w {
-                4 => self.recapture(w)?,
+                4 => self.recapture(w, app)?,
                 8 => {
                     self.notice = None;
                     win::cancel_timer(w.hwnd, 8);

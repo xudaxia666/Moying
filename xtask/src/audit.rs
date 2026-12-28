@@ -140,7 +140,8 @@ fn compare(dir: &Path, stage: &Path, signed: bool) -> Result<String> {
     } else {
         ensure!(!names.contains("Moying.sig"), "开发版签名未隔离")
     }
-    let helper = fs::read("target/release/moying-hotkey.exe")?;
+    let helper_path = crate::package::hotkey_image(signed)?;
+    let helper = fs::read(&helper_path)?;
     let image = fs::read(&host)?;
     ensure!(
         helper.starts_with(b"MZ") && image.windows(helper.len()).any(|s| s == helper),
@@ -148,7 +149,7 @@ fn compare(dir: &Path, stage: &Path, signed: bool) -> Result<String> {
     );
     ensure!(moying_hotkey::authorize_image(&helper, &host).is_some(), "离线验证授权映像失败");
     verify_pe(&nsis.join(r"$PLUGINSDIR\Moying.Deploy.exe"), true)?;
-    verify_pe(Path::new("target/release/moying-hotkey.exe"), true)?;
+    verify_pe(&helper_path, true)?;
     unpack(&main.join("Moying.IndexSetup.exe"), &service)?;
     let svc = read_tree(&service.join("$_0_"))?;
     ensure!(

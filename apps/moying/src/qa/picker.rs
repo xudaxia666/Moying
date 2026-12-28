@@ -71,6 +71,74 @@ pub(super) fn cancel_windows(app: &mut App) -> Result<()> {
     Ok(())
 }
 
+/// 使用两种底色代替桌面像素，窗口和消息由独立桌面上的 Win32 实例提供。
+pub(crate) fn screen_pixels(root: HWND, desktop: Rect) -> Result<Pixels> {
+    let mut shot = Pixels::new(desktop.w, desktop.h)?;
+    let visible = win::visible(root) && unsafe { IsIconic(root) } == 0;
+    shot.solid(shot.size(), if visible { 0xffcddfe3 } else { 0xff34363a });
+    Ok(shot)
+}
+
+pub(super) fn hide_home(app: &mut App, out: &std::path::Path) -> Result<()> {
+    let root = app.root.hwnd;
+    let f = Factory::new()?;
+    let hide = app.prefs.hide_moying;
+    app.prefs.hide_moying = false;
+    app.open_home(Page::Settings);
+    pump(app)?;
+    ensure!(unsafe { GetActiveWindow() } == root, "设置页未激活");
+    let key = settings::Key::parse(&app.prefs.shot_key, false).context("缺少验收截图键")?;
+    app.dispatch_key(key, settings::Command::Capture(None))?;
+    let h = app.panels.find::<Editor>().context("快捷键未打开截图")?;
+    win::show(h, true);
+    pump(app)?;
+    ensure!(!capture::WindowLease::for_capture(h, root).available(), "错误允许隐藏截图层");
+    let desktop = win::desktop();
+    let screen = win::display(win::rect(root).center()).shift(-desktop.x, -desktop.y);
+    let range = Rect::new(screen.x + 10, screen.y + 8, screen.w - 20, 205);
+    send(app, h, WM_MOUSEMOVE, 0, range.top_left())?;
+    for (selected, hidden) in [(false, true), (false, false), (true, true), (true, false), (true, true)] {
+        if selected && app.panels.get::<Editor>(h).unwrap().doc.is_none() {
+            drag(app, h, range.top_left(), Point::new(range.right(), range.bottom()))?;
+            render::<Editor>(app, h, &f, None)?;
+            click::<Editor>(app, h, PEN)?;
+            drag(app, h, range.center().shift(-40, 0), range.center().shift(40, 0))?;
+        }
+        render::<Editor>(app, h, &f, None)?;
+        let hit = app.with::<Editor, _>(h, |_, w, _| w.controls.rect(HIDE)).unwrap();
+        ensure!(!hit.empty(), "未找到隐藏当前窗口");
+        // 分别点左侧复选框和右侧文字。
+        let point = if hidden { Point::new(hit.x + hit.w / 12, hit.center().y) } else { hit.center() };
+        drag(app, h, point, point)?;
+        until(app, "隐藏窗口后重新采集", |a| {
+            a.panels.get::<Editor>(h).is_none_or(|ed| !ed.frozen.as_ref().unwrap().redraw)
+        })?;
+        let ed = app.panels.get::<Editor>(h).context("选区意外关闭")?;
+        ensure!(ed.notice.is_none() && win::visible(h), "未恢复截图界面 {:?}", ed.notice);
+        let bg = ed.frozen.as_ref().unwrap();
+        ensure!((unsafe { IsIconic(root) } != 0) == hidden, "设置页最小化状态错误");
+        ensure!(bg.lease.as_ref().is_some_and(|v| v.hidden == hidden), "勾选状态错误");
+        let color = if hidden { 0xff34363a } else { 0xffcddfe3 };
+        ensure!(bg.shot.color(0, 0) == color, "冻结画面未随窗口更新");
+        if selected {
+            let image = ed.doc.as_ref().unwrap().render(&f, Default::default())?;
+            ensure!(ed.range == range && image.color(0, 0) == color, "隐藏后选区或导出像素错误");
+            ensure!(image.color(range.w / 2, range.h / 2) & 0xffffff == ed.style.ink, "换图后标注丢失");
+            if !hidden {
+                render::<Editor>(app, h, &f, Some(&out.join("hide-window.png")))?;
+            }
+        }
+    }
+    send(app, h, WM_KEYDOWN, VK_ESCAPE as _, Point::default())?;
+    pump(app)?;
+    ensure!(
+        win::visible(root) && unsafe { IsIconic(root) } == 0 && app.home.page == Page::Settings,
+        "取消截图后没有还原设置页"
+    );
+    app.prefs.hide_moying = hide;
+    Ok(())
+}
+
 pub(super) fn verify(app: &mut App, f: &Factory, out: &std::path::Path) -> Result<()> {
     let mut shot = pattern(1200, 740)?;
     let p = Point::new(300, 240);
@@ -206,6 +274,7 @@ fn settings_sample(app: &mut App, f: &Factory, out: &std::path::Path, screen: Re
     let mut shot = Pixels::new(screen.w, screen.h)?;
     shot.solid(screen, 0xff34363a);
     shot.blit(&page, size, origin);
+    top_selection(app, f, out, shot.clone(), d)?;
     let h = picker(app, shot, d)?;
     let p = origin.shift((130. * d) as i32, (39. * d) as i32);
     drag(app, h, origin, origin.shift(size.w, size.h))?;
@@ -219,4 +288,37 @@ fn settings_sample(app: &mut App, f: &Factory, out: &std::path::Path, screen: Re
     )?;
     send(app, h, WM_KEYDOWN, VK_ESCAPE as _, Point::default())?;
     Ok(())
+}
+
+fn top_selection(app: &mut App, f: &Factory, out: &std::path::Path, mut shot: Pixels, d: f32) -> Result<()> {
+    shot.solid(Rect::new(0, 0, shot.width(), (42. * d) as i32), 0xffcddfe3);
+    let h = picker(app, shot.clone(), d)?;
+    let range = Rect::new(shot.width() / 2 - 488, 10, 975, 205);
+    let (mut p, mut q) = (range.top_left(), Point::new(range.right(), range.bottom()));
+    if d == 1.25 {
+        std::mem::swap(&mut p, &mut q);
+    }
+    send(app, h, WM_MOUSEMOVE, 0, p)?;
+    render::<Editor>(app, h, f, None)?;
+    let button = |a: &mut App, id| a.with::<Editor, _>(h, |_, w, _| w.controls.rect(id)).unwrap();
+    let old = button(app, SHOT);
+    ensure!(range.encloses(old) && !old.empty(), "顶部模式条位置错误");
+    send(app, h, WM_LBUTTONDOWN, 1, p)?;
+    send(app, h, WM_MOUSEMOVE, 1, old.center())?;
+    render::<Editor>(app, h, f, None)?;
+    ensure!(app.with::<Editor, _>(h, |_, w, _| w.controls.at(old.center())) == Some(0), "原按钮热区挡住拖动");
+    send(app, h, WM_MOUSEMOVE, 1, q)?;
+    let during = render::<Editor>(app, h, f, Some(&out.join(format!("top-drag-{d}.png"))))?;
+    ensure!(button(app, MOVE_BAR).empty() && button(app, SHOT).empty(), "框选时仍有模式条热区");
+    let inner = range.inflate(-12);
+    ensure!(during.crop(inner)?.bytes() == shot.crop(inner)?.bytes(), "顶部框选仍被浮层遮住");
+    send(app, h, WM_LBUTTONUP, 0, q)?;
+    let after = render::<Editor>(app, h, f, Some(&out.join(format!("top-selected-{d}.png"))))?;
+    ensure!(after.crop(inner)?.bytes() == shot.crop(inner)?.bytes(), "松手后浮层跳回选区");
+    ensure!(app.panels.get::<Editor>(h).unwrap().range == range, "顶部选区偏移");
+    for id in [MOVE_BAR, SHOT, RECORD, RADIUS, DONE] {
+        let r = button(app, id);
+        ensure!(!r.empty() && r.intersect(range).empty(), "松手后控件 {id} 消失或遮住选区");
+    }
+    send(app, h, WM_KEYDOWN, VK_ESCAPE as _, Point::default())
 }

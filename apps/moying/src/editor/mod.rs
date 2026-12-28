@@ -120,22 +120,14 @@ pub struct Frozen {
     pub redraw: bool,
 }
 impl Frozen {
-    fn take(front: HWND, mode: Mode) -> Result<Self> {
+    fn take(app: &App, front: HWND, mode: Mode) -> Result<Self> {
+        let lease = WindowLease::for_capture(front, app.root.hwnd);
         let windows = Snapshot::read();
-        let shot = capture::read_area(windows.desktop)?;
+        let shot = app.capture_pixels(windows.desktop)?;
         let held = settings::keys::down(VK_SHIFT);
         let mut snap = Snap::default();
         let hover = snap.update(&windows, win::cursor(), held, 0, mode);
-        Ok(Self {
-            shot,
-            windows,
-            lease: Some(WindowLease::take(front)),
-            drag: None,
-            snap,
-            hover,
-            held,
-            redraw: false,
-        })
+        Ok(Self { shot, windows, lease: Some(lease), drag: None, snap, hover, held, redraw: false })
     }
     #[cfg(feature = "qa")]
     pub fn from_fixture(shot: Pixels) -> Self {
@@ -173,9 +165,6 @@ impl Frozen {
             r.h &= !1
         }
         (r.w.min(r.h) >= if mode == Mode::Screenshot { 3 } else { 16 }).then_some(r)
-    }
-    fn preview(&self, pt: Point, mode: Mode) -> Rect {
-        self.local(self.drag_area(pt, mode).unwrap_or(self.hover.bounds))
     }
 }
 
@@ -513,6 +502,14 @@ impl Panel for Editor {
     }
 }
 impl App {
+    fn capture_pixels(&self, desktop: Rect) -> Result<Pixels> {
+        #[cfg(feature = "qa")]
+        if self.delivery.dry_run {
+            return crate::qa::picker::screen_pixels(self.root.hwnd, desktop);
+        }
+        capture::read_area(desktop)
+    }
+
     pub fn select(&mut self, mode: Mode, archive: Option<Archive>) -> Result<()> {
         if mode != Mode::Recording && !self.prefs.screenshot {
             return Ok(());
@@ -533,11 +530,14 @@ impl App {
             return Ok(());
         }
         let front = win::foreground();
+        // 验收桌面不是系统输入桌面，前台只取验收线程自己的活动窗口。
+        #[cfg(feature = "qa")]
+        let front = if self.delivery.dry_run { unsafe { GetActiveWindow() } } else { front };
         let hide = mode != Mode::Screenshot || self.prefs.hide_moying;
         let restore_home = HomeRestore::remember(self.root.hwnd, front, hide);
         let restore_bar = if hide { self.hide_before_capture() } else { None };
         win::flush();
-        let (frozen, mut w) = match Frozen::take(front, mode).and_then(|f| {
+        let (frozen, mut w) = match Frozen::take(self, front, mode).and_then(|f| {
             let win = Window::popup("墨影 · 选择范围", f.windows.desktop, true)?;
             Ok((f, win))
         }) {

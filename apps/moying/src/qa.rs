@@ -1,5 +1,5 @@
 //! 仅测试构建启用。所有样本从模板生成，不触及正式启动项、用户剪贴板和快捷键。
-mod picker;
+pub(crate) mod picker;
 use crate::{app::App, home::Page};
 use anyhow::Result;
 use platform::{Pixels, Rect};
@@ -737,6 +737,8 @@ fn verify_windows(app: &mut App, out: &std::path::Path) -> Result<()> {
     activate(app, crate::home::BACK)?;
     picker::cancel_windows(app)?;
     report.push_str("红叉、Esc 取消后，分别核对托盘、最小化、后台、前台和不隐藏主窗口\n");
+    picker::hide_home(app, out)?;
+    report.push_str("设置页发起截图，框选前后切换隐藏当前窗口，核对重新采集的底图、选区和关闭后的还原\n");
     send(app, root, WM_CLOSE, 0, Point::default())?;
     ensure!(!win::visible(root) && !app.exiting, "关闭首页应只收起窗口");
     app.open_home(Page::Home);
