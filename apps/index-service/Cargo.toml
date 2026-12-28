@@ -1,0 +1,16 @@
+[package]
+name = "moying-index-service"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license-file.workspace = true
+
+[dependencies]
+platform.workspace = true
+search.workspace = true
+windows-sys.workspace = true
+anyhow.workspace = true
+winreg.workspace = true
+
+[build-dependencies]
+embed-resource.workspace = true

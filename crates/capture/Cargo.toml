@@ -1,0 +1,15 @@
+[package]
+name = "capture"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license-file.workspace = true
+
+[dependencies]
+platform.workspace = true
+ui.workspace = true
+document.workspace = true
+settings.workspace = true
+windows.workspace = true
+windows-sys.workspace = true
+anyhow.workspace = true

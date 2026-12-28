@@ -1,0 +1,16 @@
+[package]
+name = "ui"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license-file.workspace = true
+
+[features]
+qa = []
+
+[dependencies]
+platform.workspace = true
+windows.workspace = true
+windows-sys.workspace = true
+windows-numerics.workspace = true
+anyhow.workspace = true

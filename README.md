@@ -1,28 +1,30 @@
-# 墨影 · 截图、录屏与文件搜索
+# 墨影 2.0 · 截图、录屏与文件搜索
 
-<img src="NTLauncher/Resources/NTLauncher.png" width="80" alt="朱红斗笠与取景框图标" align="right" />
+<img src="assets/moying.png" width="80" alt="墨影图标" align="right" />
 
-墨影（Moying）是 Windows x64 独立桌面工具，支持截图、标注、滚动长截图、文字识别、翻译、录屏和本地文件搜索。构建与运行均无需安装 QQ 或携带 QQ 截图组件。录屏使用 ScreenRecorderLib 7.0.1 和 Windows Media Foundation 生成 H.264 MP4。[上游启动器](https://github.com/acomma/QQScreenShotLauncher/tree/1.0.3) · [录制交互参考](https://github.com/webadderallorg/Recordly/blob/main/README.zh-CN.md)
+墨影是 Windows x64 桌面工具。框选或点选窗口后可以标注、打码、取字、翻译、贴图和滚动长截，也能录制视频、浏览历史图片组和搜索本机文件。界面与服务均用 Rust 实现，窗口采用 Win32，绘制使用 Direct2D 和 DirectWrite。
 
-**[下载 1.8.2 安装版](https://github.com/xudaxia666/Moying/releases/download/v1.8.2/Moying-1.8.2-win-x64-Setup.exe)** · **[下载 1.8.2 免安装版](https://github.com/xudaxia666/Moying/releases/download/v1.8.2/Moying-1.8.2-win-x64-Portable.zip)** · [版本说明及 SHA-256](https://github.com/xudaxia666/Moying/releases/tag/v1.8.2) · [文件搜索验收](docs/native-search-delivery.md) · [截图与识别性能](docs/performance-2026-12-17.md) · [界面署名许可](LICENSE)
+[安装与回退](docs/upgrade.md) · [截图与打码](docs/screenshot-parity.md) · [OCR 和翻译](docs/language.md) · [构建与测试](#构建与测试) · [验收记录](docs/validation.md)
 
 <p>
-  <img src="docs/images/history-gallery.png" width="33%" alt="点击历史窗口左上角的工作记录切换图片组，截图时间全部常驻" />
-  <img src="docs/images/history-settings.png" width="64%" alt="预设名称为学习笔记，按 F4 直接保存到学习资料目录，历史键留空" />
+  <img src="docs/images/launcher-home.png" width="38%" alt="墨影首页的六个入口" />
+  <img src="docs/images/history-settings.png" width="60%" alt="截图与历史设置" />
 </p>
 
 ## 安装与使用
 
-支持 Windows 10 / 11 x64，两种版本均包含 .NET 10 桌面运行时。Windows N/KN 版还需安装媒体功能包才能录屏。
+支持 Windows 10 / 11 x64。录制使用 Windows 媒体组件，N/KN 版需要媒体功能包。窗口录制依赖系统图形捕获支持。目标窗口禁止捕获时不会改录它后面的桌面。
 
-- **安装版** 支持开始菜单入口和卸载。安装程序会检查 [Microsoft Visual C++ x64 运行库](https://aka.ms/vs/17/release/vc_redist.x64.exe)。升级前从托盘退出旧版，安装到原目录，原有配置和离线模型将保留。
-- **免安装版** 随附应用本地的 x64 VC++ 运行库。完整解压 ZIP 到当前用户可写的位置，运行 `Moying\Moying.exe`。更新前先退出，解压到空目录，按需迁移旧目录的 `config.ini`、`TranslationModels` 和自定义打码规则 `redaction-rules.json`，避免覆盖个人设置。索引仍存放在当前用户的本地应用数据目录。
+- **安装版**　运行 `Moying-2.0.0-win-x64-Setup.exe`。安装在当前用户目录，附带开始菜单入口和卸载程序。升级时，先保存编辑或录制内容并从托盘退出旧版，再选择旧目录。核实过的旧程序文件会备份到相邻的独立回退目录。
+- **免安装版**　将 `Moying-2.0.0-win-x64-Portable.zip` 解压到新的可写目录，保留 `native`、`licenses` 和配套文件，运行 `Moying\Moying.exe`。切换目录时，按需带上个人配置、打码规则和程序旁的离线翻译模型。
 
-安装包未使用 Windows Authenticode 签名。请核对发布页中对应的 `.sha256` 文件，例如在 PowerShell 运行 `Get-FileHash .\Moying-1.8.2-win-x64-Portable.zip -Algorithm SHA256`。
+- **并行预览**　如果旧版还在运行，可以用 `Moying.exe --preview` 试用。它使用程序旁的 `PreviewData` 目录，不接管启动项、长期授权或系统服务。预览中主动执行的复制、保存、分享或联网动作仍然有效。
+
+两个包都附带本地中英文识别资源与所需原生库。可用 `Get-FileHash` 核对对应的 `.sha256`。主程序旁的 `Moying.sig` 用于热键助手核验，安装包没有 Windows Authenticode 签名。
 
 双击 `Moying.exe` 或单击托盘图标打开墨影。同一 Windows 用户在同一登录会话中共享一个托盘实例。再次双击其他目录里的墨影会调出已运行的实例，重复以 `--tray` 启动会静默退出。通用设置中可以选择让托盘单击直接截图。
 
-在「通用设置」顶部选择「界面字号」，可即时预览小号（13 px）、标准（14 px，默认）、大号（16 px）或特大（18 px）。点「保存设置」后，首页、托盘菜单和录屏工具条会同步更新，新打开的截图、长图编辑和文字识别窗口也会沿用所选字号。点「取消」或返回首页会放弃未保存的调整。界面字号不影响导出图片里的文字、序号和水印。
+在「通用设置」顶部可以预览小号（13 px）、标准（14 px，默认）、大号（16 px）或特大（18 px）。点击「保存设置」后生效。小屏高缩放时可用滚轮、Page Up 和 Page Down 浏览设置。界面字号不改变导出图中文字、序号和水印的大小。
 
 在「通用设置」左下角点击「关于墨影」可[查看版本和作者](docs/images/launcher-about.png)。点击作者名或项目仓库地址会用默认浏览器打开对应的 GitHub 页面。点击返回箭头或按 Esc 即可回到设置，之前展开的分组和未保存的修改都会保留。
 
@@ -30,7 +32,7 @@
 
 墨影读取程序所在目录的 `config.ini`，默认安装在 `%LOCALAPPDATA%\Programs\Moying`。在「通用设置 → 启动与托盘」开启「开机时在托盘启动」并保存。Windows 启动项名为「墨影」，启动命令为 `"安装目录\Moying.exe" --tray`，实际路径取决于安装位置。
 
-从 `NTLauncher.exe` 升级时，先从托盘退出旧版，保留原目录的 `config.ini`、`config.ini.bak` 和 `TranslationModels`。在新目录打开墨影，勾选并保存自启动设置后，墨影会接替旧版托盘启动项。保存失败会回滚登记。项目 `bin` 目录里的开发副本不能开启自启动。已配置的录屏保存目录优先，新配置默认使用系统视频目录下的「墨影录屏」。
+安装版原位升级保留 `config.ini`、备份、图片组和规则。开发与并行预览副本不会修改自启动。录屏沿用已设置的保存目录，新装默认存到系统视频目录下的「墨影录屏」。
 
 首次安装时全局快捷键默认关闭。在「通用设置 → 快捷键」打开「启用全局快捷键」，点击键帽后可录入组合键，按 Backspace 或 Delete 清除。左侧切换分组会保留未保存的修改，点「保存设置」一起生效，点「取消」放弃修改。
 
@@ -66,6 +68,8 @@
 
 历史图片组同时读取截图目录和上述格式的一级子目录中的 PNG、JPEG、BMP 和 GIF 图片。同一天不同分类的截图合并显示。根目录和年、月目录优先按墨影文件名中的截图时间分组，其他图片使用文件修改时间。缩略图按可见范围载入，独立于文件搜索。
 
+[查看纵向图片组](docs/images/history-gallery.png) · [查看横向图片组](docs/images/history-wide.png)
+
 ### 缓存清理
 
 打开「通用设置 → 缓存清理」，可以查看本安装目录对应的索引占用。点击「清理缓存」并确认后立即关闭搜索和历史窗口，释放缩略图，停止索引写入，删除卷快照及其临时文件。截图、录屏、搜索范围、个人配置、日志和离线模型都会保留。启用文件搜索时，下次打开搜索或重启墨影会按原范围重新建库。
@@ -74,7 +78,7 @@
 
 在「通用设置 → 启动与托盘」可切换「启用文件搜索」。保存关闭后，墨影关闭搜索窗口、注销搜索快捷键、停止卷检测和目录监听，释放索引和查询内存。磁盘缓存、快捷键设置和搜索范围仍然保留。重新启用后，有搜索历史的用户会自动加载和校验索引。共享 NTFS 服务不随单个用户的开关启停。
 
-Windows x64 版使用 Rust 保存和查询索引，.NET 继续处理用户授权、界面和文件操作。「索引设置」显示每个磁盘的索引方式和实际引擎。原生库缺失或不兼容时使用原有 C# 兼容模式。旧版索引可直接读取，无需手动清除或重建。
+搜索引擎与窗口在同一进程中运行。加载已有快照时重新检查目录权限和卷信息，损坏或失效的卷会独立重建。可选的 NTFS 加速服务异常时回到普通目录扫描。
 
 点击首页或托盘菜单的「文件搜索」，可用「全部、文件夹、文档、PDF、图片、视频、音频、压缩包」标签即时筛选。也可以在「通用设置 → 快捷键」启用全局快捷键，为「文件搜索」录入组合键并保存。启用总开关时，其他已配置的全局键也会生效。升级时保留原配置，旧配置缺少搜索键时留空。
 
@@ -97,20 +101,20 @@ Windows x64 版使用 Rust 保存和查询索引，.NET 继续处理用户授权
 
 **可选的 NTFS 服务。** 完整安装包内含独立组件。在「索引设置 → 更新与加速」打开加速并保存后，按提示授权。普通用户可拒绝授权，继续使用目录扫描。快速模式读取 NTFS 文件记录和更改日志，按请求用户权限筛选目录，文件名和修改日期仍由当前用户进程读取。服务不可用时自动使用普通模式。
 
-加速失败时，窗口会提示受影响的磁盘和原因。墨影会在 30 秒后重试，连续失败时逐步延长到最多 15 分钟，恢复后自动清除提示。索引目录内的 `index.log` 记录失败阶段、错误类型、错误码和恢复时间，不记录文件名或搜索内容。
+加速失败时，窗口显示受影响的磁盘和原因。首次等待 30 秒重试，连续失败时逐步延长到最多 15 分钟。索引日志记录阶段、错误码和恢复信息，不记录文件名或搜索词。
 
 索引和范围设置位于 `%LOCALAPPDATA%\Moying\Search` 下，各安装目录分开保存。普通安装和升级不会自动安装系统服务。主程序卸载后保留本机个人设置和索引。停止使用后可退出墨影并移除对应的缓存。机器上的「墨影 NTFS 快速索引」由 Windows「已安装的应用」单独卸载，卸载会影响其他用户的加速功能。
 
-### 在管理员 PowerShell 等窗口截图
+### 在管理员窗口中使用截图快捷键
 
-如果切到以管理员身份运行的 PowerShell 等窗口后按 F1 等截图键没有反应，可以按需开启以下选项。请先启用截图和全局快捷键，并设置可用的截图键。
+如果在以管理员身份运行的应用中按截图键没有反应，可以按需开启以下选项。请先启用截图和全局快捷键，并设置可用的截图键。
 
-- **首次授权**　从 1.2.2 起，在「通用设置 → 快捷键」打开「自动启用管理员窗口截图快捷键」并保存，按 Windows 提示确认一次。新安装默认关闭。旧版已开启该选项的用户，在同一处点「立即授权」即可，不需要反复切换开关。
+- **首次授权**　在「通用设置 → 快捷键」打开「自动启用管理员窗口截图快捷键」并保存，按 Windows 提示确认。新装默认关闭。2.0 使用独立的助手身份，如果旧配置已勾选，请在同一处点「立即授权」。
 - **日常使用**　手动打开或开机在托盘启动时，墨影先注册普通截图键，再自动恢复助手。改键后沿用有效授权。退出墨影、停用截图或暂停快捷键时，助手随之退出。自动授权不会改变开机启动开关。
 - **仅本次使用**　右键单击托盘中的墨影，选择「管理员窗口截图快捷键」。勾选表示本次已开启，再次点击即可恢复普通截图键。没有长期授权时，临时开启会向 Windows 单独申请权限。已用管理员身份运行的主程序直接使用原有热键。
 - **暂停和撤销**　关闭自动启用并保存可暂停自动恢复，保留本机授权。点击「撤销授权」并确认会移除当前 Windows 用户共用的任务和受保护的助手副本，保留普通截图和原有配置。卸载最后一个副本前建议先撤销。
 
-计划任务 `Moying.HotKey.<用户 SID>` 使用当前用户的交互式会话，只按需运行受保护的 `%ProgramFiles%\Moying.HotKey.<用户 SID>\HotKey.exe`。没有独立的开机触发器，不保存密码。助手只接管一个截图键，检查用户、会话、管道对端和主程序身份。截图、录屏和翻译仍由主程序处理。此功能不适用于 Windows 安全桌面上的授权提示。
+计划任务 `Moying.HotKey.v2.<用户 SID>` 使用当前用户的交互式会话，只按需运行受保护的 `%ProgramFiles%\Moying.HotKey.v2.<用户 SID>\HotKey.exe`。没有独立的开机触发器，不保存密码。助手只接管一个截图键，检查用户、会话、管道对端和主程序身份。截图、录屏和翻译仍由主程序处理。此功能不适用于 Windows 安全桌面上的授权提示。
 
 取消授权、任务不可用、助手或发布密钥变更时，普通截图键继续可用，启动时不会弹出提权申请。需要时在「通用设置 → 快捷键」中主动授权或重试。若需切换管理员账户或系统策略禁止注册任务，可使用托盘中的临时功能。
 
@@ -159,7 +163,7 @@ Windows x64 版使用 Rust 保存和查询索引，.NET 继续处理用户授权
 
 - **笔刷**　单击打点，按住左键连续涂抹。滑杆可将直径调至 1–128 个原图像素，默认 24。滑杆获得焦点后可用左右方向键逐像素微调。画布上的圆圈预览笔刷范围。
 - **框选**　从任意角拖出矩形，松开后遮盖整块区域。每笔、每个框都可以用 Ctrl+Z 单独撤销。复制或保存成功后记住模式和笔刷直径，不改变普通画笔粗细。
-- **一键打码**　在马赛克属性条或小箭头菜单点击「一键打码」，用 Windows 本地 OCR 识别当前选区或拼接后的完整长图。识别成功直接在画布打码，Ctrl+Z 整批撤销。过程中可以取消，不会自动保存或复制图片。[查看合成示例](docs/images/mosaic-automatic.png)
+- **一键打码**　在马赛克属性条或小箭头菜单点击「一键打码」，用当前本地 OCR 引擎识别当前选区或拼接后的完整长图。识别成功直接在画布打码，Ctrl+Z 整批撤销。过程中可以取消，不会自动保存或复制图片。[查看合成示例](docs/images/mosaic-automatic.png)
 - **消除打码**　在马赛克属性条或下拉菜单点「消除打码」，把鼠标移到误遮的地方，看到蓝色高亮后单击。一次可消除一整笔涂抹、一个手动框或一处自动打码。重叠时优先消除最后画的一处，其他打码和标注保留。Ctrl+Z 可逐次恢复，再点一次「消除打码」回到之前的笔刷或框选。[查看操作示例](docs/screenshot-parity.md#消除手动和自动打码)
 - **打码规则**　点马赛克属性条末尾的调节图标，或从小箭头菜单打开「打码规则」。可勾选规则、添加完整遮盖的关键词、导入 TXT 或 JSON，检查后点「保存规则」，下一次一键打码生效。[导入说明](docs/screenshot-parity.md#一键打码与本地规则) · [JSON 示例](docs/redaction-rules.example.json)
 
@@ -176,17 +180,19 @@ Windows x64 版使用 Rust 保存和查询索引，.NET 继续处理用户授权
 
 每次拖动可单独撤销。点「重置」恢复自动字号、标准密度、−23° 方向和 68% 透明度，保留文字与颜色。复制或保存成功后会记住这四项设置，水印文字不会写入配置。
 
-- **长截图**：选区后可缓慢滚动页面，也可选「竖向／横向」后点蓝色「自动滚动」。每次保留部分相同内容，画面稳定且能对齐时拼接。滚动到页尾、目标被遮挡或页面无法可靠拼接时会给出提示。点击铅笔可编辑原分辨率长图，下载图标保存 PNG，绿勾复制整张长图。
-- **提取文字**　点击四角框中的 A，左侧预览截图，右侧校对 Windows OCR 提取的文字。双击预览可在整图与实际像素间切换，长图默认适宽滚动。点「只看结果」展开文字，点「显示选区」恢复双栏。原文可以编辑、复制和导出 TXT。
+- **长截图**　选区后可缓慢滚动页面，也可选「竖向／横向」后点蓝色「自动滚动」。每次保留部分相同内容，画面稳定且能对齐时拼接。滚动到页尾、目标被遮挡或页面无法可靠拼接时会给出提示。点击铅笔可编辑原分辨率长图，下载图标保存 PNG，绿勾复制整张长图。
+- **提取文字**　点击四角框中的 A，左侧预览截图，右侧校对 本机 OCR 提取的文字。双击预览可在整图与实际像素间切换，长图默认适宽滚动。点「只看结果」展开文字，点「显示选区」恢复双栏。原文可以编辑、复制和导出 TXT。
 - **截图翻译**　点击「中/A」，在同一窗口对照原文和译文。「只看译文」和「显示原文」切换阅读布局，保留手工校对的内容和当前翻译任务。可切回「提取文字」核对截图。修改原文后旧译文会清空，重新翻译后可单独复制或导出译文。
 
-遇到疑似断开的英文单词或容易混淆的字母，墨影会根据字号和本机已有的 OCR 语言包尝试复核一次。复核在本机完成，不下载语言包。校对时请特别留意编号和数字。
+「重新识别」右侧的小箭头可选择自动、Windows OCR 或随包的 Tesseract。自动模式优先系统引擎。在本机没有可用的系统识别语言、系统接口失败或没有词框时，尝试随包引擎。识别和英文复核都在本机完成。校对时请特别留意编号和数字。
+
+[查看提取文字](docs/images/capture-text.png) · [查看本地翻译](docs/images/capture-translation.png)
 
 ### 滚动采集和长图编辑
 
 从托盘启动后，首次点击铅笔会直接显示长图编辑器。编辑器最小化时，可从托盘菜单再次选择「长截图」回到原编辑窗口，继续处理已有标注。
 
-在一块显示器内选区，滚动方向至少 32 像素，另一边至少 16 像素。自动滚动依赖目标应用响应标准滚轮消息。遇到固定页头或悬浮按钮挡住正文时，可在开始拼接前缩小选区，只框住滚动内容。
+在一块显示器内选区，滚动方向至少 32 像素，另一边至少 16 像素。自动滚动依赖目标应用响应标准滚轮消息。遇到固定页头或悬浮按钮挡住正文时，可在开始拼接前缩小选区，只框住滚动内容。 每张图最多 512 段、3200 万像素，单边不超过 32760 像素。
 
 | 操作 | 使用方法 |
 | --- | --- |
@@ -199,6 +205,8 @@ Windows x64 版使用 Rust 保存和查询索引，.NET 继续处理用户授权
 | 继续截图 | 点「继续截图」返回原窗口。采集浮窗显示未标注的原始画面。已有编辑会保留，此时只能撤销或调整新追加的片段。点铅笔复查结果，新内容需重新检查打码。使用「截图并保存」时只归档最终成图。 |
 
 长图任意一边超过 4000 像素时，提取文字、翻译前识别和隐私预览会分块识别并合并接缝。请校对识别结果，尤其是编号、长串数字和跨栏文字。
+
+[查看长图编辑器](docs/images/long-editor.png) · [查看删段操作](docs/images/long-strip.png)
 
 ### 选择翻译引擎
 
@@ -216,9 +224,11 @@ Windows x64 版使用 Rust 保存和查询索引，.NET 继续处理用户授权
 
 点击「设置」可更改当前引擎的配置。自定义地址使用 HTTPS，本机回环地址也可用 HTTP。设置按引擎分开，使用当前 Windows 账户加密保存到 `%LOCALAPPDATA%\Moying\Translation`。切换引擎和保存设置都不会发送原文。点击「发送并翻译」才会把当前原文发给所选服务，不上传截图。服务可能计费，失败或超时不会自动重发或改用其他引擎。
 
-本地翻译可选简体中文、繁体中文、英语、日语、韩语、法语、德语、俄语、西班牙语、意大利语和葡萄牙语。两个非英语语种间通过英语中转。语言包按方向下载至 `%LOCALAPPDATA%\Moying\TranslationModels`，也可将已下载的模型文件放到程序旁的 `TranslationModels` 目录。旧版 `%LOCALAPPDATA%\NTLauncher` 下的模型和加密引擎配置仍可读取，新数据只写入墨影目录。在线引擎可用语种和额度取决于对应服务。截图识别准确度取决于 Windows OCR 语言包及原图质量。
+本地翻译可选简体中文、繁体中文、英语、日语、韩语、法语、德语、俄语、西班牙语、意大利语和葡萄牙语。两个非英语语种间通过英语中转。语言包按方向下载至 `%LOCALAPPDATA%\Moying\TranslationModels`，也可将已下载的模型文件放到程序旁的 `TranslationModels` 目录。 已有模型按清单校验，缺失时由你点击「下载并翻译」。在线语种和额度取决于所选服务。
 
-更多已适配项目、需 QQ 账号的功能和验证范围见[截图能力对照](docs/screenshot-parity.md)。
+### 录屏
+
+![录制前的工具条](docs/images/record-ready.png)
 
 浮动工具条显示录制范围、系统声音和麦克风开关。更多设置中可选 15、30 或 60 帧、鼠标光标和点击高亮。工具条左侧的点阵可以拖动。录制时可暂停、继续和停止。区域和整屏录制可以使用画笔、箭头、矩形、撤销和清空。
 
@@ -228,90 +238,45 @@ Windows x64 版使用 Rust 保存和查询索引，.NET 继续处理用户授权
 
 也可以在完成工具条点击「复制视频」，或在工具条有焦点时按 Ctrl+C。剪贴板暂时被占用时，已保存的 MP4 仍可手动复制。工具条还支持播放视频、打开保存目录，以及用本机 FFmpeg 导出 GIF。
 
+![录制完成后的工具条](docs/images/record-finished.png)
+
 如果 Windows 已占用某个组合键，或不同操作之间存在冲突，原有注册继续生效。工具条保存的录制偏好会在随后启动时读取。
 
-## 构建
+## 构建与测试
 
-在 Windows x64 上使用支持 .NET 8 的 .NET SDK、Rust stable x86_64-pc-windows-msvc 和 MSVC C++ 生成工具。构建会按 `SearchEngine/Cargo.lock` 和 `HotKeyHelper/Cargo.lock` 生成原生搜索库和独立截图快捷键助手。以下命令生成依赖 Windows 桌面运行时的开发版。建议将发布结果放入空目录，再按需复制原来的配置与离线语言包。
+准备 Windows x64、Rust stable MSVC 工具链、Visual Studio C++ Build Tools、Windows SDK、curl 和 Unicode NSIS 3。工作区共用 `Cargo.lock`。构建脚本只解出所需的原生组件，并核对 [组件摘要](assets/native-lock.txt)。
 
-~~~powershell
-dotnet build .\NTLauncher\NTLauncher.csproj -c Release -p:Platform=x64 -r win-x64 --no-self-contained
-dotnet publish .\NTLauncher\NTLauncher.csproj -c Release -p:Platform=x64 -r win-x64 --no-self-contained -o .\artifacts\Moying
-~~~
+| 可选环境变量 | 用途 |
+| --- | --- |
+| `MOYING_NATIVE_CACHE` | 可写的共享依赖缓存。未指定时从已有的 `NUGET_PACKAGES` 根目录推导。两个变量至少配置一项 |
+| `MOYING_VC_REDIST` | 指向 `Microsoft.VC143.CRT` 的 x64 目录。默认使用 vswhere 查找 14.44.35112 |
+| `MOYING_MAKENSIS` | 指向 makensis.exe。也会查看标准安装目录、现有的构建器缓存和 PATH |
 
-构建输出在 `NTLauncher\bin\x64\Release\net8.0-windows\win-x64`。请保留发布目录中的 `moying_search.dll`、`ScreenRecorderLib.dll`、`BergamotTranslatorSharp.dll`、`bergamot.dll` 和运行时清单。构建不会下载语言包。
+```text
+cargo fetch --locked --target x86_64-pc-windows-msvc
+cargo xtask native
+cargo build --locked --workspace
+target\debug\Moying.exe --preview
+```
 
-源码包中的 `config.ini` 是初始模板，构建和发布只在目标目录缺少配置时复制模板。升级前从托盘退出旧版，保留安装目录中的 `config.ini` 和 `TranslationModels`。旧版的组件路径和退出清理选项会被忽略。设置写入后 `config.ini.bak` 保留上一次内容。
+`cargo xtask verify` 会从源码编译独立的 Release 验收程序，使用隐藏窗口、合成图、独立索引和剪贴板替身。合成录像的 GIF 验收需要 PATH 中可用的 FFmpeg。增加 `--system-ocr` 可同时验证两个识别引擎和空闲回收，增加 `--window` 可测试捕获程序自己的动画窗口。传入 `--models <离线模型目录>` 可测试已下载的英中双向模型。
 
-应用图标使用[朱印取景框原图](NTLauncher/Resources/NTLauncher.png)。替换原图后运行 `pwsh -File .\scripts\Build-Icon.ps1`，用本机 FFmpeg 重新打包 16 至 256 像素的 Windows 图标，再构建程序。
+```text
+cargo fmt --all --check
+cargo clippy --locked --offline --workspace --all-targets --features qa -- -D warnings
+cargo test --locked --offline --workspace --features qa
+cargo xtask verify
+cargo xtask package --dev --verify
+cargo xtask audit --dev
+cargo xtask smoke artifacts/Moying-2.0.0-win-x64-dev-Portable.zip
+```
 
-在 Windows 上用 PowerShell 7.4 或更高版本运行配置回归检查。检查使用临时输出目录和独立的注册表测试项，不修改实际开机启动项。
+### 生成安装版和免安装版
 
-~~~powershell
-pwsh -File .\tests\Test-StartupSettings.ps1
-~~~
-
-### 构建安装版和免安装版
-
-使用 .NET 10 SDK、PowerShell 7.4 以上、Rust MSVC、Visual Studio 2022 C++ 生成工具及 Unicode NSIS 3。脚本默认从 PATH 或 NSIS 安装目录查找 `makensis.exe`，也可用 `-MakeNsis` 指定路径。脚本用 vswhere 查找 x64 VC143 可再发行目录，可用 `-VcRedistDirectory` 显式指定。一次发布在 `artifacts` 目录生成 Setup EXE、Portable ZIP 及各自的 SHA-256 文件。
-
-~~~powershell
-pwsh -File .\scripts\Build-Installer.ps1
-~~~
-
-首次打包时在上述命令后添加 `-InitializeHotKeyKey`，为当前 Windows 用户建立墨影专用的不可导出 CNG 签名密钥。后续发布请使用同一用户和密钥。`Moying.sig` 仅供独立助手验证主程序和内嵌的助手资源，不会安装系统证书。只更新主程序且助手与发布密钥不变时可复用授权。未签名开发版只认可授权时的主程序和程序集。
-
-~~~powershell
-pwsh -File .\tests\Test-ReleasePackages.ps1
-~~~
-
-在 Windows 桌面环境使用运行时不低于目标程序的 PowerShell 执行界面回归。下例使用 PowerShell 7.6 以上，测试会暂时进入截图和录屏选区，验证取消操作和贴图位置。测试不会保存或复制截图。只验证设置时可省略 `-CheckCapture`。
-
-~~~powershell
-pwsh -NoProfile -STA -File .\tests\Test-LauncherUI.ps1 -ProgramDirectory .\NTLauncher\bin\x64\Release\net10.0-windows\win-x64 -CheckCapture
-~~~
-
-截图存储与历史回归使用临时配置和样本图片，测试多组预设、自定义名称、历史窗口切组和重启恢复、截图自身、取色开关、同秒并发、热键分发、时间轴、排版切换、缩略图缓存及索引重建。仅向测试窗口投递按键消息，模拟剪贴板写入和回收站交接。加上 `--dpi96` 可检查 96 DPI 下的控件尺寸。
-
-~~~powershell
-dotnet build .\tests\Search\Moying.SearchTests.csproj -c Release -p:Platform=x64
-.\tests\Search\bin\x64\Release\net10.0-windows\Moying.SearchTests.exe --history
-.\tests\Search\bin\x64\Release\net10.0-windows\Moying.SearchTests.exe --archive-presets
-.\tests\Search\bin\x64\Release\net10.0-windows\Moying.SearchTests.exe --history-presets
-.\tests\Search\bin\x64\Release\net10.0-windows\Moying.SearchTests.exe --history-memory
-.\tests\Search\bin\x64\Release\net10.0-windows\Moying.SearchTests.exe --annotation
-.\tests\Search\bin\x64\Release\net10.0-windows\Moying.SearchTests.exe --window-snap
-.\tests\Search\bin\x64\Release\net10.0-windows\Moying.SearchTests.exe --capture-share
-.\tests\Search\bin\x64\Release\net10.0-windows\Moying.SearchTests.exe --capture-dialogs
-.\tests\Search\bin\x64\Release\net10.0-windows\Moying.SearchTests.exe --redaction
-.\tests\Search\bin\x64\Release\net10.0-windows\Moying.SearchTests.exe --redaction --windows-ocr
-.\tests\Search\bin\x64\Release\net10.0-windows\Moying.SearchTests.exe --long-capture
-.\tests\Search\bin\x64\Release\net10.0-windows\Moying.SearchTests.exe --long-capture --windows-ocr
-.\tests\Search\bin\x64\Release\net10.0-windows\Moying.SearchTests.exe --long-capture --live
-.\tests\Search\bin\x64\Release\net10.0-windows\Moying.SearchTests.exe --window-visibility
-~~~
-
-`--window-visibility` 分别在隐藏启动的新进程中打开长图编辑、首页、设置、贴图、分享提示、录屏工具条和标注、历史图片、文字识别、翻译及文件搜索。检查 Windows 原生窗口可见性和屏幕位置，并验证最小化后能恢复原长图。
-
-`--window-snap` 用临时窗口验证无标题弹窗、透明层、Shift 细选标题栏和嵌套子窗体、滚轮选层、松键保留、跨窗口重新识别、直接双击完成、单击、拖选、成图像素和模式切换，模拟空白桌面和多屏负坐标。加 `--dpi96` 可复测 DPI 虚拟化。测试不移动指针，使用模拟剪贴板和临时目录校验测试窗体的成图。
-
-`--capture-share` 用合成像素验证双击、绿勾、拖动及自动归档，检查本机客户端入口，使用独立测试窗口和模拟剪贴板核对 PNG 与拖放附件。不会向聊天客户端投递消息。
-
-`--capture-dialogs` 用合成图片检查打码规则、识别进度、隐私预览、调色盘和文件选择器的实际窗口层级，打开后自动取消。`--redaction` 检查实心绘制、局部遮盖、规则导入、手动与自动打码的逐处消除和撤销。加上 `--windows-ocr` 会用本机中英文 OCR 识别合成的深浅色表单、多字号及横纵长图，识别结果受语言包与字体版本影响。
-
-`--long-capture` 检查编辑、接缝、撤销和定位。加 `--windows-ocr` 单独验证长图分块识别。加 `--live` 在可交互的 Windows 桌面打开独立滚动测试页，走真实选区、标准滚轮、读屏、续截和归档流程。测试期间请勿遮挡测试页，复制内容由测试回调接收。
-
-截图快捷键回归使用两个普通权限进程临时注册 F20–F23，模拟无授权启动、主动授权、取消、静默恢复和已有管理员权限，检查热键交接、断线恢复、改键和退出。加上 `-CheckCapture` 会在测试窗口发送 F23 并取消选区。此测试不创建真实任务或弹出管理员授权提示，跨权限场景需另行实测。
-
-~~~powershell
-pwsh -NoProfile -STA -File .\tests\Test-ScreenshotHotKey.ps1 -ProgramDirectory .\NTLauncher\bin\x64\Release\net10.0-windows\win-x64 -CheckCapture
-~~~
-
-英文识别回归默认使用固定词框。加上 `-CheckWindowsOcr` 会用合成图片调用本机 Windows OCR，检查高缩放英文、中英混排和隐私遮盖位置。实际识别结果受系统字体和 OCR 语言包影响，中文样例需要简体中文 OCR。
-
-~~~powershell
-pwsh -NoProfile -STA -File .\tests\Test-LocalOcr.ps1 -ProgramDirectory .\NTLauncher\bin\x64\Release\net10.0-windows\win-x64 -CheckWindowsOcr
-~~~
+- 日常构建使用 `cargo xtask package --dev --verify`。安装与卸载验收在另编的临时版里完成，不登记真实的启动项、开始菜单或共享服务。开发版长期授权仅绑定当前构建。
+- 发布构建使用 `cargo xtask package --verify`。打包器向 Windows CNG 请求本机已有的不可导出发布密钥签名。找不到密钥时停止，不创建新密钥。正式包不含验收模式。
+- `cargo xtask audit` 依赖 7-Zip，只解包核对文件、组件摘要、PE 原生入口、热键身份和嵌套索引服务。`cargo xtask smoke <ZIP路径>` 会测试独立副本的静默启动、热键、内存和退出。
+- `cargo xtask preview` 只在本地的 `artifacts` 目录创建指向完整免安装副本的预览快捷方式。构建与打包均不会上传、发布或替换在用程序。
 
 ## 许可与署名
 

@@ -1,0 +1,13 @@
+[package]
+name = "library"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license-file.workspace = true
+
+[dependencies]
+platform.workspace = true
+settings.workspace = true
+chrono.workspace = true
+windows-sys.workspace = true
+anyhow.workspace = true

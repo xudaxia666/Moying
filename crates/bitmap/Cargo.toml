@@ -1,0 +1,10 @@
+[package]
+name = "bitmap"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license-file.workspace = true
+
+[dependencies]
+serde.workspace = true
+anyhow.workspace = true

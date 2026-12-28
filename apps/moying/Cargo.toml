@@ -1,0 +1,40 @@
+[package]
+name = "moying"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license-file.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[features]
+qa = ["ui/qa","windows-sys/Win32_System_StationsAndDesktops"]
+
+[[bin]]
+name = "Moying"
+path = "src/main.rs"
+
+[dependencies]
+moying-hotkey = { path = "../hotkey" }
+platform.workspace = true
+settings.workspace = true
+ui.workspace = true
+document.workspace = true
+capture.workspace = true
+library.workspace = true
+search.workspace = true
+recording.workspace = true
+text.workspace = true
+language.workspace = true
+windows-sys.workspace = true
+windows.workspace = true
+windows-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+winreg.workspace = true
+chrono.workspace = true
+sha2.workspace = true
+anyhow.workspace = true
+
+[build-dependencies]
+embed-resource.workspace = true
