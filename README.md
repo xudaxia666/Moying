@@ -1,10 +1,10 @@
-# 墨影 2.0.1 · 截图、录屏与文件搜索
+# 墨影 2.0.2 · 截图、录屏与文件搜索
 
 <img src="assets/moying.png" width="80" alt="墨影图标" align="right" />
 
 墨影是 Windows x64 桌面工具。框选或点选窗口后可以标注、打码、取字、翻译、贴图和滚动长截，也能录制视频、浏览历史图片组和搜索本机文件。界面与服务均用 Rust 实现，窗口采用 Win32，绘制使用 Direct2D 和 DirectWrite。
 
-[安装与回退](docs/upgrade.md) · [截图与打码](docs/screenshot-parity.md) · [OCR 和翻译](docs/language.md) · [构建与测试](#构建与测试) · [验收记录](docs/validation-2.0.1.md)
+[安装与回退](docs/upgrade.md) · [截图与打码](docs/screenshot-parity.md) · [OCR 和翻译](docs/language.md) · [构建与测试](#构建与测试) · [验收记录](docs/validation-2.0.2.md)
 
 <p>
   <img src="docs/images/launcher-home.png" width="38%" alt="墨影首页的六个入口" />
@@ -15,8 +15,8 @@
 
 支持 Windows 10 / 11 x64。录制使用 Windows 媒体组件，N/KN 版需要媒体功能包。窗口录制依赖系统图形捕获支持。目标窗口禁止捕获时不会改录它后面的桌面。
 
-- **安装版**　运行 `Moying-2.0.1-win-x64-Setup.exe`。安装在当前用户目录，附带开始菜单入口和卸载程序。升级时，先保存编辑或录制内容并从托盘退出旧版，再选择旧目录。核实过的旧程序文件会备份到相邻的独立回退目录。
-- **免安装版**　将 `Moying-2.0.1-win-x64-Portable.zip` 解压到新的可写目录，保留 `native`、`licenses` 和配套文件，运行 `Moying\Moying.exe`。切换目录时，按需带上个人配置、打码规则和程序旁的离线翻译模型。
+- **安装版**　运行 `Moying-2.0.2-win-x64-Setup.exe`。安装在当前用户目录，附带开始菜单入口和卸载程序。升级时，先保存编辑或录制内容并从托盘退出旧版，再选择旧目录。核实过的旧程序文件会备份到相邻的独立回退目录。
+- **免安装版**　将 `Moying-2.0.2-win-x64-Portable.zip` 解压到新的可写目录，保留 `native`、`licenses` 和配套文件，运行 `Moying\Moying.exe`。切换目录时，按需带上个人配置、打码规则和程序旁的离线翻译模型。
 
 - **并行预览**　如果旧版还在运行，可以用 `Moying.exe --preview` 试用。它使用程序旁的 `PreviewData` 目录，不接管启动项、长期授权或系统服务。预览中主动执行的复制、保存、分享或联网动作仍然有效。
 
@@ -167,7 +167,7 @@
 - **消除打码**　在马赛克属性条或下拉菜单点「消除打码」，把鼠标移到误遮的地方，看到蓝色高亮后单击。一次可消除一整笔涂抹、一个手动框或一处自动打码。重叠时优先消除最后画的一处，其他打码和标注保留。Ctrl+Z 可逐次恢复，再点一次「消除打码」回到之前的笔刷或框选。[查看操作示例](docs/screenshot-parity.md#消除手动和自动打码)
 - **打码规则**　点马赛克属性条末尾的调节图标，或从小箭头菜单打开「打码规则」。可勾选规则、添加完整遮盖的关键词、导入 TXT 或 JSON，检查后点「保存规则」，下一次一键打码生效。[导入说明](docs/screenshot-parity.md#一键打码与本地规则) · [JSON 示例](docs/redaction-rules.example.json)
 
-默认遮住大陆手机号和银行卡的后四位、18 位身份证的八位出生日期、邮箱 `@` 前的账号、带标签的 4–8 位数字验证码。「姓名」「联系人」「收件人」等字段中的 2–4 字中文姓名只保留首字。没有标签的人名可通过关键词补充。若需整段遮盖手机号、邮箱和身份证，可继续用左侧「截图选项 → 识别敏感文字并遮盖」预览并确认。
+默认遮住大陆手机号和银行卡的后四位、18 位身份证的八位出生日期、邮箱 `@` 前的账号、带标签的 4–8 位数字验证码。姓名只保留首字，支持「姓名」「联系人」「收件人」等字段，也会尝试识别单独出现或列在名单里的常见中文姓名，以及带「·」「•」的音译姓名。若需整段遮盖手机号、邮箱和身份证，可继续用左侧「截图选项 → 识别敏感文字并遮盖」预览并确认。
 
 打码使用与原图无关的不透明格纹，导出的截图只包含合成后的像素。OCR 可能误识、漏识，词内位置由字宽估算。分享前请检查打码边缘和未识别的字段，必要时手动整行框选并留出余量。切换到长截图会重新采集屏幕，请在长图拼接完成后进入编辑器打码。
 
@@ -270,7 +270,7 @@ cargo test --locked --offline --workspace --features qa
 cargo xtask verify
 cargo xtask package --dev --verify
 cargo xtask audit --dev
-cargo xtask smoke artifacts/Moying-2.0.1-win-x64-dev-Portable.zip
+cargo xtask smoke artifacts/Moying-2.0.2-win-x64-dev-Portable.zip
 ```
 
 ### 生成安装版和免安装版

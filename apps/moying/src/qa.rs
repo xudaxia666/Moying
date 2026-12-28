@@ -348,6 +348,16 @@ fn verify_capture(app: &mut App, f: &Factory, out: &std::path::Path) -> Result<(
     Ok(())
 }
 
+pub(crate) fn privacy_sample(f: &Factory) -> Result<Pixels> {
+    f.image(Rect::size(850, 285), |c| {
+        c.clear(0xffffff);
+        c.label("会议时间明天上午九点", Rect::new(25, 22, 780, 46), 32, 0x101010);
+        c.label("联系人：张三    手机号：13812345678", Rect::new(25, 80, 799, 46), 31, 0x101010);
+        c.label("support@example.com", Rect::new(25, 143, 700, 49), 30, 0x111111);
+        c.label("李大壮，张磊，王强，阿里布鲁•迪丽热巴", Rect::new(25, 205, 800, 46), 32, 0x101010);
+    })
+}
+
 fn verify_ocr(out: &std::path::Path) -> Result<()> {
     use text::{
         ocr::{self, recognize, Options},
@@ -356,12 +366,7 @@ fn verify_ocr(out: &std::path::Path) -> Result<()> {
     let cancel = worker::token();
     let f = Factory::new()?;
     let english = platform::pixels::decode(include_bytes!("../../../tests/fixtures/english-200.png"), 0)?;
-    let sample = f.image(Rect::size(850, 245), |c| {
-        c.clear(0xffffff);
-        c.label("会议时间明天上午九点", Rect::new(25, 22, 780, 46), 32, 0x101010);
-        c.label("联系人：张三    手机号：13812345678", Rect::new(25, 80, 799, 46), 31, 0x101010);
-        c.label("support@example.com", Rect::new(25, 143, 700, 49), 30, 0x111111);
-    })?;
+    let sample = privacy_sample(&f)?;
     let mut ok = true;
     let mut report = String::new();
     for portable in [false, true] {
@@ -386,6 +391,7 @@ fn verify_ocr(out: &std::path::Path) -> Result<()> {
                 let found =
                     text::rules::detect(&result, img.size(), Some(&text::rules::defaults()), &cancel)?;
                 report.push_str(&format!("candidates {found:?}\n"));
+                ok &= found.iter().filter(|m| m.name == "姓名").count() == 5;
                 ok &= found.iter().any(|m| {
                     m.name == "姓名"
                         && m.bounds.contains(Point::new(189, 107))

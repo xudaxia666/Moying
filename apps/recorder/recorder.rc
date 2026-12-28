@@ -1,8 +1,8 @@
 #pragma code_page(65001)
 1 24 "../moying/app.manifest"
 1 VERSIONINFO
-FILEVERSION 2,0,1,0
-PRODUCTVERSION 2,0,1,0
+FILEVERSION 2,0,2,0
+PRODUCTVERSION 2,0,2,0
 FILETYPE 1
 BEGIN
   BLOCK "StringFileInfo"
@@ -11,7 +11,7 @@ BEGIN
     BEGIN
       VALUE "CompanyName", "xudaxia666\0"
       VALUE "FileDescription", "墨影 · 屏幕录制\0"
-      VALUE "FileVersion", "2.0.1.0\0"
+      VALUE "FileVersion", "2.0.2.0\0"
       VALUE "ProductName", "墨影\0"
       VALUE "OriginalFilename", "Moying.Recorder.exe\0"
     END

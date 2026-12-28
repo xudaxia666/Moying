@@ -397,12 +397,7 @@ pub fn verify(app: &mut App, out: &std::path::Path, f: &Factory) -> Result<()> {
         qa::{click, drag, render, settle, until},
     };
     use std::fs;
-    let sample = f.image(Rect::size(850, 245), |c| {
-        c.clear(WHITE);
-        c.label("会议时间明天上午九点", Rect::new(25, 22, 780, 46), 32, 0x101010);
-        c.label("联系人：张三    手机号：13812345678", Rect::new(25, 80, 799, 46), 31, 0x101010);
-        c.label("support@example.com", Rect::new(25, 143, 700, 49), 30, 0x111111);
-    })?;
+    let sample = crate::qa::privacy_sample(f)?;
     let pos = Point::new(120, 180);
     let mut shot = platform::Pixels::new(1150, 700)?;
     shot.solid(shot.size(), 0xffedf0f3);
@@ -418,7 +413,7 @@ pub fn verify(app: &mut App, out: &std::path::Path, f: &Factory) -> Result<()> {
         click::<Editor>(a, h, id)?;
         draw(a)
     };
-    drag(app, h, pos, pos.shift(850, 245))?;
+    drag(app, h, pos, pos.shift(sample.width(), sample.height()))?;
     draw(app)?;
     tap(app, EFFECT_DOWN)?;
     tap(app, RULES)?;
@@ -446,17 +441,33 @@ pub fn verify(app: &mut App, out: &std::path::Path, f: &Factory) -> Result<()> {
     ensure!(redacted(app), "预览未写入遮盖");
     tap(app, UNDO)?;
     ensure!(!redacted(app), "未能撤销隐私遮盖");
-    tap(app, EFFECT_DOWN)?;
-    tap(app, AUTO_MASK)?;
-    until(app, "自动打码", |a| a.panels.get::<Editor>(h).is_some_and(|e| e.cancel_ocr.is_none()))?;
-    ensure!(redacted(app), "自动打码没有发现目标");
-    draw(app)?;
     let expected =
         |a: &App| a.panels.get::<Editor>(h).unwrap().doc.as_ref().unwrap().render(f, Frame::default());
-    let masked = expected(app)?;
-    for p in [Point::new(189, 107), Point::new(532, 104), Point::new(88, 166)] {
-        ensure!(masked.color(p.x, p.y) == mosaic_color(p.x, p.y), "漏遮 {p:?}")
-    }
+    let automatic = |app: &mut App, preference| -> Result<_> {
+        app.ocr_preference = preference;
+        tap(app, EFFECT_DOWN)?;
+        tap(app, AUTO_MASK)?;
+        until(app, "自动打码", |a| a.panels.get::<Editor>(h).is_some_and(|e| e.cancel_ocr.is_none()))?;
+        ensure!(redacted(app), "自动打码没有发现目标");
+        draw(app)?;
+        let masked = expected(app)?;
+        for p in [Point::new(189, 107), Point::new(532, 104), Point::new(88, 166)] {
+            ensure!(masked.color(p.x, p.y) == mosaic_color(p.x, p.y), "漏遮 {p:?}")
+        }
+        // 验证首字仍可见，遮盖连续覆盖第二个字至末字，包含姓名中间的间隔号。
+        for (first, rest) in [(41, 58..120), (169, 186..216), (265, 282..312), (361, 378..615)] {
+            ensure!(masked.color(first, 228) == sample.color(first, 228), "误遮姓名首字 {first}");
+            for x in rest {
+                ensure!(masked.color(x, 228) == mosaic_color(x, 228), "漏遮姓名 {preference:?} {x}");
+            }
+        }
+        Ok(masked)
+    };
+    let bundled = automatic(app, ocr::Preference::Bundled)?;
+    fs::write(out.join("bundled.png"), document::output::encode(&bundled)?)?;
+    tap(app, UNDO)?;
+    ensure!(expected(app)?.bytes() == sample.bytes(), "自动打码未整批撤销");
+    let masked = automatic(app, ocr::Preference::Auto)?;
     tap(app, EFFECT_DOWN)?;
     tap(app, ERASER)?;
     let p = pos.shift(532, 104);

@@ -1,4 +1,6 @@
 //! 所有匹配在本机完成。OCR 结果和正则输入不进入日志，按 UTF-8 字节位置回映原图。
+mod names;
+
 use crate::{
     cancel::{check, Cancel},
     ocr::{Line, Recognition, Word},
@@ -18,7 +20,7 @@ const BUILTINS: [(&str, &str, &str); 6] = [
     ("银行卡", "遮住最后 4 位", r"[1-9](?:[-一]?[0-9]){8,14}[-一]?(?<mask>[0-9](?:[-一]?[0-9]){3})"),
     (
         "姓名",
-        "姓名、联系人等字段保留首字",
+        "识别姓名字段和独立人名，仅保留首字",
         r"(?:真实|用户|客户|紧急)?(?:姓名|联系[.·]?人|收件人|收货人|寄件人|持卡人|开户人|户名|申请人|经办人|客户名|患者)[:=]?",
     ),
     (
@@ -222,6 +224,12 @@ fn advance(c: char) -> i32 {
 struct Run {
     text: String,
     positions: Vec<Rect>,
+    spaces: Vec<usize>,
+}
+impl Run {
+    fn bounds(&self, span: std::ops::Range<usize>) -> Rect {
+        self.positions[span].iter().copied().fold(Rect::default(), Rect::union)
+    }
 }
 fn runs(line: &Line, partial: bool) -> Vec<Run> {
     let mut result = vec![];
@@ -250,6 +258,9 @@ fn runs(line: &Line, partial: bool) -> Vec<Run> {
                 r = Rect::edges(left, b.y, right, b.bottom());
             }
             if ch.is_whitespace() {
+                if partial {
+                    run.spaces.push(run.text.len());
+                }
                 continue;
             }
             if partial && matches!(ch, '–' | '—' | '−' | '‐') {
@@ -307,36 +318,6 @@ fn is_bank(prefix: &str, value: &str) -> bool {
         .sum();
     sum.is_multiple_of(10)
 }
-fn han(c: char) -> bool {
-    ('\u{3400}'..='\u{9fff}').contains(&c)
-}
-fn person(text: &str, m: regex::Match<'_>) -> Option<std::ops::Range<usize>> {
-    if !m.as_str().ends_with([':', '=']) && text[..m.start()].ends_with(han) {
-        return None;
-    }
-    let s = &text[m.end()..];
-    let mut end = 0;
-    for (i, ch) in s.chars().take(5).enumerate() {
-        if !han(ch) {
-            break;
-        }
-        if i >= 2
-            && ["手机", "电话", "地址", "联系", "性别", "身份", "邮箱", "年龄"]
-                .iter()
-                .any(|p| s[end..].starts_with(p))
-        {
-            break;
-        }
-        end += ch.len_utf8();
-    }
-    let n = s[..end].chars().count();
-    if !(2..=4).contains(&n) {
-        return None;
-    }
-    let start = m.end() + s.chars().next()?.len_utf8();
-    Some(start..m.end() + end)
-}
-
 struct Matcher {
     name: String,
     re: Regex,
@@ -353,6 +334,18 @@ impl Matcher {
         hits: &mut Vec<Candidate>,
         seen: &mut HashSet<Rect>,
     ) {
+        let mut add = |b: Rect| {
+            let dy = 3.max((b.h * 12 + 99) / 100);
+            let dx = if partial { 1.max((b.h * 8 + 99) / 100) } else { dy };
+            let rect = Rect::new(b.x - dx, b.y - dy, b.w + dx * 2, b.h + dy * 2).intersect(size);
+            if !rect.empty() && seen.insert(rect) {
+                hits.push(Candidate { name: self.name.clone(), bounds: rect })
+            }
+        };
+        if self.name == "姓名" {
+            names::find(run, &self.re, add);
+            return;
+        }
         for g in self.re.captures_iter(value) {
             let found = g.get(0).unwrap();
             let prefix = &value[..found.start()];
@@ -381,22 +374,9 @@ impl Matcher {
                     _ => {}
                 }
             }
-            let selected = if self.name == "姓名" {
-                person(value, found)
-            } else if self.has_mask {
-                g.name("mask").map(|s| s.range())
-            } else {
-                Some(found.range())
-            };
-            let Some(span) = selected.filter(|r| !r.is_empty() && r.end <= run.positions.len()) else {
-                continue;
-            };
-            let b = run.positions[span].iter().copied().fold(Rect::default(), Rect::union);
-            let dy = 3.max((b.h * 12 + 99) / 100);
-            let dx = if partial { 1.max((b.h * 8 + 99) / 100) } else { dy };
-            let rect = Rect::new(b.x - dx, b.y - dy, b.w + dx * 2, b.h + dy * 2).intersect(size);
-            if !rect.empty() && seen.insert(rect) {
-                hits.push(Candidate { name: self.name.clone(), bounds: rect })
+            let selected = if self.has_mask { g.name("mask") } else { Some(found) };
+            if let Some(m) = selected.filter(|m| !m.is_empty() && m.end() <= run.positions.len()) {
+                add(run.bounds(m.range()));
             }
         }
     }
@@ -502,8 +482,8 @@ pub fn detect(
 mod tests {
     use super::*;
     use crate::cancel::token;
-    fn matches(s: &str) -> Vec<Candidate> {
-        let data = Recognition {
+    fn recognized(s: &str) -> Recognition {
+        Recognition {
             lines: vec![Line {
                 text: s.to_string(),
                 words: vec![Word {
@@ -512,8 +492,10 @@ mod tests {
                 }],
             }],
             ..Default::default()
-        };
-        detect(&data, Rect::size(1500, 85), Some(&defaults()), &token()).unwrap()
+        }
+    }
+    fn matches(s: &str) -> Vec<Candidate> {
+        detect(&recognized(s), Rect::size(1500, 85), Some(&defaults()), &token()).unwrap()
     }
     #[test]
     fn positive_and_negative_samples() {
@@ -529,6 +511,12 @@ mod tests {
             ("姓名张三", "姓名", 30, 40),
             ("联系人李晓明", "姓名", 40, 60),
             ("收件人欧阳小明", "姓名", 40, 70),
+            ("李大壮", "姓名", 10, 30),
+            ("张磊", "姓名", 10, 20),
+            ("王强", "姓名", 10, 20),
+            ("欧阳明", "姓名", 10, 30),
+            ("阿里布鲁•迪丽热巴", "姓名", 10, 90),
+            ("姓名阿里布鲁·迪丽热巴", "姓名", 30, 110),
         ] {
             let found = matches(s);
             assert_eq!(found.len(), 1, "{s}");
@@ -544,6 +532,22 @@ mod tests {
             "11010520250231002X",
             "12812345678",
             "请核实姓名和详细地址",
+            "张贴",
+            "王者",
+            "李子",
+            "周末",
+            "联系人",
+            "手机号码",
+            "周一",
+            "高亮",
+            "单元",
+            "王者荣耀",
+            "张贴公告",
+            "明天上午开会",
+            "设置·隐私",
+            "订单.详情",
+            "用户信息·个人设置",
+            "哈哈哈哈哈哈",
             "138****1234",
             "姓名:张",
             "版本1.3.0",
@@ -554,6 +558,59 @@ mod tests {
         assert_eq!(matches("邮箱：a+b@163.com，b.test@x.org").len(), 2);
         assert_eq!(matches("support@example℃om").len(), 1);
         assert_eq!(matches("短信验证码为61S9").len(), 1)
+    }
+    #[test]
+    fn names_respect_boundaries_and_rule_selection() {
+        let s = "李大壮，张磊，王强，阿里布鲁•迪丽热巴";
+        let mut data = recognized(s);
+        data.lines[0].words = s
+            .chars()
+            .enumerate()
+            .map(|(i, ch)| Word { text: ch.to_string(), bounds: Rect::new(i as i32 * 10, 5, 10, 21) })
+            .collect();
+        let hits = detect(&data, Rect::size(1500, 85), Some(&defaults()), &token()).unwrap();
+        assert_eq!(hits.len(), 4);
+        for (hit, (start, end)) in hits.iter().zip([(10, 30), (50, 60), (80, 90), (110, 190)]) {
+            assert_eq!(hit.name, "姓名");
+            assert_eq!(hit.bounds, Rect::edges(start - 2, 2, end + 2, 29));
+        }
+        assert_eq!(matches("张磊、王强；李大壮").len(), 3);
+        assert_eq!(matches("姓名：李大壮，联系人：王强").len(), 2);
+        assert_eq!(matches("姓名：阿里布鲁·迪丽热巴电话13812345678").len(), 2);
+        let mut rules = defaults();
+        rules.iter_mut().find(|r| r.name == "姓名").unwrap().enabled = false;
+        for selected in [None, Some(rules.as_slice())] {
+            assert!(detect(&data, Rect::size(1500, 85), selected, &token()).unwrap().is_empty());
+        }
+    }
+    #[test]
+    fn names_survive_ocr_spacing_and_separator_errors() {
+        for sep in ["·", "•", "・", "．", "*", "'", ""] {
+            let text = format!("阿里布鲁 {sep} 迪丽热巴");
+            let hits = matches(&text);
+            assert_eq!(hits.len(), 1, "{text}");
+            assert!(hits[0].bounds.x < 15 && hits[0].bounds.right() >= text.chars().count() as i32 * 10);
+        }
+        assert_eq!(matches("买买提·艾力").len(), 1);
+        for text in ["阿 里 布 鲁 • 迪 丽 热 巴", "姓 名：欧 阳 小 明"] {
+            let hits = matches(text);
+            assert_eq!(hits.len(), 1, "{text}");
+            assert!(hits[0].bounds.right() >= text.chars().count() as i32 * 10);
+        }
+        assert_eq!(matches("张 磊，王 强").len(), 2);
+        assert_eq!(matches("李大壮 张磊 王强").len(), 3);
+        assert_eq!(matches("李大壮，张舌，王强").len(), 3);
+        assert_eq!(matches("联系人：郗钰筠").len(), 1);
+        let mut data = recognized("张磊王强");
+        data.lines[0].words = vec![
+            Word { text: "张磊".into(), bounds: Rect::new(10, 5, 40, 20) },
+            Word { text: "王".into(), bounds: Rect::new(64, 5, 20, 20) },
+            Word { text: "强".into(), bounds: Rect::new(84, 5, 20, 20) },
+        ];
+        let hits = detect(&data, Rect::size(140, 85), Some(&defaults()), &token()).unwrap();
+        assert_eq!(hits.len(), 2);
+        assert_eq!(hits[0].bounds, Rect::edges(28, 2, 52, 28));
+        assert_eq!(hits[1].bounds, Rect::edges(82, 2, 106, 28));
     }
     #[test]
     fn custom_nonbacktracking_and_import() {
