@@ -21,7 +21,11 @@
 
 临时目录安装、卸载和个人文件保留通过。安装版与免安装版的 22 个共用文件逐项一致，已核验热键发布签名、原生组件和嵌套索引服务。免安装版通过托盘启动、快捷键注册、退出及普通路径、中文空格路径、长路径下的两种本地 OCR 检查。
 
-热键助手源码与 2.0.3 一致。本次正式打包和审计通过 `MOYING_RELEASE_HOTKEY` 复用 [2.0.3 免安装版](https://github.com/xudaxia666/Moying/releases/download/v2.0.3/Moying-2.0.3-win-x64-Portable.zip) 内置的原始助手。复核时先按 [2.0.3 验收记录](validation-2.0.3.md) 校验 ZIP 和主程序，再从主程序偏移 5,657,344 字节处读取 254,976 字节作为助手文件。打包器校验该文件的固定摘要，运行时授权校验保持不变。
+本次正式打包和审计通过 `MOYING_RELEASE_HOTKEY` 复用了 2.0.3 的热键助手，运行时授权校验保持不变。可直接从 [2.0.4 免安装版](https://github.com/xudaxia666/Moying/releases/download/v2.0.4/Moying-2.0.4-win-x64-Portable.zip) 复核同一份助手。
+
+1. 按下表核对 ZIP 和解压后的 `Moying/Moying.exe` 的 SHA-256。
+2. 从 `Moying.exe` 起始位置跳过 5,664,624 字节，再读取 254,976 字节，另存为助手文件。该偏移量仅适用于表中的 2.0.4 主程序。
+3. 核对助手文件的 SHA-256。正式打包和审计时，将 `MOYING_RELEASE_HOTKEY` 指向这个文件。
 
 | 文件 | SHA-256 |
 | --- | --- |

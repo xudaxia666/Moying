@@ -37,4 +37,4 @@
 
 在 Windows「已安装的应用」里卸载主程序，或退出后移除免安装副本。主程序卸载仅清理本安装的程序文件和匹配的开机命令，保留个人设置、图片、录像、模型与共享服务。若还需要清理索引，可在卸载前通过「通用设置 → 缓存清理」处理本安装对应的快照。
 
-[原版说明与历史验收记录](https://github.com/xudaxia666/Moying/tree/v1.8.2/docs)仍保留在原版本标签中。
+如需查阅 1.x 的旧版行为，可查看 1.8.2 发布时的[使用说明](https://github.com/xudaxia666/Moying/blob/f871a25270c089756ce27ccc1a5990a792b31d6a/README.md)和[历史验收记录](https://github.com/xudaxia666/Moying/tree/f871a25270c089756ce27ccc1a5990a792b31d6a/docs)。

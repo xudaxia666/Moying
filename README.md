@@ -4,7 +4,7 @@
 
 墨影是 Windows x64 桌面工具。框选或点选窗口后可以标注、打码、取字、翻译、贴图和滚动长截，也能录制视频、浏览历史图片组和搜索本机文件。界面与服务均用 Rust 实现，窗口采用 Win32，绘制使用 Direct2D 和 DirectWrite。
 
-[安装与回退](docs/upgrade.md) · [截图与打码](docs/screenshot-parity.md) · [OCR 和翻译](docs/language.md) · [构建与测试](#构建与测试) · [验收记录](docs/validation-2.0.4.md)
+[下载最新版](https://github.com/xudaxia666/Moying/releases/latest) · [安装与回退](docs/upgrade.md) · [截图与打码](docs/screenshot-parity.md) · [OCR 和翻译](docs/language.md) · [构建与测试](#构建与测试) · [验收记录](docs/validation-2.0.4.md)
 
 <p>
   <img src="docs/images/launcher-home.png" width="38%" alt="墨影首页的六个入口" />
@@ -254,7 +254,7 @@
 | `MOYING_NATIVE_CACHE` | 可写的共享依赖缓存。未指定时从已有的 `NUGET_PACKAGES` 根目录推导。两个变量至少配置一项 |
 | `MOYING_VC_REDIST` | 指向 `Microsoft.VC143.CRT` 的 x64 目录。默认使用 vswhere 查找 14.44.35112 |
 | `MOYING_MAKENSIS` | 指向 makensis.exe。也会查看标准安装目录、现有的构建器缓存和 PATH |
-| `MOYING_RELEASE_HOTKEY` | 正式打包和审计使用同一份已核验的助手文件。2.0.4 复用 2.0.3 发布的内置助手，避免仅因重新链接而需要再次授权。未设置时使用本次编译的助手，开发版始终使用本次编译结果 |
+| `MOYING_RELEASE_HOTKEY` | 正式打包和审计使用同一份已核验的助手文件。可按[验收记录](docs/validation-2.0.4.md#正式发行物)从 2.0.4 免安装版提取，避免仅因重新链接而需要再次授权。未设置时使用本次编译的助手，开发版始终使用本次编译结果 |
 
 ```text
 cargo fetch --locked --target x86_64-pc-windows-msvc
