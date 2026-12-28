@@ -77,6 +77,7 @@ pub fn run(root: &Path, flags: &[String]) -> Result<()> {
         "annotation",
         "pin",
         "history",
+        "history-scroll",
         "privacy",
         "ocr",
         "online",

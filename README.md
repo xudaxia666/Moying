@@ -1,10 +1,10 @@
-# 墨影 2.0 · 截图、录屏与文件搜索
+# 墨影 2.0.1 · 截图、录屏与文件搜索
 
 <img src="assets/moying.png" width="80" alt="墨影图标" align="right" />
 
 墨影是 Windows x64 桌面工具。框选或点选窗口后可以标注、打码、取字、翻译、贴图和滚动长截，也能录制视频、浏览历史图片组和搜索本机文件。界面与服务均用 Rust 实现，窗口采用 Win32，绘制使用 Direct2D 和 DirectWrite。
 
-[安装与回退](docs/upgrade.md) · [截图与打码](docs/screenshot-parity.md) · [OCR 和翻译](docs/language.md) · [构建与测试](#构建与测试) · [验收记录](docs/validation.md)
+[安装与回退](docs/upgrade.md) · [截图与打码](docs/screenshot-parity.md) · [OCR 和翻译](docs/language.md) · [构建与测试](#构建与测试) · [验收记录](docs/validation-2.0.1.md)
 
 <p>
   <img src="docs/images/launcher-home.png" width="38%" alt="墨影首页的六个入口" />
@@ -15,8 +15,8 @@
 
 支持 Windows 10 / 11 x64。录制使用 Windows 媒体组件，N/KN 版需要媒体功能包。窗口录制依赖系统图形捕获支持。目标窗口禁止捕获时不会改录它后面的桌面。
 
-- **安装版**　运行 `Moying-2.0.0-win-x64-Setup.exe`。安装在当前用户目录，附带开始菜单入口和卸载程序。升级时，先保存编辑或录制内容并从托盘退出旧版，再选择旧目录。核实过的旧程序文件会备份到相邻的独立回退目录。
-- **免安装版**　将 `Moying-2.0.0-win-x64-Portable.zip` 解压到新的可写目录，保留 `native`、`licenses` 和配套文件，运行 `Moying\Moying.exe`。切换目录时，按需带上个人配置、打码规则和程序旁的离线翻译模型。
+- **安装版**　运行 `Moying-2.0.1-win-x64-Setup.exe`。安装在当前用户目录，附带开始菜单入口和卸载程序。升级时，先保存编辑或录制内容并从托盘退出旧版，再选择旧目录。核实过的旧程序文件会备份到相邻的独立回退目录。
+- **免安装版**　将 `Moying-2.0.1-win-x64-Portable.zip` 解压到新的可写目录，保留 `native`、`licenses` 和配套文件，运行 `Moying\Moying.exe`。切换目录时，按需带上个人配置、打码规则和程序旁的离线翻译模型。
 
 - **并行预览**　如果旧版还在运行，可以用 `Moying.exe --preview` 试用。它使用程序旁的 `PreviewData` 目录，不接管启动项、长期授权或系统服务。预览中主动执行的复制、保存、分享或联网动作仍然有效。
 
@@ -261,6 +261,8 @@ target\debug\Moying.exe --preview
 
 `cargo xtask verify` 会从源码编译独立的 Release 验收程序，使用隐藏窗口、合成图、独立索引和剪贴板替身。合成录像的 GIF 验收需要 PATH 中可用的 FFmpeg。增加 `--system-ocr` 可同时验证两个识别引擎和空闲回收，增加 `--window` 可测试捕获程序自己的动画窗口。传入 `--models <离线模型目录>` 可测试已下载的英中双向模型。
 
+图片组滚动验收在独立桌面回放滚轮消息，覆盖横纵布局、100% 和 200% 缩放、连续小步输入、时间轴、反向与按下中断。验收目录中的 `history-scroll/history-scroll.csv` 记录输入期间的移动帧数、缺图帧数、帧间隔和窗口绘制耗时。帧间隔包含首次移动前及输入结束前的停顿。其他面板的 `render.csv` 记录离屏绘制与像素回读耗时，不含 PNG 编码和写盘。比较性能时请保持相同的显示环境，避开同时编译。
+
 ```text
 cargo fmt --all --check
 cargo clippy --locked --offline --workspace --all-targets --features qa -- -D warnings
@@ -268,7 +270,7 @@ cargo test --locked --offline --workspace --features qa
 cargo xtask verify
 cargo xtask package --dev --verify
 cargo xtask audit --dev
-cargo xtask smoke artifacts/Moying-2.0.0-win-x64-dev-Portable.zip
+cargo xtask smoke artifacts/Moying-2.0.1-win-x64-dev-Portable.zip
 ```
 
 ### 生成安装版和免安装版

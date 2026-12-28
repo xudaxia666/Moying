@@ -4,10 +4,25 @@ use anyhow::Result;
 use platform::{Pixels, Rect};
 use std::{fs, path::PathBuf};
 use ui::{window::Window, Factory};
+
+thread_local! {
+    static FRAMES: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+}
+// 离屏验收含创建绘制目标、绘制和像素回读，不把 PNG 编码或写文件算作界面耗时。
+pub(crate) fn record_frame(panel: &str, size: Rect, start: Instant) {
+    let ms = start.elapsed().as_secs_f64() * 1000.;
+    FRAMES.with_borrow_mut(|log| {
+        log.push_str(&format!("{panel},{},{},{ms:.3}\n", size.w, size.h));
+    });
+}
 pub fn verify(args: &[String]) -> Result<()> {
     let out = PathBuf::from(args.first().context("请指定测试输出目录")?);
     fs::create_dir_all(&out)?;
     let result = run(&out, args);
+    let frames = FRAMES.take();
+    if !frames.is_empty() {
+        fs::write(out.join("render.csv"), format!("panel,width,height,offscreen_ms\n{frames}"))?;
+    }
     fs::write(out.join("check.txt"), format!("{result:?}"))?;
     result
 }
@@ -62,6 +77,9 @@ fn run(out: &std::path::Path, _args: &[String]) -> Result<()> {
     app.delivery.dry_run = true;
     if _args.get(1).is_some_and(|s| s == "windows") {
         return verify_windows(&mut app, out);
+    }
+    if _args.get(1).is_some_and(|s| s == "history-scroll") {
+        return crate::history::scroll_qa::verify(&mut app, out);
     }
     app.prefs.recording.folder = r"D:\演示\墨影录屏".into();
     app.home.reset(&app.prefs);
@@ -122,12 +140,15 @@ fn run(out: &std::path::Path, _args: &[String]) -> Result<()> {
         app.home.art.ensure(page)?;
         let mut hidden = Window::popup("测试", Rect::size(w, h), false)?;
         let size = Rect::size(w, h);
+        let start = Instant::now();
         let p = f.image(size, |c| {
             hidden.controls.begin(size, 1.);
             app.home.paint(c, &mut hidden.controls, &app.prefs, &app.keys);
             hidden.controls.end()
         })?;
-        save(name, &with_fields(p, &hidden)?)?;
+        let p = with_fields(p, &hidden)?;
+        record_frame(name, size, start);
+        save(name, &p)?;
     }
     app.delivery.dry_run = true;
     if _args.iter().any(|s| s == "history") {
@@ -190,12 +211,14 @@ pub(crate) fn render<P: Panel>(
     app.with::<P, _>(h, |p, w, a| -> Result<Pixels> {
         let size = win::client(h);
         let s = if w.physical { 1. } else { w.scale };
+        let start = Instant::now();
         let pixels = f.image(size, |c| {
             w.controls.begin(size, s);
             c.transform(s, 0., 0., || p.draw(c, &mut w.controls, a));
             w.controls.end();
         })?;
         let pixels = with_fields(pixels, w)?;
+        record_frame(std::any::type_name::<P>(), size, start);
         if let Some(file) = out {
             fs::write(file, document::output::encode(&pixels)?)?
         }

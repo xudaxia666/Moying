@@ -36,12 +36,13 @@ fn run() -> Result<()> {
     let silent = args.iter().any(|s| s.eq_ignore_ascii_case("--tray"));
     let preview = args.iter().any(|s| s == "--preview");
     #[cfg(feature = "qa")]
-    let _desktop =
-        if args.first().is_some_and(|s| s == "--verify") && args.get(2).is_some_and(|s| s == "windows") {
-            Some(qa::Desktop::create()?)
-        } else {
-            None
-        };
+    let _desktop = if args.first().is_some_and(|s| s == "--verify")
+        && matches!(args.get(2).map(String::as_str), Some("windows" | "history-scroll"))
+    {
+        Some(qa::Desktop::create()?)
+    } else {
+        None
+    };
     let initialized = unsafe { OleInitialize(std::ptr::null()) };
     windows::core::HRESULT(initialized).ok()?;
     struct Ole;

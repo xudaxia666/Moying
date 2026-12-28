@@ -6,7 +6,7 @@ use library::{Day, Entry};
 use platform::{clipboard::Content, shell};
 use settings::{HistoryLayout, HistorySelection, Preset, TimeDisplay};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     path::Path,
     ptr::null_mut,
     sync::{
@@ -25,6 +25,11 @@ use windows_sys::Win32::{
     UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
 };
 
+mod motion;
+#[cfg(feature = "qa")]
+pub(crate) mod scroll_qa;
+mod thumbnails;
+
 const GROUP: u32 = 1;
 const VER: u32 = 2;
 const HOR: u32 = 3;
@@ -32,7 +37,6 @@ const FOLDER: u32 = 4;
 const CLOSE: u32 = 5;
 const DAY: u32 = 100;
 const CARD: u32 = 1_000_000;
-const MOTION: usize = 1;
 const PREVIEW: usize = 2;
 const DISMISS: usize = 3;
 const CHECK: usize = 4;
@@ -130,8 +134,8 @@ impl App {
             today: Local::now().date_naive(),
             dates: vec![],
             rows: vec![],
-            cache: HashMap::new(),
-            loading: HashSet::new(),
+            thumbs: thumbnails::Thumbnails::default(),
+            reading_days: 0,
             cancel: Arc::new(false.into()),
             position: 0.,
             goal: 0.,
@@ -148,7 +152,7 @@ impl App {
             preview: null_mut(),
             preview_seq: 0,
             previewing: false,
-            moment: Instant::now(),
+            motion: motion::Motion::default(),
             dismiss_at: None,
             pressed: None,
         };
@@ -205,8 +209,8 @@ pub struct History {
     today: NaiveDate,
     dates: Vec<DateGroup>,
     rows: Vec<Row>,
-    cache: HashMap<usize, Option<Pixels>>,
-    loading: HashSet<usize>,
+    thumbs: thumbnails::Thumbnails,
+    reading_days: usize,
     cancel: Arc<AtomicBool>,
     position: f64,
     goal: f64,
@@ -223,7 +227,7 @@ pub struct History {
     preview: HWND,
     preview_seq: u64,
     previewing: bool,
-    moment: Instant,
+    motion: motion::Motion,
     dismiss_at: Option<Instant>,
     pressed: Option<(usize, std::path::PathBuf)>,
 }
@@ -288,11 +292,19 @@ impl History {
         let start = self.active().saturating_sub(1);
         start..(start + 4 + (self.length / self.row()) as usize).min(self.dates.len())
     }
+    fn date_slots(&self) -> usize {
+        (self.length / self.step()).max(1) as usize
+    }
+    fn date_limit(&self) -> f64 {
+        self.dates.len().saturating_sub(self.date_slots()) as f64
+    }
     fn date_start(&self) -> f64 {
-        let slots = (self.length / self.step()).max(1) as usize;
         self.timeline
-            .unwrap_or(self.active().saturating_sub(slots / 2) as f64)
-            .clamp(0., self.dates.len().saturating_sub(slots) as f64)
+            .unwrap_or_else(|| {
+                let index = if self.motion.moving() { self.motion.follow } else { self.active() as f64 };
+                index - (self.date_slots() / 2) as f64
+            })
+            .clamp(0., self.date_limit())
     }
     fn reset_preview(&mut self, w: &Window, app: &mut App) {
         self.preview_seq += 1;
@@ -313,19 +325,21 @@ impl History {
         self.scan(w, app, false)
     }
     fn scan(&mut self, w: &mut Window, app: &mut App, stay: bool) {
+        self.motion.stop();
         self.reset_preview(w, app);
         self.cancel.store(true, Ordering::Release);
         self.cancel = Arc::new(false.into());
-        self.cache.clear();
-        self.loading.clear();
+        self.thumbs.reset();
+        self.reading_days = 0;
         self.rows.clear();
         self.dates.clear();
         self.previewing = false;
         if !stay {
             self.position = 0.;
-            self.goal = 0.;
+            self.limit = 0;
             self.offset = 0
         }
+        self.goal = self.position;
         self.timeline = None;
         self.date_goal = None;
         self.notice = "正在读取截图目录…".into();
@@ -378,6 +392,7 @@ impl History {
         }
     }
     fn complete_day(&mut self, w: &mut Window, app: &mut App, i: usize, day: Day) {
+        self.reading_days -= 1;
         let active = self.active();
         let size = self.row();
         let group = &mut self.dates[i];
@@ -392,34 +407,33 @@ impl History {
                 later.start += count;
                 later.slot += count - 1
             }
-            // 后台补齐当前视口之前的日期时，同步移动滚动锚点和缓存，正在看的图片保持原位。
+            // 后台补齐当前视口之前的日期时，同步移动滚动锚点，正在看的图片保持原位。
             if i < active {
                 let delta = (count as i32 - 1) * size;
                 self.offset += delta;
                 self.position += delta as f64;
                 self.goal += delta as f64;
             }
-            self.cache = std::mem::take(&mut self.cache)
-                .into_iter()
-                .map(|(k, v)| (if k < start { k } else { k + count }, v))
-                .collect();
             if self.hover.is_some_and(|v| v >= start) {
                 self.reset_preview(w, app)
             }
         }
-        w.repaint()
+        self.thumbs.invalidate_view();
+        self.load_thumbs(&w.controls, app);
+        if !self.motion.moving() && (count > 1 || self.top(i) < self.offset + self.length) {
+            w.repaint()
+        }
     }
     fn request_dates(&mut self, u: &Controls, app: &App) {
-        let mut pending = self.dates.iter().filter(|d| d.reading).take(2).count();
         let active = self.active();
         for i in std::iter::once(active).chain(self.visible_dates()) {
-            if pending >= 2 {
+            if self.reading_days >= 2 {
                 break;
             }
             let Some(group) = self.dates.get_mut(i) else { break };
             let Some(day) = group.pending.take() else { continue };
             group.reading = true;
-            pending += 1;
+            self.reading_days += 1;
             let bus = app.bus.clone();
             let h = u.hwnd as isize;
             let token = self.cancel.clone();
@@ -451,6 +465,11 @@ impl History {
             self.length = self.view.h;
         }
         self.length = self.length.max(1);
+        if self.timeline.is_some() {
+            // 缩放改变可见日期数后，惯性目标也要落在新的滚动范围内。
+            self.timeline = Some(self.date_start());
+            self.date_goal = self.date_goal.map(|v| v.min(self.date_limit()));
+        }
         let slots = self.dates.last().map_or(0, |v| v.slot + v.count.max(1));
         let total = slots as i32 * self.row() + self.dates.len() as i32 * 6;
         self.limit =
@@ -458,45 +477,6 @@ impl History {
         self.goal = self.goal.clamp(0., self.limit as f64);
         self.position = self.position.clamp(0., self.limit as f64);
         self.offset = self.position.round() as _;
-    }
-    fn load_thumbs(&mut self, u: &Controls, app: &App) {
-        self.request_dates(u, app);
-        let visible = self.visible();
-        let prefetch = visible.start.saturating_sub(3)..(visible.end + 3).min(self.rows.len());
-        self.cache.retain(|k, _| prefetch.contains(k));
-        let max = (self.view.w.min(225).max(self.view.h.min(145)) as f32 * u.scale).ceil() as i32;
-        for i in visible.chain(prefetch) {
-            if self.loading.len() >= 3 {
-                break;
-            }
-            if self.cache.contains_key(&i) || !self.loading.insert(i) {
-                continue;
-            }
-            let item = self.rows[i].entry.clone();
-            let bus = app.bus.clone();
-            let h = u.hwnd as isize;
-            let token = self.cancel.clone();
-            std::thread::spawn(move || {
-                if token.load(Ordering::Acquire) {
-                    return;
-                }
-                let _a = platform::Apartment::mta();
-                let image =
-                    if item.unchanged() { platform::pixels::load(&item.path, max).ok() } else { None };
-                bus.post(move |app| {
-                    app.with::<Self, _>(h as HWND, |s, w, _| {
-                        if !Arc::ptr_eq(&s.cancel, &token) {
-                            return;
-                        }
-                        s.loading.remove(&i);
-                        if s.rows.get(i).is_some_and(|r| r.entry.path == item.path) {
-                            s.cache.insert(i, image);
-                        }
-                        w.repaint()
-                    });
-                })
-            });
-        }
     }
 
     fn draw_header(&self, c: &Canvas, u: &mut Controls, font: i32) {
@@ -619,7 +599,11 @@ impl History {
                     } else {
                         c.text(&tag, Rect::new(2, r.y, 45, r.h), Font::body(px).right(), tone)
                     }
-                    u.tip(DAY + i as u32, r_hit, &day.to_string())
+                    if self.motion.moving() {
+                        u.hit(DAY + i as u32, r_hit)
+                    } else {
+                        u.tip(DAY + i as u32, r_hit, &day.to_string())
+                    }
                 });
             }
         });
@@ -678,11 +662,11 @@ impl History {
                         DIVIDER,
                     )
                 }
-                let hover = hit.contains(u.mouse) && !self.busy;
+                let hover = hit.contains(u.mouse) && !self.busy && !self.motion.moving();
                 c.round(r, 10., WHITE);
                 c.round_border(r, 10., if hover { EDGE } else { DIVIDER }, 1.);
                 let area = r.inflate(-4);
-                match self.cache.get(&i) {
+                match self.thumbnail(i) {
                     Some(Some(p)) => {
                         let scale = (area.w as f32 / p.width() as f32).min(area.h as f32 / p.height() as f32);
                         let size = p.size().scaled(scale);
@@ -752,21 +736,6 @@ impl History {
             c.round(r, 2., EDGE)
         }
     }
-    fn scroll(&mut self, w: &Window, app: &mut App, pos: f64, smooth: bool) {
-        self.reset_preview(w, app);
-        self.timeline = None;
-        self.date_goal = None;
-        self.goal = pos.clamp(0., self.limit as f64);
-        if smooth {
-            self.moment = Instant::now();
-            win::timer(w.hwnd, MOTION, 12)
-        } else {
-            self.position = self.goal;
-            self.offset = self.goal.round() as _;
-            win::cancel_timer(w.hwnd, MOTION);
-            w.repaint()
-        }
-    }
     fn layout(&mut self, w: &mut Window, app: &mut App, layout: HistoryLayout) -> Result<()> {
         if layout == self.layout {
             return Ok(());
@@ -791,7 +760,7 @@ impl History {
         } else {
             0
         };
-        self.cache.clear();
+        self.thumbs.reset();
         self.scroll(w, app, to as _, false);
         Ok(())
     }
@@ -821,6 +790,7 @@ impl History {
                     let keep = if i == 0 { None } else { self.timeline };
                     self.scroll(w, app, self.top(i) as f64, false);
                     self.timeline = keep;
+                    self.date_goal = keep;
                 }
             }
             CARD.. => {
@@ -883,8 +853,8 @@ impl History {
         Ok(())
     }
 
-    fn preview_pointer(&mut self, w: &Window, p: Point) {
-        let hit = w.controls.at(p);
+    fn preview_pointer(&mut self, u: &Controls, p: Point) {
+        let hit = u.at(p);
         let current = if hit >= CARD && (hit - CARD).is_multiple_of(3) {
             Some(((hit - CARD) / 3) as usize)
         } else {
@@ -893,15 +863,15 @@ impl History {
         if self.hover != current {
             self.hover = current;
             self.preview_seq += 1;
-            win::cancel_timer(w.hwnd, PREVIEW);
+            win::cancel_timer(u.hwnd, PREVIEW);
             if current.is_some() {
-                win::timer(w.hwnd, PREVIEW, 400)
+                win::timer(u.hwnd, PREVIEW, 400)
             }
         }
         self.dismiss_at =
             if self.hover.is_none() { Some(Instant::now() + Duration::from_millis(260)) } else { None };
         if !self.preview.is_null() {
-            win::timer(w.hwnd, DISMISS, 60)
+            win::timer(u.hwnd, DISMISS, 60)
         }
     }
     fn open_preview(&mut self, w: &Window, app: &mut App) {
@@ -994,6 +964,10 @@ impl Panel for History {
             self.load_thumbs(u, app);
             self.draw_dates(c, u, px);
             self.draw_rows(c, u, px);
+            // 最后一帧的命中区就绪后再启动预览，避免弹出上一张图片。
+            if std::mem::take(&mut self.motion.restore_hover) && u.pressed == 0 {
+                self.preview_pointer(u, u.mouse);
+            }
         }
         u.focus_ring(c)
     }
@@ -1003,10 +977,14 @@ impl Panel for History {
         }
         if matches!(e.msg, WM_LBUTTONDOWN | WM_LBUTTONDBLCLK) {
             self.reset_preview(w, app);
+            let id = w.controls.at(w.logical(e.pt));
+            if self.motion.moving() && (DAY..CARD).contains(&id) {
+                // 跟随图片移动的日期也要停在按下的位置，不能让松手命中相邻日期。
+                self.timeline = Some(self.date_start());
+            }
             self.goal = self.position;
             self.date_goal = self.timeline;
-            win::cancel_timer(w.hwnd, MOTION);
-            let id = w.controls.at(w.logical(e.pt));
+            self.motion.stop();
             self.pressed = id.checked_sub(CARD).and_then(|n| {
                 self.rows.get((n / 3) as usize).map(|v| ((n / 3) as usize, v.entry.path.clone()))
             });
@@ -1027,58 +1005,22 @@ impl Panel for History {
             WM_ACTIVATE if e.w & 0xffff == 0 => win::timer(w.hwnd, CHECK, 90),
             WM_LBUTTONDOWN if p.y < 56 => win::drag(w.hwnd),
             WM_MOUSEMOVE if w.controls.pressed == 0 => {
-                if self.date_goal.is_some() || self.position == self.goal {
-                    self.preview_pointer(w, p)
+                // Controls::route 已在命中项变化时请求重绘。
+                if !self.motion.moving() {
+                    self.preview_pointer(&w.controls, p)
                 }
-                w.repaint()
             }
             win::LEAVE => {
-                self.preview_pointer(w, Point::new(-1000, -1000));
-                w.repaint()
+                self.preview_pointer(&w.controls, Point::new(-1000, -1000));
             }
             win::ACTION => self.browse(w, app, e.id())?,
-            WM_MOUSEWHEEL => {
+            WM_MOUSEWHEEL if e.wheel() != 0 => {
                 if self.rail.contains(p) {
-                    self.reset_preview(w, app);
-                    self.goal = self.position;
-                    let start = self.date_start();
-                    let limit = self.dates.len().saturating_sub((self.length / self.step()).max(1) as usize);
-                    self.timeline = Some(start);
-                    self.date_goal = Some(
-                        (self.date_goal.unwrap_or(start) - e.wheel() as f64 / 40.).clamp(0., limit as f64),
-                    );
-                    self.moment = Instant::now();
-                    win::timer(w.hwnd, MOTION, 12)
+                    self.scroll_dates(w, app, -f64::from(e.wheel()) / 40.)
                 } else {
-                    self.scroll(w, app, self.goal - e.wheel() as f64 * self.row() as f64 / 120., true)
+                    // 与 1.8.2 一致，每格半张；精密滚轮的小步增量保留到最后一帧。
+                    self.scroll_by(w, app, -f64::from(e.wheel()) * self.row() as f64 / 240.)
                 }
-            }
-            WM_TIMER if e.w == MOTION => {
-                let blend = 1. - (-self.moment.elapsed().as_secs_f64() / 0.064).exp();
-                self.moment = Instant::now();
-                let done = if let Some(target) = self.date_goal {
-                    let at = self.timeline.unwrap_or(0.);
-                    self.timeline = Some(at + (target - at) * blend);
-                    if (target - at).abs() < 0.01 {
-                        self.timeline = Some(target);
-                        true
-                    } else {
-                        false
-                    }
-                } else {
-                    self.position += (self.goal - self.position) * blend;
-                    if (self.goal - self.position).abs() < 0.5 {
-                        self.position = self.goal;
-                        true
-                    } else {
-                        false
-                    }
-                };
-                if done {
-                    win::cancel_timer(w.hwnd, MOTION);
-                    self.preview_pointer(w, w.logical(win::client_point(w.hwnd, win::cursor())))
-                }
-                w.repaint()
             }
             WM_TIMER if e.w == PREVIEW => self.open_preview(w, app),
             WM_TIMER if e.w == DISMISS => {
@@ -1109,10 +1051,10 @@ impl Panel for History {
                 VK_HOME => self.scroll(w, app, 0., false),
                 VK_END => self.scroll(w, app, self.limit as _, false),
                 VK_DOWN if e.alt() => self.browse(w, app, GROUP)?,
-                VK_UP | VK_LEFT => self.scroll(w, app, self.goal - self.row() as f64, true),
-                VK_DOWN | VK_RIGHT => self.scroll(w, app, self.goal + self.row() as f64, true),
-                VK_PRIOR => self.scroll(w, app, self.goal - self.length as f64, true),
-                VK_NEXT => self.scroll(w, app, self.goal + self.length as f64, true),
+                VK_UP | VK_LEFT => self.scroll_by(w, app, -f64::from(self.row())),
+                VK_DOWN | VK_RIGHT => self.scroll_by(w, app, f64::from(self.row())),
+                VK_PRIOR => self.scroll_by(w, app, -f64::from(self.length)),
+                VK_NEXT => self.scroll_by(w, app, f64::from(self.length)),
                 _ => {}
             },
             _ => {}
@@ -1298,52 +1240,19 @@ pub fn verify(app: &mut App, out: &Path, f: &Factory) -> Result<()> {
         }
     }
     app.prefs = app.config.save(&app.prefs, &p)?;
-    let mut window = Window::popup("图片组验收", Rect::size(616, 1012), false)?;
-    window.scale = 2.;
-    let h = window.hwnd;
-    let mut v = History {
-        index: 0,
-        valid: vec![0, 1],
-        entry: "F6".into(),
-        preset: p.presets[0].clone(),
-        layout: HistoryLayout::Vertical,
-        time: TimeDisplay::Always,
-        today: now.date(),
-        dates: vec![],
-        rows: vec![],
-        cache: HashMap::new(),
-        loading: HashSet::new(),
-        cancel: Arc::new(false.into()),
-        position: 0.,
-        goal: 0.,
-        timeline: None,
-        date_goal: None,
-        offset: 0,
-        length: 0,
-        limit: 0,
-        rail: Rect::default(),
-        view: Rect::default(),
-        notice: String::new(),
-        busy: false,
-        hover: None,
-        preview: null_mut(),
-        preview_seq: 0,
-        previewing: false,
-        moment: Instant::now(),
-        dismiss_at: None,
-        pressed: None,
-    };
-    v.scan(&mut window, app, false);
-    app.register_panel(window, v);
+    app.open_history(0, "F6".into())?;
+    let h = app.panels.find::<History>().ok_or_else(|| anyhow::anyhow!("历史面板未打开"))?;
+    app.with::<History, _>(h, |_, w, _| {
+        w.scale = 2.;
+        w.controls.scale = w.scale;
+        win::set_bounds(h, Rect::size(616, 1012));
+    });
     let wait = |app: &mut App| -> Result<()> {
         let start = Instant::now();
         loop {
             pump(app)?;
             let v = app.panels.get::<History>(h).ok_or_else(|| anyhow::anyhow!("历史面板意外关闭"))?;
-            if !v.rows.is_empty()
-                && v.visible_dates().all(|i| !v.dates[i].reading && v.dates[i].pending.is_none())
-                && v.visible().all(|k| v.cache.get(&k).is_some_and(|v| v.is_some()))
-            {
+            if scroll_qa::ready(v) {
                 break;
             }
             ensure!(start.elapsed() < Duration::from_secs(10), "缩略图未就绪");
@@ -1359,6 +1268,7 @@ pub fn verify(app: &mut App, out: &Path, f: &Factory) -> Result<()> {
     };
     wait(app)?;
     render::<History>(app, h, f, Some(&out.join("history.png")))?;
+    ensure!(app.panels.get::<History>(h).is_some_and(scroll_qa::ready), "纵向绘制时丢失缩略图");
     app.with::<History, _>(h, |s, _, _| s.timeline = Some(7.5));
     render::<History>(app, h, f, Some(&out.join("history-rail.png")))?;
     let day_point = |app: &mut App, index: u32| {
@@ -1387,6 +1297,7 @@ pub fn verify(app: &mut App, out: &Path, f: &Factory) -> Result<()> {
     render::<History>(app, h, f, None)?;
     wait(app)?;
     render::<History>(app, h, f, Some(&out.join("history-wide.png")))?;
+    ensure!(app.panels.get::<History>(h).is_some_and(scroll_qa::ready), "横向绘制时丢失缩略图");
     app.with::<History, _>(h, |s, w, a| {
         for i in 0..9 {
             s.switch(w, a, (i + 1) % 2)
@@ -1399,7 +1310,7 @@ pub fn verify(app: &mut App, out: &Path, f: &Factory) -> Result<()> {
             && first.dates.len() >= 21
             && first.rows.len() < 42
             && !first.rows.is_empty()
-            && first.cache.len() < 18
+            && first.thumbs.len() < 18
             && first.rows.iter().all(|r| r.entry.path.starts_with(root.join("学习笔记"))),
         "切组时出现旧条目"
     );

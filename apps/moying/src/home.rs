@@ -1295,11 +1295,13 @@ pub fn verify(app: &mut crate::app::App, out: &std::path::Path, f: &ui::Factory)
                     if edge == 1 && home.scroll_max == 0 {
                         break;
                     }
+                    let start = std::time::Instant::now();
                     let frame = f.image(size, |c| {
                         win.controls.begin(size, s);
                         c.transform(s, 0., 0., || home.paint(c, &mut win.controls, &app.prefs, &app.keys));
                         win.controls.end();
                     })?;
+                    crate::qa::record_frame("settings", size, start);
                     let bounds = win.controls.area;
                     for b in &win.controls.hits {
                         ensure!(
