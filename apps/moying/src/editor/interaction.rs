@@ -3,23 +3,27 @@ use bars::{handles, size_id, COLORS};
 use windows_sys::Win32::UI::WindowsAndMessaging::EN_CHANGE;
 
 impl Editor {
+    fn track_pointer(&mut self, p: Point, scale: f32) {
+        self.pointer = p;
+        if let Some(bg) = &self.frozen {
+            if self.doc.is_none() {
+                let s = bg.windows.displays.at(bg.global(p));
+                self.screen = bg.local(s);
+                if bg.lease.is_some() {
+                    self.dpi = win::dpi_at(s.center());
+                }
+            }
+        } else {
+            self.dpi = scale
+        }
+    }
+
     pub(super) fn filter(&mut self, w: &mut Window, e: Event, app: &mut App) -> Result<bool> {
         if self.busy {
             return Ok(true);
         }
         if matches!(e.msg, WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_LBUTTONDBLCLK | WM_MOUSEWHEEL) {
-            self.pointer = e.pt;
-            if let Some(bg) = self.frozen.as_ref() {
-                if self.doc.is_none() {
-                    let s = bg.windows.displays.at(bg.global(e.pt));
-                    self.screen = bg.local(s);
-                    if bg.lease.is_some() {
-                        self.dpi = win::dpi_at(s.center());
-                    }
-                }
-            } else {
-                self.dpi = w.scale
-            }
+            self.track_pointer(e.pt, w.scale);
         }
         if self.cancel_ocr.is_some() {
             if matches!(e.msg, WM_KEYDOWN | WM_CLOSE) && (e.msg == WM_CLOSE || e.w as u16 == VK_ESCAPE) {
@@ -411,16 +415,82 @@ impl Editor {
             let y = if drag.dy > 0 { (r.bottom() + dy).clamp(t + 1, limit.h) } else { r.bottom() };
             Rect::edges(l, t, x, y)
         };
-        self.range = next;
         if commit {
-            if next != r {
-                let page = Page::region(bg.shot.clone(), next)?;
-                self.doc.as_mut().unwrap().reframe(page, Point::new(r.x - next.x, r.y - next.y), moving);
-                self.target = Some(Target::area(next.shift(bg.windows.desktop.x, bg.windows.desktop.y)));
-                self.projection = Projection { origin: next.top_left(), zoom: 1., viewport: next };
-                self.screen = bg.local(bg.windows.displays.at(bg.global(next.center())));
-            }
+            self.commit_range(r, next, moving)?;
             self.adjust = None;
+        } else {
+            self.range = next;
+        }
+        Ok(())
+    }
+
+    /// 键盘和鼠标共用同一次换图。整体平移时，普通标注随选区移动，隐私遮盖仍对准原始像素。
+    fn commit_range(&mut self, base: Rect, next: Rect, moving: bool) -> Result<()> {
+        let (Some(bg), Some(doc)) = (&self.frozen, &mut self.doc) else { return Ok(()) };
+        if next != base {
+            let page = Page::region(bg.shot.clone(), next)?;
+            doc.reframe(page, Point::new(base.x - next.x, base.y - next.y), moving);
+            self.target = Some(Target::area(next.shift(bg.windows.desktop.x, bg.windows.desktop.y)));
+            self.projection = Projection { origin: next.top_left(), zoom: 1., viewport: next };
+            let display = bg.windows.displays.at(bg.global(next.center()));
+            if bg.lease.is_some() && self.screen != bg.local(display) {
+                self.dpi = win::dpi_at(display.center());
+            }
+            self.screen = bg.local(display);
+            self.erase = None;
+        }
+        self.range = next;
+        Ok(())
+    }
+
+    fn nudge(&mut self, w: &mut Window, vk: u16) -> Result<()> {
+        let Some(bg) = &self.frozen else { return Ok(()) };
+        let field = w.controls.field(w.controls.focus);
+        if self.mode != Mode::Screenshot
+            || self.mouse_down
+            || self.bar_drag.is_some()
+            || w.controls.pressed != 0
+            || bg.redraw
+            || !field.is_null() && unsafe { GetFocus() } == field
+        {
+            return Ok(());
+        }
+        let selected = self.doc.is_some();
+        let (dx, dy) = match vk {
+            VK_W | VK_A | VK_S | VK_D if !selected => return Ok(()),
+            VK_LEFT | VK_A => (-1, 0),
+            VK_RIGHT | VK_D => (1, 0),
+            VK_UP | VK_W => (0, -1),
+            VK_DOWN | VK_S => (0, 1),
+            _ => return Ok(()),
+        };
+        if selected {
+            let next = self.range.shift(dx, dy).fitted(bg.shot.size());
+            self.first_click = None;
+            if next != self.range {
+                self.commit_range(self.range, next, true)?;
+                w.repaint();
+            }
+        } else if self.prefs.loupe {
+            let p = self.pointer.shift(dx, dy);
+            let screen = bg.global(p);
+            if !bg.shot.size().contains(p) || !bg.windows.displays.0.iter().any(|d| d.contains(screen)) {
+                return Ok(());
+            }
+            // 真实选区同步移动系统指针，避免下一次点击跳回原位。合成快照不触碰用户鼠标。
+            if bg.lease.is_some() {
+                if win::foreground() != w.hwnd {
+                    return Ok(());
+                }
+                ensure!(unsafe { SetCursorPos(screen.x, screen.y) } != 0, "无法移动取色指针");
+            }
+            // 连续按键时，复制和框选不能等到下一条鼠标消息才使用新坐标。
+            self.track_pointer(p, w.scale);
+            w.controls.mouse = p;
+            if let Some(bg) = &mut self.frozen {
+                bg.update(p, 0, self.mode);
+            }
+            w.repaint();
         }
         Ok(())
     }
@@ -593,7 +663,10 @@ impl Editor {
         if self.long_key(w, e, app)? {
             return Ok(());
         }
-        if matches!(vk, VK_LEFT | VK_RIGHT) && size_id(w.controls.focus) {
+        if matches!(vk, VK_LEFT | VK_RIGHT)
+            && size_id(w.controls.focus)
+            && !w.controls.rect(w.controls.focus).empty()
+        {
             let id = w.controls.focus;
             self.slider(&w.controls, id, self.pointer, Some(if vk == VK_LEFT { -1 } else { 1 }));
             self.commit_slider(id);
@@ -666,6 +739,8 @@ impl Editor {
             }
             VK_Z if e.ctrl() => self.undo(w, false),
             VK_Y if e.ctrl() && self.long.is_some() => self.undo(w, true),
+            // 保留已有的自定义取色键及组合键，单次按键只执行一个动作。
+            _ if e.mods == 0 => self.nudge(w, vk)?,
             _ => {}
         }
         Ok(())

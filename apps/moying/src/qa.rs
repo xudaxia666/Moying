@@ -1,4 +1,5 @@
 //! 仅测试构建启用。所有样本从模板生成，不触及正式启动项、用户剪贴板和快捷键。
+mod picker;
 use crate::{app::App, home::Page};
 use anyhow::Result;
 use platform::{Pixels, Rect};
@@ -155,6 +156,7 @@ fn run(out: &std::path::Path, _args: &[String]) -> Result<()> {
         return crate::history::verify(&mut app, out, &f);
     }
     verify_capture(&mut app, &f, out)?;
+    picker::verify(&mut app, &f, out)?;
     Ok(())
 }
 
@@ -733,21 +735,8 @@ fn verify_windows(app: &mut App, out: &std::path::Path) -> Result<()> {
     );
     report.push_str("最小化恢复、四档字号和五页连切、录屏目录、快捷键录入、冲突及写入失败回滚通过\n");
     activate(app, crate::home::BACK)?;
-    app.root.hide();
-    let mut surface = Window::popup("测试 · 取消选区", Rect::new(0, 0, 720, 450), false)?;
-    surface.physical = true;
-    let mut p = Editor::new(
-        &app.prefs,
-        capture::Mode::Screenshot,
-        Some(Frozen::from_fixture(Pixels::new(720, 450)?)),
-        None,
-    );
-    p.restore_home = true;
-    let h = app.register_panel(surface, p);
-    win::show(h, true);
-    pump(app)?;
-    send(app, h, WM_KEYDOWN, VK_ESCAPE as usize, Point::default())?;
-    ensure!(win::visible(root) && !app.panels.has(h), "取消选区没有恢复首页");
+    picker::cancel_windows(app)?;
+    report.push_str("红叉、Esc 取消后，分别核对托盘、最小化、后台、前台和不隐藏主窗口\n");
     send(app, root, WM_CLOSE, 0, Point::default())?;
     ensure!(!win::visible(root) && !app.exiting, "关闭首页应只收起窗口");
     app.open_home(Page::Home);
@@ -949,7 +938,7 @@ fn verify_seams(out: &std::path::Path) -> Result<()> {
 }
 
 fn verify_annotation(app: &mut App, out: &std::path::Path, f: &Factory) -> Result<()> {
-    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{VK_ESCAPE, VK_RETURN};
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{VK_D, VK_ESCAPE, VK_LEFT, VK_RETURN};
     let bg = platform::pixels::decode(include_bytes!("../../../assets/ink-home.png"), 1200)?;
     let image = f.image(Rect::size(1200, 790), |c| {
         c.clear(0xf2f3f4);
@@ -1023,6 +1012,9 @@ fn verify_annotation(app: &mut App, out: &std::path::Path, f: &Factory) -> Resul
     tap(app, MARK_DOWN)?;
     tap(app, TEXT)?;
     stroke(app, 174, 310, 174, 310)?;
+    key(app, IN_PLACE, VK_D)?;
+    key(app, IN_PLACE, VK_LEFT)?;
+    ensure!(app.panels.get::<Editor>(h).unwrap().range == Rect::between(p, q), "编辑文字时移动了选区");
     input::<Editor>(app, h, IN_PLACE, "标注文字 · 已核对\r\n保留换行")?;
     let live = draw(app, "inline.png")?;
     let edit = app.with::<Editor, _>(h, |_, w, _| w.controls.rect(IN_PLACE)).unwrap();
@@ -1045,6 +1037,9 @@ fn verify_annotation(app: &mut App, out: &std::path::Path, f: &Factory) -> Resul
     ensure!(doc(app).revision == rev, "取消的输入写入了成图");
     tap(app, EFFECT_DOWN)?;
     tap(app, WATERMARK)?;
+    key(app, WM_TEXT, VK_D)?;
+    key(app, WM_TEXT, VK_LEFT)?;
+    ensure!(app.panels.get::<Editor>(h).unwrap().range == Rect::between(p, q), "输入水印时移动了选区");
     input::<Editor>(app, h, WM_TEXT, "内部核对样张")?;
     key(app, WM_TEXT, VK_RETURN)?;
     let stamp = doc(app).watermark().cloned().context("水印未写入")?;

@@ -178,8 +178,13 @@ impl Editor {
                     } else {
                         ""
                     };
+                    let dimensions = if self.prefs.loupe {
+                        format!("{} × {} px   ·   ", r.w, r.h)
+                    } else {
+                        String::new()
+                    };
                     format!(
-                        "拖动选区   ·   单击{}{}{}{}   ·   Enter 整屏   ·   Esc 取消",
+                        "{dimensions}拖动选区   ·   单击{}{}{}{}   ·   Enter 整屏   ·   Esc 取消",
                         bg.hover.caption(),
                         action,
                         layers,
@@ -335,93 +340,6 @@ impl Editor {
         u.focus_ring(c);
         if let Some(view) = &self.long {
             view.dialog(c, u, self.dpi)
-        }
-    }
-
-    fn draw_loupe(&self, c: &Canvas, u: &Controls) {
-        let Some(bg) = &self.frozen else { return };
-        if !self.prefs.loupe
-            || !bg.shot.size().contains(self.pointer)
-            || self.gesture.is_some()
-            || self.bar_drag.is_some()
-        {
-            return;
-        }
-        if self.doc.is_some()
-            && self.adjust.is_none()
-            && self.range.contains(self.pointer)
-            && self.tool != Tool::Select
-        {
-            return;
-        }
-        let p = self.pointer;
-        let point = bg.global(p);
-        let display = bg.local(bg.windows.displays.at(point));
-        let d = self.dpi;
-        let px = ((self.prefs.font - 2) as f32 * d) as i32;
-        let cell = (8. * d).round() as i32;
-        let margin = (9. * d) as i32;
-        let w = cell * 11 + margin * 3 + px * 12;
-        let h = (cell * 11).max(px * 8) + 2 * margin;
-        let gap = (16. * d) as i32;
-        let candidates = [
-            (p.x + gap, p.y - h / 2),
-            (p.x - gap - w, p.y - h / 2),
-            (p.x - w / 2, p.y + gap),
-            (p.x - w / 2, p.y - gap - h),
-        ];
-        let area = candidates
-            .into_iter()
-            .map(|(x, y)| Rect::new(x, y, w, h).fitted(display))
-            .min_by_key(|r| {
-                let mut score = if r.contains(p) { 1_000_000_000i64 } else { 0 };
-                for hit in &u.hits {
-                    let o = r.intersect(hit.r);
-                    score += o.w as i64 * o.h as i64
-                }
-                score
-            })
-            .unwrap();
-        c.round(area, 6. * d, HUD);
-        c.round_border(area, 6. * d, 0x66686c, d);
-        let grid = Rect::new(area.x + margin, area.center().y - cell * 11 / 2, cell * 11, cell * 11);
-        c.image_rect(&bg.shot, Rect::new(p.x - 5, p.y - 5, 11, 11), grid, true, 1.);
-        for i in 1..11 {
-            c.fill(Rect::new(grid.x, grid.y + i * cell, grid.w, 1), 0x3affffff);
-            c.fill(Rect::new(grid.x + i * cell, grid.y, 1, grid.h), 0x3affffff)
-        }
-        let middle = Rect::new(grid.x + cell * 5, grid.y + cell * 5, cell, cell);
-        c.border(middle.inflate(1), BLACK, 1.);
-        c.border(middle, WHITE, 1.);
-        let color = bg.shot.color(p.x, p.y);
-        let size = if self.doc.is_some() { self.range } else { bg.preview(p, self.mode) };
-        let captions = [
-            format!("{} × {} px", size.w, size.h),
-            format!("X {}   Y {}", point.x, point.y),
-            format!("#{:06X}", color & 0xffffff),
-            format!("rgb({}, {}, {})", color >> 16 & 255, color >> 8 & 255, color & 255),
-            if self.prefs.color_key.is_empty() {
-                String::new()
-            } else {
-                format!("{} 复制色值", self.prefs.color_key)
-            },
-        ];
-        let height = (h - margin * 2) / 5;
-        for (i, text) in captions.iter().enumerate() {
-            let x = grid.right() + margin;
-            let y = area.y + margin + i as i32 * height;
-            let offset = if i == 2 {
-                c.fill(Rect::new(x, y + height / 2 - px / 2, px, px), color);
-                px + 5
-            } else {
-                0
-            };
-            c.label(
-                text,
-                Rect::new(x + offset, y, area.right() - x - margin - offset, height),
-                px,
-                if i == 1 || i == 4 { 0xc0c0c0 } else { WHITE },
-            )
         }
     }
 
@@ -710,7 +628,7 @@ impl Editor {
                 rows.push((
                     SELECT,
                     if self.long.is_some() { "停止绘制" } else { "移动选区" },
-                    "",
+                    if self.long.is_some() { "" } else { "方向键 / WASD" },
                     self.tool == Tool::Select,
                 ));
                 rows.push((PRIVACY, "识别敏感文字并遮盖…", "", false));

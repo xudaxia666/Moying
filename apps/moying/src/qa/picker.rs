@@ -1,0 +1,222 @@
+use super::*;
+use crate::editor::HomeRestore;
+use platform::clipboard::Content;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
+
+fn picker(app: &mut App, shot: Pixels, dpi: f32) -> Result<HWND> {
+    let mut window = Window::popup("验收 · 选区", shot.size(), false)?;
+    window.physical = true;
+    let mut editor =
+        Editor::new(&app.prefs, capture::Mode::Screenshot, Some(Frozen::from_fixture(shot)), None);
+    editor.dpi = dpi;
+    Ok(app.register_panel(window, editor))
+}
+
+pub(super) fn cancel_windows(app: &mut App) -> Result<()> {
+    let root = app.root.hwnd;
+    let peer = Window::create(
+        "验收 · 原工作窗口",
+        Rect::new(12, 12, 800, 550),
+        WS_OVERLAPPEDWINDOW,
+        WS_EX_APPWINDOW,
+        std::ptr::null_mut(),
+    )?;
+    for red_x in [false, true] {
+        for (state, hide) in [
+            (HomeRestore::None, true),
+            (HomeRestore::Minimized, true),
+            (HomeRestore::Background, true),
+            (HomeRestore::None, false),
+            (HomeRestore::Foreground, true),
+        ] {
+            app.root.show();
+            if state == HomeRestore::Minimized {
+                unsafe {
+                    ShowWindow(root, SW_MINIMIZE);
+                }
+            } else if hide && state == HomeRestore::None {
+                app.root.hide();
+            }
+            let front = if state == HomeRestore::Foreground { root } else { peer.hwnd };
+            win::show(front, true);
+            pump(app)?;
+            let restore = HomeRestore::remember(root, front, hide);
+            ensure!(restore == state, "截图前状态错误 {restore:?} / {state:?}");
+            if hide {
+                app.hide_before_capture();
+            }
+            let h = picker(app, Pixels::new(900, 600)?, 1.)?;
+            app.with::<Editor, _>(h, |ed, _, _| ed.restore_home = restore);
+            win::show(h, true);
+            pump(app)?;
+            if red_x {
+                drag(app, h, Point::new(70, 150), Point::new(755, 430))?;
+                render::<Editor>(app, h, &Factory::new()?, None)?;
+                click::<Editor>(app, h, CANCEL)?;
+            } else {
+                send(app, h, WM_KEYDOWN, VK_ESCAPE as _, Point::default())?;
+            }
+            pump(app)?;
+            ensure!(!app.panels.has(h), "选区未关闭");
+            ensure!(win::visible(root) == (!hide || state != HomeRestore::None), "主窗可见性错误 {state:?}");
+            ensure!(
+                (unsafe { IsIconic(root) } != 0) == (state == HomeRestore::Minimized),
+                "最小化状态错误 {state:?}"
+            );
+            if state == HomeRestore::Background || !hide {
+                ensure!(unsafe { GetActiveWindow() } != root, "后台主窗口抢占焦点");
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn verify(app: &mut App, f: &Factory, out: &std::path::Path) -> Result<()> {
+    let mut shot = pattern(1200, 740)?;
+    let p = Point::new(300, 240);
+    shot.solid(Rect::new(p.x, p.y, 1, 1), 0xff367be5);
+    let h = picker(app, shot.clone(), 2.)?;
+    let key = |a: &mut App, vk: u16| send(a, h, WM_KEYDOWN, vk as _, Point::default());
+    send(app, h, WM_MOUSEMOVE, 0, p.shift(-1, 0))?;
+    key(app, VK_RIGHT)?;
+    let frame = render::<Editor>(app, h, f, None)?;
+    // 默认 200% 时，260 px 方形预览从指针右下各 34 px 开始。
+    for y in 161..167 {
+        for x in 161..167 {
+            ensure!(frame.color(p.x + x, p.y + y) == 0xff367be5, "准星遮挡像素或倍率偏移");
+        }
+    }
+    // 复用同一绘制目标，连续经过屏幕四角再回到起点；逐帧新建位图会漏掉背景残留。
+    let mut motion = Ok(());
+    let after = f.image(shot.size(), |c| {
+        motion = (|| -> Result<()> {
+            for pt in (0..48).map(|i| Point::new(1199 - i * 25, 390 + (i * 29 % 350))).chain([
+                Point::new(1199, 0),
+                Point::new(0, 739),
+                Point::default(),
+                p,
+            ]) {
+                send(app, h, WM_MOUSEMOVE, 0, pt)?;
+                app.with::<Editor, _>(h, |ed, w, a| {
+                    w.controls.begin(shot.size(), 1.);
+                    ed.draw(c, &mut w.controls, a);
+                    w.controls.end();
+                })
+                .context("取色窗口提前关闭")?;
+            }
+            Ok(())
+        })();
+    })?;
+    motion?;
+    ensure!(after.bytes() == frame.bytes(), "连续移动后取色浮窗残留");
+    key(app, VK_C)?;
+    settle(app)?;
+    let text = Content::text("#367BE5\r\nrgb(54, 123, 229)");
+    ensure!(app.delivery.copied.last().unwrap().formats().eq(text.formats()), "微调后复制色值不一致");
+
+    let q = p.shift(600, 310);
+    drag(app, h, p, q)?;
+    let base = Rect::between(p, q);
+    let range = |a: &App| a.panels.get::<Editor>(h).unwrap().range;
+    for (vk, dx, dy) in [
+        (VK_LEFT, -1, 0),
+        (VK_W, -1, -1),
+        (VK_RIGHT, 0, -1),
+        (VK_S, 0, 0),
+        (VK_UP, 0, -1),
+        (VK_A, -1, -1),
+        (VK_DOWN, -1, 0),
+        (VK_D, 0, 0),
+    ] {
+        key(app, vk)?;
+        ensure!(range(app) == base.shift(dx, dy), "选区微调错位 {vk}");
+    }
+    render::<Editor>(app, h, f, None)?;
+    click::<Editor>(app, h, OPTIONS)?;
+    key(app, VK_DOWN)?;
+    key(app, VK_A)?;
+    ensure!(range(app) == base, "菜单导航移动了选区");
+    key(app, VK_ESCAPE)?;
+    send(app, h, WM_LBUTTONDOWN, 1, p.shift(70, 60))?;
+    key(app, VK_W)?;
+    ensure!(range(app) == base, "拖动过程中插入了键盘移动");
+    send(app, h, WM_LBUTTONUP, 0, p.shift(70, 60))?;
+    app.with::<Editor, _>(h, |ed, _, _| ed.prefs.color_key = "D".into());
+    let before = app.delivery.copied.len();
+    key(app, VK_D)?;
+    settle(app)?;
+    ensure!(range(app) == base && app.delivery.copied.len() == before + 1, "自定义取色键被选区移动占用");
+    app.with::<Editor, _>(h, |ed, _, _| ed.prefs.loupe = false);
+    key(app, VK_D)?;
+    key(app, VK_D)?;
+    key(app, VK_DOWN)?;
+    let shifted = base.shift(2, 1);
+    let ed = app.panels.get::<Editor>(h).unwrap();
+    ensure!(ed.target.is_some_and(|t| t.bounds == shifted), "移动后目标区域未更新");
+    let image = ed.doc.as_ref().unwrap().render(f, Default::default())?;
+    ensure!(image.bytes() == shot.crop(shifted)?.bytes(), "微调后输出像素错位");
+    app.with::<Editor, _>(h, |ed, _, _| {
+        let doc = ed.doc.as_mut().unwrap();
+        doc.redact(&[Rect::new(50, 50, 8, 8)], doc.revision, false)
+    })
+    .unwrap()?;
+    key(app, VK_RIGHT)?;
+    let masked = app.panels.get::<Editor>(h).unwrap().doc.as_ref().unwrap().render(f, Default::default())?;
+    ensure!(
+        masked.color(49, 50) == 0xff000000 && masked.color(57, 50) == image.color(58, 50),
+        "微调后隐私遮盖离开原始内容"
+    );
+    drag(app, h, shifted.center(), Point::new(0, 0))?;
+    key(app, VK_A)?;
+    key(app, VK_UP)?;
+    ensure!(range(app) == base.at(0, 0), "选区越过左上角");
+    drag(app, h, range(app).center(), Point::new(1199, 739))?;
+    key(app, VK_RIGHT)?;
+    key(app, VK_S)?;
+    ensure!(range(app) == base.at(1200 - base.w, 740 - base.h), "选区越过右下角");
+    render::<Editor>(app, h, f, None)?;
+    click::<Editor>(app, h, RADIUS)?;
+    let radius = app.panels.get::<Editor>(h).unwrap().frame.radius;
+    key(app, VK_LEFT)?;
+    ensure!(
+        app.panels.get::<Editor>(h).unwrap().frame.radius == radius - 1
+            && range(app) == base.at(1200 - base.w, 740 - base.h),
+        "滑杆获得焦点后方向键应调节圆角"
+    );
+    key(app, VK_ESCAPE)?;
+    for (w, height, d) in [(1366, 768, 1.), (1920, 1080, 1.25), (3200, 2000, 2.)] {
+        settings_sample(app, f, out, Rect::size(w, height), d)?;
+    }
+    Ok(())
+}
+
+/// 在真实设置页的“置”字上验收放大镜。画面与输入来自测试窗口，不读用户屏幕。
+fn settings_sample(app: &mut App, f: &Factory, out: &std::path::Path, screen: Rect, d: f32) -> Result<()> {
+    let size = Rect::size(672, 622).scaled(d);
+    let mut w = Window::popup("验收 · 取色底图", size, false)?;
+    app.home.page = Page::Settings;
+    app.home.section = 1;
+    let page = f.image(size, |c| {
+        w.controls.begin(size, d);
+        c.transform(d, 0., 0., || app.home.paint(c, &mut w.controls, &app.prefs, &app.keys));
+        w.controls.end();
+    })?;
+    let page = with_fields(page, &w)?;
+    let origin = Point::new((screen.w - size.w) / 2, ((screen.h - size.h) / 2).max((98. * d) as i32));
+    let mut shot = Pixels::new(screen.w, screen.h)?;
+    shot.solid(screen, 0xff34363a);
+    shot.blit(&page, size, origin);
+    let h = picker(app, shot, d)?;
+    let p = origin.shift((130. * d) as i32, (39. * d) as i32);
+    drag(app, h, origin, origin.shift(size.w, size.h))?;
+    send(app, h, WM_MOUSEMOVE, 0, p)?;
+    let frame = render::<Editor>(app, h, f, None)?;
+    let detail =
+        Rect::new(origin.x - (24. * d) as i32, origin.y - (50. * d) as i32, (360. * d) as _, (345. * d) as _);
+    fs::write(
+        out.join(format!("loupe-{}.png", (d * 100.) as i32)),
+        document::output::encode(&frame.crop(detail)?)?,
+    )?;
+    send(app, h, WM_KEYDOWN, VK_ESCAPE as _, Point::default())?;
+    Ok(())
+}

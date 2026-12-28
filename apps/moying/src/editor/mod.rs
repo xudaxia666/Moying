@@ -4,6 +4,7 @@ mod effects;
 pub(crate) mod icons;
 mod interaction;
 mod long_view;
+mod loupe;
 use crate::{
     app::App,
     delivery::{Destination, Export},
@@ -208,6 +209,56 @@ struct Adjust {
     dx: i32,
     dy: i32,
 }
+/// 截图临时隐藏主窗时，区分前台、后台和最小化。后两种状态也带有 WS_VISIBLE。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum HomeRestore {
+    None,
+    Foreground,
+    Background,
+    Minimized,
+}
+impl HomeRestore {
+    pub(crate) fn remember(home: HWND, front: HWND, hide: bool) -> Self {
+        if !hide || !win::visible(home) {
+            Self::None
+        } else if unsafe { IsIconic(home) } != 0 {
+            Self::Minimized
+        } else if front == home {
+            Self::Foreground
+        } else {
+            Self::Background
+        }
+    }
+    fn restore(self, root: &Window) {
+        if win::visible(root.hwnd) {
+            return;
+        }
+        match self {
+            Self::None => {}
+            Self::Foreground => root.show(),
+            Self::Minimized => unsafe {
+                ShowWindow(root.hwnd, SW_SHOWMINNOACTIVE);
+            },
+            Self::Background => unsafe {
+                // 只撤销截图时的隐藏，不改窗口层级，也不抢回其他应用的键盘焦点。
+                SetWindowPos(
+                    root.hwnd,
+                    null_mut(),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_SHOWWINDOW
+                        | SWP_NOACTIVATE
+                        | SWP_NOZORDER
+                        | SWP_NOOWNERZORDER
+                        | SWP_NOMOVE
+                        | SWP_NOSIZE,
+                );
+            },
+        }
+    }
+}
 pub struct Editor {
     pub mode: Mode,
     pub frozen: Option<Frozen>,
@@ -246,7 +297,7 @@ pub struct Editor {
     pub notice: Option<(String, Instant)>,
     pub completed: bool,
     pub restore_bar: Option<HWND>,
-    pub restore_home: bool,
+    pub(crate) restore_home: HomeRestore,
     pub first_click: Option<(Point, u32)>,
     tip: Option<(u32, Instant)>,
 }
@@ -299,7 +350,7 @@ impl Editor {
             notice: None,
             completed: false,
             restore_bar: None,
-            restore_home: false,
+            restore_home: HomeRestore::None,
             first_click: None,
             tip: None,
         }
@@ -455,8 +506,8 @@ impl Panel for Editor {
         if !app.exiting {
             if let Some(h) = self.restore_bar.take().filter(|&h| platform::valid_window(h)) {
                 app.restore_recorder(h)
-            } else if self.restore_home && !self.completed {
-                app.root.show()
+            } else if !self.completed {
+                self.restore_home.restore(&app.root)
             }
         }
     }
@@ -483,7 +534,7 @@ impl App {
         }
         let front = win::foreground();
         let hide = mode != Mode::Screenshot || self.prefs.hide_moying;
-        let restore_home = hide && win::visible(self.root.hwnd);
+        let restore_home = HomeRestore::remember(self.root.hwnd, front, hide);
         let restore_bar = if hide { self.hide_before_capture() } else { None };
         win::flush();
         let (frozen, mut w) = match Frozen::take(front, mode).and_then(|f| {
@@ -494,8 +545,8 @@ impl App {
             Err(e) => {
                 if let Some(h) = restore_bar {
                     self.restore_recorder(h)
-                } else if restore_home {
-                    self.root.show()
+                } else {
+                    restore_home.restore(&self.root)
                 }
                 return Err(e);
             }
