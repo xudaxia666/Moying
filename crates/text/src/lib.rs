@@ -1,5 +1,5 @@
 //! 本地识别和翻译只通过本机匿名管道传输原文。外部引擎由单独的显式发送动作调用。
-mod http;
+use platform::http;
 pub mod local;
 mod native;
 pub mod ocr;

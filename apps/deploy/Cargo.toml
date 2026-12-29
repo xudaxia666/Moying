@@ -6,6 +6,7 @@ license-file.workspace = true
 publish.workspace = true
 
 [dependencies]
+moying-update.workspace = true
 platform.workspace = true
 anyhow.workspace = true
 serde.workspace = true

@@ -6,6 +6,7 @@ SetCompressorDictSize 32
 !include "MUI2.nsh"
 !include "x64.nsh"
 !include "WinVer.nsh"
+!include "FileFunc.nsh"
 !define APPKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Moying"
 !define HOME "https://github.com/xudaxia666/Moying"
 Name "墨影"
@@ -45,6 +46,18 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 !insertmacro MUI_LANGUAGE "SimpChinese"
 
 Function .onInit
+  !ifndef VERIFY_ONLY
+    ; 两个条件同时满足才进入在线更新。参数缺失时不允许误走常规静默安装。
+    ${GetParameters} $0
+    ${If} $0 == "/MOYINGUPDATE"
+      ${If} $EXEFILE != "Moying.Update.exe"
+        Abort
+      ${EndIf}
+      SetSilent silent
+    ${ElseIf} $EXEFILE == "Moying.Update.exe"
+      Abort
+    ${EndIf}
+  !endif
   ${Unless} ${RunningX64}
     MessageBox MB_OK|MB_ICONSTOP "墨影需要 64 位 Windows。" /SD IDOK
     Abort
@@ -74,8 +87,13 @@ Section "墨影"
     ; 测试版与安装版分别编译，测试位置由 NSIS 的私有临时目录决定，拒绝外部安装路径。
     InitPluginsDir
     StrCpy $INSTDIR "$PLUGINSDIR\升级验收\墨影 测试"
+    !insertmacro RequireClosed
+  !else
+    ; 仅应用内下载副本使用这个文件名。旧进程须保持运行到新部署器完成预检。
+    ${If} $EXEFILE != "Moying.Update.exe"
+      !insertmacro RequireClosed
+    ${EndIf}
   !endif
-  !insertmacro RequireClosed
   SetShellVarContext current
   InitPluginsDir
   SetOutPath "$PLUGINSDIR\Moying"
@@ -83,6 +101,18 @@ Section "墨影"
   WriteUninstaller "$PLUGINSDIR\Moying\Uninstall-Moying.exe"
   SetOutPath "$PLUGINSDIR"
   File /oname=Moying.Deploy.exe "${DEPLOY}"
+  !ifndef VERIFY_ONLY
+    ${If} $EXEFILE == "Moying.Update.exe"
+      ; 安装位置由已核验的暂存目录决定，不能回落到默认安装路径或创建新的卸载项。
+      nsExec::ExecToStack /TIMEOUT=240000 '"$PLUGINSDIR\Moying.Deploy.exe" --update "$EXEDIR"'
+      Pop $0
+      Pop $1
+      ${If} $0 != 0
+        SetErrorLevel 4
+      ${EndIf}
+      Return
+    ${EndIf}
+  !endif
   nsExec::ExecToStack /TIMEOUT=240000 '"$PLUGINSDIR\Moying.Deploy.exe" --install "$INSTDIR"'
   Pop $0
   Pop $1

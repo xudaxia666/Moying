@@ -218,6 +218,7 @@ impl Ini {
             search: flag(F, "Enabled", true),
             auto_run: flag(G, "AutoRun", false),
             run_tip: flag(G, "RunTip", true),
+            check_updates: flag(G, "CheckForUpdates", true),
             tray_shot: flag(G, "TrayClickScreenshot", false),
             hide_moying: flag(S, "HideMoying", true),
             loupe: flag(S, "ShowPixelLoupe", true),
@@ -275,7 +276,8 @@ fn values(p: &Settings) -> Result<Entries> {
     let v = &p.recording;
     let t = &p.style;
     group!(G,"UiFontSize"=>p.font, "EnableHotKey"=>p.hotkeys,"AutoElevateScreenshotHotKey"=>p.auto_elevate,
-        "EnableScreenShot"=>p.screenshot,"HotKey"=>p.shot_key,"AutoRun"=>p.auto_run,"RunTip"=>p.run_tip,"TrayClickScreenshot"=>p.tray_shot);
+        "EnableScreenShot"=>p.screenshot,"HotKey"=>p.shot_key,"AutoRun"=>p.auto_run,"RunTip"=>p.run_tip,
+        "CheckForUpdates"=>p.check_updates,"TrayClickScreenshot"=>p.tray_shot);
     group!(F,"HotKey"=>p.search_key,"Enabled"=>p.search);
     group!(R,"HotKey"=>p.record_key,"PauseHotKey"=>p.pause_key,"Folder"=>v.folder,"FrameRate"=>v.fps,
         "WindowFrameRateMode"=>v.rate.code(),"SystemSound"=>v.speaker,"Microphone"=>v.mic,"Cursor"=>v.cursor,"ClickHighlight"=>v.clicks,
@@ -391,7 +393,9 @@ AdditionalPresets=[{"Folder":"D:\\a","Name":null},{"AutoSaveKey":null,"Folder":"
             let data = enc.encode(original).unwrap();
             fs::write(&cfg.0, &data).unwrap();
             let before = cfg.read().unwrap();
+            assert!(before.check_updates);
             let mut a = before.clone();
+            a.check_updates = false;
             a.font = 16;
             let change = cfg.prepare(&before, &a).unwrap();
             fs::write(&cfg.0, enc.encode(&original.replace("=yes", "=changed")).unwrap()).unwrap();
@@ -406,6 +410,7 @@ AdditionalPresets=[{"Folder":"D:\\a","Name":null},{"AutoSaveKey":null,"Folder":"
             );
             assert_eq!(enc.encode(&s).unwrap(), now);
             assert_eq!(saved.font, 16);
+            assert!(!cfg.read().unwrap().check_updates);
             a.font = 18;
             assert!(cfg.save(&before, &a).is_err());
             a.font = 14;

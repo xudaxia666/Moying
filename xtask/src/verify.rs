@@ -74,6 +74,7 @@ pub fn run(root: &Path, flags: &[String]) -> Result<()> {
     for action in [
         "windows",
         "scales",
+        "updates",
         "annotation",
         "pin",
         "history",

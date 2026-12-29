@@ -45,6 +45,9 @@ impl Panels {
     pub fn any_busy(&self) -> bool {
         self.map.values().any(|v| v.panel.busy())
     }
+    pub fn any_visible(&self) -> bool {
+        self.map.keys().any(|&h| win::visible(h))
+    }
     pub fn has_modal(&self) -> bool {
         self.map
             .keys()

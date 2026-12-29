@@ -1,10 +1,10 @@
-# 墨影 2.0.4 · 截图、录屏与文件搜索
+# 墨影 2.0.5 · 截图、录屏与文件搜索
 
 <img src="assets/moying.png" width="80" alt="墨影图标" align="right" />
 
 墨影是 Windows x64 桌面工具。框选或点选窗口后可以标注、打码、取字、翻译、贴图和滚动长截，也能录制视频、浏览历史图片组和搜索本机文件。界面与服务均用 Rust 实现，窗口采用 Win32，绘制使用 Direct2D 和 DirectWrite。
 
-[下载最新版](https://github.com/xudaxia666/Moying/releases/latest) · [安装与回退](docs/upgrade.md) · [截图与打码](docs/screenshot-parity.md) · [OCR 和翻译](docs/language.md) · [构建与测试](#构建与测试) · [验收记录](docs/validation-2.0.4.md)
+[下载最新版](https://github.com/xudaxia666/Moying/releases/latest) · [更新与回退](docs/upgrade.md) · [截图与打码](docs/screenshot-parity.md) · [OCR 和翻译](docs/language.md) · [构建与测试](#构建与测试) · [验收记录](docs/validation-2.0.5.md)
 
 <p>
   <img src="docs/images/launcher-home.png" width="38%" alt="墨影首页的六个入口" />
@@ -15,18 +15,24 @@
 
 支持 Windows 10 / 11 x64。录制使用 Windows 媒体组件，N/KN 版需要媒体功能包。窗口录制依赖系统图形捕获支持。目标窗口禁止捕获时不会改录它后面的桌面。
 
-- **安装版**　运行 `Moying-2.0.4-win-x64-Setup.exe`。安装在当前用户目录，附带开始菜单入口和卸载程序。升级时，先保存编辑或录制内容并从托盘退出旧版，再选择旧目录。核实过的旧程序文件会备份到相邻的独立回退目录。
-- **免安装版**　将 `Moying-2.0.4-win-x64-Portable.zip` 解压到新的可写目录，保留 `native`、`licenses` 和配套文件，运行 `Moying\Moying.exe`。切换目录时，按需带上个人配置、打码规则和程序旁的离线翻译模型。
+- **安装版**　运行 `Moying-2.0.5-win-x64-Setup.exe`。安装在当前用户目录，附带开始菜单入口和卸载程序。手动升级时，先保存编辑或录制内容并从托盘退出旧版，再选择旧目录。核实过的旧程序文件会备份到相邻的独立回退目录。
+- **免安装版**　将 `Moying-2.0.5-win-x64-Portable.zip` 解压到新的可写目录，保留 `native`、`licenses` 和配套文件，运行 `Moying\Moying.exe`。切换目录时，按需带上个人配置、打码规则和程序旁的离线翻译模型。
 
 - **并行预览**　如果旧版还在运行，可以用 `Moying.exe --preview` 试用。它使用程序旁的 `PreviewData` 目录，不接管启动项、长期授权或系统服务。预览中主动执行的复制、保存、分享或联网动作仍然有效。
 
-两个包都附带本地中英文识别资源与所需原生库。可用 `Get-FileHash` 核对对应的 `.sha256`。主程序旁的 `Moying.sig` 用于热键助手核验，安装包没有 Windows Authenticode 签名。
+两个包都附带本地中英文识别资源与所需原生库。可用 `Get-FileHash` 核对对应的 `.sha256`。主程序旁的 `Moying.sig` 用于核对发布身份。在线更新会验证安装包的独立签名 `Setup.exe.sig`。安装包没有 Windows Authenticode 签名。
 
 双击 `Moying.exe` 或单击托盘图标打开墨影。同一 Windows 用户在同一登录会话中共享一个托盘实例。再次双击其他目录里的墨影会调出已运行的实例，重复以 `--tray` 启动会静默退出。通用设置中可以选择让托盘单击直接截图。
 
 在「通用设置」顶部可以预览小号（13 px）、标准（14 px，默认）、大号（16 px）或特大（18 px）。点击「保存设置」后生效。小屏高缩放时可用滚轮、Page Up 和 Page Down 浏览设置。界面字号不改变导出图中文字、序号和水印的大小。
 
 在「通用设置」左下角点击「关于墨影」可[查看版本和作者](docs/images/launcher-about.png)。点击作者名或项目仓库地址会用默认浏览器打开对应的 GitHub 页面。点击返回箭头或按 Esc 即可回到设置，之前展开的分组和未保存的修改都会保留。
+
+### 在线更新
+
+**2.0.4 及更早版本请先手动升级一次。** 从 2.0.5 起，正式版在启动约 15 秒后、常驻期间每 24 小时向 GitHub Releases 检查一次新版本。可在「通用设置 → 启动与托盘」关闭自动检查，也可在「关于墨影」或托盘右键菜单中手动检查。
+
+点击更新提醒或首页的「版本更新」，查看更新摘要和下载大小。可以稍后提醒、跳过此版本，或选择「更新并重启」。下载时可以取消。安装前请先保存或取消未提交的设置，结束截图、录制并关闭其他墨影窗口。安装版和免安装版都会保留原目录的配置、规则、模型和个人文件，免安装版不会新增卸载登记。详见[在线更新与失败处理](docs/upgrade.md#在线更新)。
 
 ### 开机启动和配置
 
@@ -274,7 +280,7 @@ cargo test --locked --offline --workspace --features qa
 cargo xtask verify
 cargo xtask package --dev --verify
 cargo xtask audit --dev
-cargo xtask smoke artifacts/Moying-2.0.4-win-x64-dev-Portable.zip
+cargo xtask smoke artifacts/Moying-2.0.5-win-x64-dev-Portable.zip
 ```
 
 ### 生成安装版和免安装版
@@ -283,6 +289,15 @@ cargo xtask smoke artifacts/Moying-2.0.4-win-x64-dev-Portable.zip
 - 发布构建使用 `cargo xtask package --verify`。打包器向 Windows CNG 请求本机已有的不可导出发布密钥签名。找不到密钥时停止，不创建新密钥。正式包不含验收模式。
 - `cargo xtask audit` 依赖 7-Zip，只解包核对文件、组件摘要、PE 原生入口、热键身份和嵌套索引服务。`cargo xtask smoke <ZIP路径>` 会测试独立副本的静默启动、热键、内存和退出。
 - `cargo xtask preview` 只在本地的 `artifacts` 目录创建指向完整免安装副本的预览快捷方式。构建与打包均不会上传、发布或替换在用程序。
+
+### GitHub Releases 发版
+
+正式打包后用 `cargo xtask audit` 核对安装包、免安装包和更新签名。使用与产品版本一致的标签，例如 `v2.0.5`。将以下 5 个文件放在同一个 Release 中。建议先以草稿上传完整，再发布为最新正式版。开头几行写面向用户的更新要点，墨影会提取为纯文本摘要。
+
+- `Moying-2.0.5-win-x64-Setup.exe`、`Moying-2.0.5-win-x64-Setup.exe.sig` 及 `Moying-2.0.5-win-x64-Setup.exe.sha256`
+- `Moying-2.0.5-win-x64-Portable.zip` 及 `Moying-2.0.5-win-x64-Portable.zip.sha256`
+
+客户端使用 GitHub 的[最新正式发行版接口](https://docs.github.com/en/rest/releases/releases#get-the-latest-release)。安装程序与独立签名必须来自同一次打包，缺少任一文件时不提供在线安装。开发包和并行预览不自动联网检查。
 
 ## 许可与署名
 

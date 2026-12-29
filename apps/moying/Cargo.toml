@@ -15,6 +15,7 @@ name = "Moying"
 path = "src/main.rs"
 
 [dependencies]
+moying-update.workspace = true
 moying-hotkey = { path = "../hotkey" }
 platform.workspace = true
 settings.workspace = true

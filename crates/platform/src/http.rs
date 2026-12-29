@@ -1,14 +1,19 @@
-//! 只向用户明确选定的服务发送请求。禁用自动重定向、Cookie、系统凭据及跨引擎重试。
-use crate::worker::{check, Cancel};
+//! 禁用自动重定向、Cookie 和系统凭据。只有公开发行包下载可显式跟随受限的 HTTPS 跳转。
+use crate::wide;
 use anyhow::{bail, ensure, Context, Result};
-use platform::wide;
 use std::{
     ffi::c_void,
     net::IpAddr,
     ptr::{null, null_mut},
+    sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
 };
 use windows_sys::Win32::Networking::WinHttp::*;
+
+fn check(cancel: &AtomicBool) -> Result<()> {
+    ensure!(!cancel.load(Ordering::Acquire), "已取消");
+    Ok(())
+}
 
 pub struct Url {
     host: String,
@@ -85,9 +90,19 @@ impl Request {
     pub fn execute(
         &self,
         max: u64,
-        cancel: &Cancel,
+        cancel: &AtomicBool,
         mut receive: impl FnMut(&[u8]) -> Result<()>,
     ) -> Result<()> {
+        self.send(max, cancel, &mut receive, false)?;
+        Ok(())
+    }
+    fn send(
+        &self,
+        max: u64,
+        cancel: &AtomicBool,
+        receive: &mut impl FnMut(&[u8]) -> Result<()>,
+        github: bool,
+    ) -> Result<Option<String>> {
         let url = Url::parse(&self.url, false)?;
         check(cancel)?;
         let end = Instant::now() + Duration::from_secs(if self.body.is_none() { 180 } else { 90 });
@@ -95,7 +110,8 @@ impl Request {
             let access =
                 if url.local { WINHTTP_ACCESS_TYPE_NO_PROXY } else { WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY };
             let session = Internet::new(WinHttpOpen(wide("Moying/2.0").as_ptr(), access, null(), null(), 0))?;
-            ensure!(WinHttpSetTimeouts(session.0, 15000, 15000, 20000, 90000) != 0, "无法设置请求超时。");
+            let timeout = if github { 20000 } else { 90000 };
+            ensure!(WinHttpSetTimeouts(session.0, 15000, 15000, 20000, timeout) != 0, "无法设置请求超时。");
             let conn = Internet::new(WinHttpConnect(session.0, wide(&url.host).as_ptr(), url.port, 0))?;
             let method = wide(if self.body.is_some() { "POST" } else { "GET" });
             let req = Internet::new(WinHttpOpenRequest(
@@ -126,10 +142,12 @@ impl Request {
                 len,
                 0,
             ) != 0;
-            ensure!(
-                sent && WinHttpReceiveResponse(req.0, null_mut()) != 0,
-                "连接失败或超时，服务端可能已处理，请核实后再重试。"
-            );
+            if !sent || WinHttpReceiveResponse(req.0, null_mut()) == 0 {
+                if github {
+                    bail!("暂时无法连接 GitHub，请检查网络后重试。");
+                }
+                bail!("连接失败或超时，服务端可能已处理，请核实后再重试。");
+            }
             let mut status = 0u32;
             let mut n = 4u32;
             ensure!(
@@ -143,7 +161,25 @@ impl Request {
                 ) != 0,
                 "无法读取服务响应。"
             );
-            if !(200..300).contains(&status) {
+            if github && matches!(status, 301 | 302 | 303 | 307 | 308) {
+                let mut location = vec![0u16; 8192];
+                let mut size = (location.len() * 2) as u32;
+                ensure!(
+                    WinHttpQueryHeaders(
+                        req.0,
+                        WINHTTP_QUERY_LOCATION,
+                        null(),
+                        location.as_mut_ptr().cast(),
+                        &mut size,
+                        null_mut()
+                    ) != 0,
+                    "未能读取 GitHub 下载地址。"
+                );
+                return Ok(Some(String::from_utf16(&location[..size as usize / 2])?));
+            }
+            if github {
+                ensure!(status == 200, "GitHub 返回 HTTP {status}，请稍后重试。");
+            } else if !(200..300).contains(&status) {
                 let why = match status {
                     401 | 403 => "请检查密钥和服务权限",
                     429 => "请求过于频繁或额度不足",
@@ -173,8 +209,44 @@ impl Request {
             }
             check(cancel)?;
         }
-        Ok(())
+        Ok(None)
     }
+}
+
+fn github_host(raw: &str, redirect: bool) -> Result<()> {
+    let url = Url::parse(raw, false)?;
+    ensure!(
+        url.secure
+            && url.port == 443
+            && if redirect {
+                matches!(
+                    url.host.as_str(),
+                    "release-assets.githubusercontent.com" | "objects.githubusercontent.com"
+                )
+            } else {
+                matches!(url.host.as_str(), "github.com" | "api.github.com")
+            },
+        "已阻止非 GitHub 发行地址。"
+    );
+    Ok(())
+}
+
+/// 不接收自定义请求头和凭证。签名下载地址只在内存中使用，不写日志。
+pub fn github_get(
+    mut url: String,
+    max: u64,
+    cancel: &AtomicBool,
+    mut receive: impl FnMut(&[u8]) -> Result<()>,
+) -> Result<()> {
+    for hop in 0..=3 {
+        github_host(&url, hop != 0)?;
+        let req = Request::get(url);
+        match req.send(max, cancel, &mut receive, true)? {
+            Some(next) => url = next,
+            None => return Ok(()),
+        }
+    }
+    bail!("GitHub 下载跳转次数过多。")
 }
 #[cfg(test)]
 mod tests {
@@ -202,6 +274,19 @@ mod tests {
         }
     }
     #[test]
+    fn release_redirects_are_restricted_to_github_assets() {
+        assert!(github_host("https://release-assets.githubusercontent.com/a?x=1", true).is_ok());
+        for url in [
+            "https://release-assets.githubusercontent.com.test/a",
+            "https://release-assets.githubusercontent.com@localhost/a",
+            "https://objects.githubusercontent.com:444/a",
+            "http://127.0.0.1/a",
+            "https://github.com/a",
+        ] {
+            assert!(github_host(url, true).is_err());
+        }
+    }
+    #[test]
     fn redirection_not_replayed() {
         use std::{
             io::{Read, Write},
@@ -218,7 +303,7 @@ mod tests {
         });
         let req = Request { url, headers: String::new(), body: Some(b"sample".to_vec()) };
         assert!(req
-            .execute(1024, &crate::worker::token(), |_| Ok(()))
+            .execute(1024, &AtomicBool::new(false), |_| Ok(()))
             .unwrap_err()
             .to_string()
             .contains("307"));

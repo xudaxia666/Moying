@@ -1,4 +1,9 @@
-use crate::{hotkeys::Registry, startup::Startup};
+pub(crate) mod about;
+use crate::{
+    hotkeys::Registry,
+    startup::Startup,
+    update::{Action, Updater},
+};
 use anyhow::{bail, ensure, Result};
 use platform::{shell, Point, Rect};
 use settings::{FrameRate, Grouping, HistoryLayout, Key, Preset, Settings, TimeDisplay};
@@ -23,6 +28,7 @@ const SAVE: u32 = 11;
 const CANCEL: u32 = 12;
 const AUTHOR: u32 = 13;
 const REPO: u32 = 14;
+const SHOW_UPDATE: u32 = 15;
 const FONT: u32 = 20;
 const TAB: u32 = 30;
 const HOTKEYS: u32 = 40;
@@ -66,6 +72,7 @@ const CLICK_TRAY: u32 = 91;
 const TIP: u32 = 92;
 const USE_SHOT: u32 = 93;
 const USE_SEARCH: u32 = 94;
+const CHECK_UPDATES: u32 = 95;
 const CLEAR: u32 = 100;
 const SIZES: [i32; 4] = [13, 14, 16, 18];
 const FPS_OPTIONS: [&str; 3] = ["15 帧/秒", "30 帧/秒", "60 帧/秒"];
@@ -95,6 +102,7 @@ pub enum Intent {
     Authorize,
     Revoke,
     CacheSize,
+    Update(Action),
 }
 #[derive(Default)]
 pub struct Art {
@@ -202,6 +210,7 @@ pub fn keys(c: &Canvas, r: Rect, s: &str, font: i32, right: bool, active: bool, 
 }
 
 pub struct Home {
+    pub updates: Updater,
     pub page: Page,
     pub art: Art,
     pub draft: Settings,
@@ -224,6 +233,7 @@ pub struct Home {
 impl Home {
     pub fn new(p: &Settings, preview: bool) -> Self {
         Self {
+            updates: Updater::default(),
             page: Page::Home,
             art: Default::default(),
             draft: p.clone(),
@@ -257,11 +267,18 @@ impl Home {
         self.key_error = 0;
         self.edited.clear();
     }
+    pub fn unsaved(&self) -> bool {
+        let mut baseline = self.original.clone();
+        if self.startup.editable {
+            baseline.auto_run = self.startup.current;
+        }
+        self.draft != baseline
+    }
     pub fn layout(&self, root: &Window, warning: bool) {
         let (w, h) = match self.page {
             Page::Home => (428, 450 + if warning { 32 } else { 0 }),
             Page::Settings => (672, 622),
-            Page::About => (504, 306),
+            Page::About => about::SIZE,
         };
         let r = root.bounds();
         let b = win::work(r.center()).inflate(-8);
@@ -292,39 +309,7 @@ impl Home {
                 self.art.header(c, u, self.page, 62, px, "通用设置");
                 self.settings(c, u, px)
             }
-            Page::About => {
-                self.art.header(c, u, self.page, 62, px, "关于墨影");
-                if let Some(logo) = &self.art.logo {
-                    c.image(logo, Rect::new(30, 89, 58, 58))
-                }
-                c.text("墨影", Rect::new(104, 83, 120, 38), Font::body(px + 7).bold(), INK);
-                c.label("截图与录屏", Rect::new(104, 119, 140, 30), px - 1, MUTED);
-                c.text(
-                    concat!("v", env!("CARGO_PKG_VERSION")),
-                    Rect::new(240, 88, u.area.w - 272, 58),
-                    Font::body(px).right(),
-                    MUTED,
-                );
-                for (i, (id, label, value)) in
-                    [(AUTHOR, "原作者", "xudaxia666"), (REPO, "项目仓库", REPOSITORY)].into_iter().enumerate()
-                {
-                    let r = Rect::new(20, 172 + i as i32 * 56, u.area.w - 40, 56);
-                    if u.hot(r) {
-                        c.fill(r, HOVER)
-                    }
-                    c.fill(Rect::new(r.x, r.y, r.w, 1), DIVIDER);
-                    c.label(label, Rect::new(32, r.y, 96, 56), px, INK);
-                    c.text(
-                        value,
-                        Rect::new(120, r.y, r.w - 140, 56),
-                        Font::body(px - 1).right(),
-                        if u.hot(r) { RED } else { INK },
-                    );
-                    c.icon(0xe8a7, Rect::new(r.right() - 31, r.y, 27, 56), 12, MUTED);
-                    u.tip(id, r, value)
-                }
-                c.fill(Rect::new(20, 284, u.area.w - 40, 1), DIVIDER);
-            }
+            Page::About => self.about(c, u, px, p.check_updates),
         }
         u.focus_ring(c)
     }
@@ -474,15 +459,23 @@ impl Home {
         c.fill(foot, if u.hot(foot) { 0x383636 } else { DARK });
         c.icon(0xe713, Rect::new(18, foot.y, 32, footer), 22, WHITE);
         c.label("通用设置", Rect::new(60, foot.y, 130, footer), px, WHITE);
-        c.icon(0xe76c, Rect::new(w - 42, foot.y, 34, footer), 15, WHITE);
-        u.hit(SETTINGS, foot)
+        if self.updates.release.is_some() {
+            let badge = Rect::new(w - 134, foot.y, 134, footer);
+            c.dot((badge.x + 16) as f32, badge.center().y as f32, 3.5, 0xff8c76);
+            c.label("版本更新", Rect::new(badge.x + 28, foot.y, 80, footer), px - 1, WHITE);
+            u.hit(SETTINGS, Rect::new(0, foot.y, badge.x, footer));
+            u.hit(SHOW_UPDATE, badge);
+        } else {
+            u.hit(SETTINGS, foot)
+        }
+        c.icon(0xe76c, Rect::new(w - 36, foot.y, 30, footer), 15, WHITE);
     }
     fn settings(&mut self, c: &Canvas, u: &mut Controls, px: i32) {
         let w = u.area.w;
         let bottom = u.area.h - 82;
         let compact = bottom - 62 < 334;
         let x = if w >= 640 { 208 } else { 174 };
-        let extent = if compact { [477, 540, 422, 386, 458][self.section.min(4) as usize] } else { 540 };
+        let extent = if compact { [477, 540, 422, 425, 458][self.section.min(4) as usize] } else { 540 };
         self.scroll_max = (extent - bottom).max(0);
         self.scroll = self.scroll.clamp(0, self.scroll_max);
         let top = 62 - self.scroll;
@@ -828,6 +821,7 @@ impl Home {
             (TIP, "启动时提示", p.run_tip),
             (USE_SHOT, "启用截图", p.screenshot),
             (USE_SEARCH, "启用文件搜索", p.search),
+            (CHECK_UPDATES, "自动检查更新（GitHub）", p.check_updates),
         ]
         .into_iter()
         .enumerate()
@@ -1116,6 +1110,11 @@ impl Home {
         let anchor = w.controls.anchor(action);
         let warning = !hk.warning.is_empty();
         w.repaint();
+        if self.page == Page::About {
+            if let Some(action) = about::action(action) {
+                return Ok(Intent::Update(action));
+            }
+        }
         match action {
             CLOSE => {
                 w.controls.clear();
@@ -1129,6 +1128,7 @@ impl Home {
             }
             SETTINGS => return Ok(Intent::Settings),
             ABOUT => self.switch(w, Page::About, p, warning),
+            SHOW_UPDATE => return Ok(Intent::Update(Action::Show)),
             AUTHOR => shell::open(hwnd, AUTHOR_URL)?,
             REPO => shell::open(hwnd, REPOSITORY)?,
             SHOT => return Ok(Intent::Shot),
@@ -1260,6 +1260,7 @@ impl Home {
             TIP => self.draft.run_tip ^= true,
             USE_SHOT => self.draft.screenshot ^= true,
             USE_SEARCH => self.draft.search ^= true,
+            CHECK_UPDATES => self.draft.check_updates ^= true,
             _ => {}
         }
         Ok(Intent::None)
@@ -1358,6 +1359,7 @@ pub fn verify(app: &mut crate::app::App, out: &std::path::Path, f: &ui::Factory)
                     0 => &[HOTKEYS, SHOT_KEY, REC_KEY, COLOR_KEY],
                     1 => &[NAME, ADD, DIR, CHOOSE, HIST_KEY, LOUPE, DBL, PIN],
                     2 => &[REC_PATH, FPS, RATE, MIC, SOUND, COPY],
+                    3 => &[CHECK_UPDATES],
                     4 => &[CLEAR],
                     _ => &[],
                 };

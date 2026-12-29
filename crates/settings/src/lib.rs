@@ -184,6 +184,7 @@ pub struct Settings {
     pub search: bool,
     pub auto_run: bool,
     pub run_tip: bool,
+    pub check_updates: bool,
     pub tray_shot: bool,
     pub hide_moying: bool,
     pub loupe: bool,

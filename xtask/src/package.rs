@@ -257,8 +257,14 @@ pub fn package(root: &Path, signed: bool, verify: bool) -> Result<()> {
     fs::copy("installer/Portable-Readme.txt", payload.join("免安装版说明.txt"))?;
     let portable = work.join(format!("{name}-Portable.zip"));
     archive(&payload, &portable)?;
+    let proof = signed.then(|| sign::installer(&installer)).transpose()?;
     publish(&installer, &artifacts)?;
     publish(&portable, &artifacts)?;
+    if let Some(proof) = proof {
+        let file = format!("{name}-Setup.exe.sig");
+        fs::write(artifacts.join(&file), proof)?;
+        println!("GitHub Releases 在线更新签名    {file}");
+    }
     let next = artifacts.join(if signed { "Moying" } else { "Moying-dev" });
     if next.try_exists()? {
         // 不覆盖用户可能已运行或个性化的免安装副本。先把整个副本保存在独立目录。

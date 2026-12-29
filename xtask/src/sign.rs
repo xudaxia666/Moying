@@ -23,6 +23,18 @@ fn number(key: NCRYPT_KEY_HANDLE, property: *const u16) -> Result<u32> {
 }
 pub fn sign(app: &Path) -> Result<()> {
     let hash = moying_hotkey::signing_hash(app).ok_or_else(|| anyhow::anyhow!("无法读取原生宿主。"))?;
+    fs::write(app.with_extension("sig"), sign_hash(&hash)?)?;
+    Ok(())
+}
+
+pub fn installer(setup: &Path) -> Result<[u8; 136]> {
+    let hash = moying_update::signing_hash(moying_update::VERSION, fs::File::open(setup)?)?;
+    let proof = sign_hash(&hash)?;
+    moying_update::verify_setup(moying_update::VERSION, fs::File::open(setup)?, &proof)?;
+    Ok(proof)
+}
+
+fn sign_hash(hash: &[u8; 32]) -> Result<[u8; 136]> {
     let mut bytes = [0u8; 136];
     unsafe {
         let mut provider = 0;
@@ -74,8 +86,7 @@ pub fn sign(app: &Path) -> Result<()> {
                 && n == 64,
             "发布签名失败。"
         );
-        ensure!(moying_hotkey::verify_signature(&bytes, &hash), "发布签名与宿主摘要不匹配。");
+        ensure!(moying_hotkey::verify_signature(&bytes, hash), "发布签名与制品摘要不匹配。");
     }
-    fs::write(app.with_extension("sig"), bytes)?;
-    Ok(())
+    Ok(bytes)
 }

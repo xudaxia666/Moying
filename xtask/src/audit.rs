@@ -91,6 +91,17 @@ fn compare(dir: &Path, stage: &Path, signed: bool) -> Result<String> {
         );
     }
     verify_pe(&setup, false)?;
+    if signed {
+        let proof = fs::read(dir.join(format!("{name}-Setup.exe.sig")))?;
+        let check =
+            |version, proof: &[u8]| moying_update::verify_setup(version, fs::File::open(&setup)?, proof);
+        check(moying_update::VERSION, &proof)?;
+        ensure!(check("0.0.0", &proof).is_err(), "更新签名未绑定目标版本");
+        let mut edited = proof;
+        edited[90] ^= 1;
+        ensure!(check(moying_update::VERSION, &edited).is_err(), "错误更新签名未被拒绝");
+        println!("在线更新安装包签名、版本和篡改拒绝检查通过。");
+    }
     let zip = stage.join("zip");
     let nsis = stage.join("nsis");
     let service = stage.join("service");
@@ -129,6 +140,7 @@ fn compare(dir: &Path, stage: &Path, signed: bool) -> Result<String> {
     }
     let host = zip.join("Moying.exe");
     if signed {
+        moying_update::verify_host(&zip)?;
         let signature = fs::read(zip.join("Moying.sig"))?;
         let mut digest = moying_hotkey::signing_hash(&host).context("未能读取宿主")?;
         ensure!(moying_hotkey::verify_signature(&signature, &digest), "热键身份签名无效");

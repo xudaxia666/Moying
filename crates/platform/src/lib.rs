@@ -3,6 +3,7 @@
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 pub mod clipboard;
 pub mod geometry;
+pub mod http;
 pub mod pixels;
 pub mod security;
 pub mod shell;

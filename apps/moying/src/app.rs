@@ -117,6 +117,7 @@ impl App {
         self.add_tray()?;
         self.automatic_hotkey(None)?;
         self.resume_search();
+        self.schedule_updates();
         if !silent {
             self.open_home(Page::Home)
         } else if self.prefs.run_tip {
@@ -181,6 +182,7 @@ impl App {
         self.command(cmd)
     }
     pub fn balloon(&self, title: &str, message: &str) {
+        self.home.updates.balloon.set(false);
         let mut n = self.tray();
         n.uFlags = NIF_INFO;
         n.dwInfoFlags = NIIF_INFO;
@@ -198,6 +200,8 @@ impl App {
             WM_TIMER if e.w == crate::find::VOLUMES => self.poll_volumes(),
             WM_TIMER if e.w == 101 => self.shares.sweep(),
             WM_TIMER if e.w == crate::delivery::CLIP_TIMER => self.pump_clipboard(),
+            WM_TIMER if e.w == crate::update::CHECK_TIMER => self.auto_check(),
+            WM_TIMER if e.w == crate::update::APPLY_TIMER => self.poll_installer(),
             WM_HOTKEY => {
                 if let Some((key, cmd)) = self.keys.key_for(e.w as _) {
                     self.dispatch_key(key, cmd)?
@@ -213,6 +217,7 @@ impl App {
                     }
                 }
                 WM_RBUTTONUP | WM_CONTEXTMENU => self.tray_menu()?,
+                NIN_BALLOONUSERCLICK if self.home.updates.balloon.replace(false) => self.show_update(),
                 _ => {}
             },
             win::WAKE => {
@@ -334,6 +339,7 @@ impl App {
                     && !platform::security::elevated(),
             )
             .add("打开录屏目录")
+            .add(self.home.updates.menu())
             .sep()
             .add("退出墨影");
         match menu.show(self.root.hwnd, win::cursor()) {
@@ -352,8 +358,15 @@ impl App {
             Some(7) => self.open_home(Page::Settings),
             Some(8) => self.temporary_hotkey()?,
             Some(9) => self.intent(Intent::Folder)?,
-            Some(11) => {
+            Some(10) => {
+                self.show_update();
+                if self.home.updates.release.is_none() {
+                    self.check_update(false)
+                }
+            }
+            Some(12) => {
                 if self.delivery.busy()
+                    || self.home.updates.installing()
                     || self.panels.any_busy()
                     || self.search.clearing
                     || self.home.grant_busy
@@ -408,6 +421,7 @@ impl App {
             Intent::Record => self.select(capture::Mode::Recording, None)?,
             Intent::Authorize => self.authorize(true)?,
             Intent::Revoke => self.authorize(false)?,
+            Intent::Update(action) => self.update_action(action),
         }
         Ok(())
     }
@@ -463,6 +477,9 @@ impl App {
         self.suspend_recorder()
     }
     fn after_settings(&mut self, old: &Settings) -> Result<()> {
+        if old.check_updates != self.prefs.check_updates {
+            self.schedule_updates()
+        }
         if old.font != self.prefs.font
             || old.presets != self.prefs.presets
             || old.layout != self.prefs.layout

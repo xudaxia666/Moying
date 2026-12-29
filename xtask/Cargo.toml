@@ -6,6 +6,7 @@ publish.workspace = true
 license-file.workspace = true
 
 [dependencies]
+moying-update.workspace = true
 platform.workspace = true
 moying-hotkey = { path = "../apps/hotkey" }
 anyhow.workspace = true

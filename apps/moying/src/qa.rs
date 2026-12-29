@@ -1,5 +1,6 @@
 //! 仅测试构建启用。所有样本从模板生成，不触及正式启动项、用户剪贴板和快捷键。
 pub(crate) mod picker;
+mod updates;
 use crate::{app::App, home::Page};
 use anyhow::Result;
 use platform::{Pixels, Rect};
@@ -85,6 +86,9 @@ fn run(out: &std::path::Path, _args: &[String]) -> Result<()> {
     app.prefs.recording.folder = r"D:\演示\墨影录屏".into();
     app.home.reset(&app.prefs);
     let f = Factory::new()?;
+    if _args.get(1).is_some_and(|s| s == "updates") {
+        return updates::render(&app, out, &f);
+    }
     if _args.get(1).is_some_and(|s| s == "annotation") {
         return verify_annotation(&mut app, out, &f);
     }
@@ -131,7 +135,7 @@ fn run(out: &std::path::Path, _args: &[String]) -> Result<()> {
         ("record", Page::Settings, 672, 622),
         ("tray", Page::Settings, 672, 622),
         ("cache", Page::Settings, 672, 622),
-        ("about", Page::About, 504, 306),
+        ("about", Page::About, crate::home::about::SIZE.0, crate::home::about::SIZE.1),
     ]
     .into_iter()
     .enumerate()
@@ -665,6 +669,8 @@ fn verify_windows(app: &mut App, out: &std::path::Path) -> Result<()> {
     ensure!(unsafe { IsIconic(root) } == 0, "未从最小化恢复");
     activate(app, crate::home::SETTINGS)?;
     ensure!(app.home.page == Page::Settings, "通用设置未打开");
+    updates::interact(app, activate)?;
+    report.push_str("关于页保留草稿，检查更新、稍后提醒、跳过版本和下载取消命中通过\n");
     let key = Key { mods: MOD_CONTROL | MOD_ALT | MOD_SHIFT, vk: VK_F24 as u32 };
     let mut prefs = app.prefs.clone();
     prefs.hotkeys = true;

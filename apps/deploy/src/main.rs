@@ -1,6 +1,7 @@
 //! 安装器的文件事务。新版本从空目录校验，升级仅移走已核实归属的文件。
 //! 不扫描个人模型、截图、视频或配置内容。回退时保留安装后的用户数据。
 #![windows_subsystem = "windows"]
+mod update;
 use anyhow::{bail, ensure, Context, Result};
 use platform::storage::{hex, is_link, sha256};
 use serde::{Deserialize, Serialize};
@@ -212,6 +213,9 @@ fn new_backup(dir: &Path) -> Result<PathBuf> {
 }
 
 fn deploy(source: &Path, target: &Path) -> Result<Option<PathBuf>> {
+    deploy_files(source, target, source.join(UNINSTALL).is_file())
+}
+fn deploy_files(source: &Path, target: &Path, installed: bool) -> Result<Option<PathBuf>> {
     check_dirs(target)?;
     check_dirs(source)?;
     ensure!(
@@ -220,7 +224,7 @@ fn deploy(source: &Path, target: &Path) -> Result<Option<PathBuf>> {
     );
     let mut incoming = manifest(source)?;
     incoming.insert(MANIFEST.into(), fingerprint(&source.join(MANIFEST))?);
-    if source.join(UNINSTALL).is_file() {
+    if installed {
         incoming.insert(UNINSTALL.into(), fingerprint(&source.join(UNINSTALL))?);
     }
     closed(target)?;
@@ -394,6 +398,7 @@ fn run() -> Result<()> {
                 println!("{}", folder.display())
             }
         }
+        [arg, stage] if arg == "--update" => update::run(&dir.join("Moying"), Path::new(stage))?,
         [] if dir.join("rollback.json").is_file() => {
             if platform::confirm(null_mut(),"墨影 · 恢复上一版","将恢复此备份对应的程序文件，当前设置、离线模型、截图及录屏都会保留。请确认已在托盘退出墨影。"){
                 restore(&dir,true)?;
@@ -438,7 +443,7 @@ mod tests {
             assert!(safe(item))
         }
     }
-    fn package(source: &Path, which: &[u8]) {
+    pub(super) fn package(source: &Path, which: &[u8]) {
         fs::create_dir_all(source).unwrap();
         fs::write(source.join(APP), which).unwrap();
         fs::write(source.join("config.ini"), b"template").unwrap();

@@ -4,7 +4,7 @@ default-members = ["apps/moying"]
 resolver = "2"
 
 [workspace.package]
-version = "2.0.4"
+version = "2.0.5"
 edition = "2021"
 publish = false
 authors = ["xudaxia666"]
@@ -12,6 +12,7 @@ repository = "https://github.com/xudaxia666/Moying"
 license-file = "LICENSE"
 
 [workspace.dependencies]
+moying-update = { path = "crates/update" }
 bitmap = { path = "crates/bitmap" }
 language = { path = "crates/language" }
 platform = { path = "crates/platform" }

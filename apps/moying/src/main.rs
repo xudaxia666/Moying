@@ -17,6 +17,7 @@ mod qa;
 mod record;
 mod share;
 mod startup;
+mod update;
 mod words;
 use anyhow::Result;
 use std::{env, ptr::null_mut};
@@ -35,6 +36,7 @@ fn run() -> Result<()> {
     }
     let silent = args.iter().any(|s| s.eq_ignore_ascii_case("--tray"));
     let preview = args.iter().any(|s| s == "--preview");
+    let updated = matches!(args.as_slice(), [arg, stage] if arg == "--after-update" && moying_update::stage_name(stage));
     #[cfg(feature = "qa")]
     let _desktop = if args.first().is_some_and(|s| s == "--verify")
         && matches!(args.get(2).map(String::as_str), Some("windows" | "history-scroll"))
@@ -59,7 +61,12 @@ fn run() -> Result<()> {
     if args.first().is_some_and(|a| a == "--verify") {
         return qa::verify(&args[1..]);
     }
-    let Some(instance) = instance::Instance::claim(preview, silent)? else { return Ok(()) };
+    // 更新期间若用户已经启动另一个副本，不打断那个窗口。
+    let instance = instance::Instance::claim(preview, silent || updated)?;
+    if updated {
+        update::cleanup(&args[1], instance.is_some());
+    }
+    let Some(instance) = instance else { return Ok(()) };
     let mut app = app::App::new(preview)?;
     app.start(silent)?;
     app.run(instance)
