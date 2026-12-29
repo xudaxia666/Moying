@@ -1,7 +1,7 @@
 #pragma code_page(65001)
 1 VERSIONINFO
-FILEVERSION 2,0,5,0
-PRODUCTVERSION 2,0,5,0
+FILEVERSION 2,0,6,0
+PRODUCTVERSION 2,0,6,0
 FILETYPE 1
 BEGIN
  BLOCK "StringFileInfo"
@@ -10,7 +10,7 @@ BEGIN
   BEGIN
     VALUE "FileDescription", "墨影 NTFS 快速索引\0"
     VALUE "CompanyName", "xudaxia666\0"
-    VALUE "FileVersion", "2.0.5.0\0"
+    VALUE "FileVersion", "2.0.6.0\0"
     VALUE "ProductName", "墨影\0"
     VALUE "OriginalFilename", "Moying.IndexService.exe\0"
   END
