@@ -1,10 +1,10 @@
-# 墨影 2.0.6 · 截图、录屏与文件搜索
+# 墨影 2.0.7 · 截图、录屏与文件搜索
 
 <img src="assets/moying.png" width="80" alt="墨影图标" align="right" />
 
 墨影是 Windows x64 桌面工具。框选或点选窗口后可以标注、打码、取字、翻译、贴图和滚动长截，也能录制视频、浏览历史图片组和搜索本机文件。界面与服务均用 Rust 实现，窗口采用 Win32，绘制使用 Direct2D 和 DirectWrite。
 
-[下载最新版](https://github.com/xudaxia666/Moying/releases/latest) · [更新与回退](docs/upgrade.md) · [截图与打码](docs/screenshot-parity.md) · [OCR 和翻译](docs/language.md) · [构建与测试](#构建与测试) · [验收记录](docs/validation-2.0.6.md)
+[下载最新版](https://github.com/xudaxia666/Moying/releases/latest) · [更新与回退](docs/upgrade.md) · [截图与打码](docs/screenshot-parity.md) · [OCR 和翻译](docs/language.md) · [构建与测试](#构建与测试) · [验收记录](docs/validation-2.0.7.md)
 
 <p>
   <img src="docs/images/launcher-home.png" width="38%" alt="墨影首页的六个入口" />
@@ -15,8 +15,8 @@
 
 支持 Windows 10 / 11 x64。录制使用 Windows 媒体组件，N/KN 版需要媒体功能包。窗口录制依赖系统图形捕获支持。目标窗口禁止捕获时不会改录它后面的桌面。
 
-- **安装版**　运行 `Moying-2.0.6-win-x64-Setup.exe`。安装在当前用户目录，附带开始菜单入口和卸载程序。手动升级时，先保存编辑或录制内容并从托盘退出旧版，再选择旧目录。核实过的旧程序文件会备份到相邻的独立回退目录。
-- **免安装版**　将 `Moying-2.0.6-win-x64-Portable.zip` 解压到新的可写目录，保留 `native`、`licenses` 和配套文件，运行 `Moying\Moying.exe`。切换目录时，按需带上个人配置、打码规则和程序旁的离线翻译模型。
+- **安装版**　运行 `Moying-2.0.7-win-x64-Setup.exe`。安装在当前用户目录，附带开始菜单入口和卸载程序。手动升级时，先保存编辑或录制内容并从托盘退出旧版，再选择旧目录。核实过的旧程序文件会备份到相邻的独立回退目录。
+- **免安装版**　将 `Moying-2.0.7-win-x64-Portable.zip` 解压到新的可写目录，保留 `native`、`licenses` 和配套文件，运行 `Moying\Moying.exe`。切换目录时，按需带上个人配置、打码规则和程序旁的离线翻译模型。
 
 - **并行预览**　如果旧版还在运行，可以用 `Moying.exe --preview` 试用。它使用程序旁的 `PreviewData` 目录，不接管启动项、长期授权或系统服务。预览中主动执行的复制、保存、分享或联网动作仍然有效。
 
@@ -189,7 +189,7 @@
 
 每次拖动可单独撤销。点「重置」恢复自动字号、标准密度、−23° 方向和 68% 透明度，保留文字与颜色。复制或保存成功后会记住这四项设置，水印文字不会写入配置。
 
-- **长截图**　选区后可缓慢滚动页面，也可选「竖向／横向」后点蓝色「自动滚动」。每次保留部分相同内容，画面稳定且能对齐时拼接。滚动到页尾、目标被遮挡或页面无法可靠拼接时会给出提示。点击铅笔可编辑原分辨率长图，下载图标保存 PNG，绿勾复制整张长图。
+- **长截图**　选区后可缓慢滚动页面，也可选「竖向／横向」后点蓝色「自动滚动」。手动连续滚动时，墨影会保留能对齐的中间画面。请让前后画面保留一部分相同正文。滚动到页尾、目标被遮挡或页面无法可靠拼接时会给出提示。点击铅笔可编辑原分辨率长图，下载图标保存 PNG，绿勾复制整张长图。
 - **提取文字**　点击四角框中的 A，左侧预览截图，右侧校对 本机 OCR 提取的文字。双击预览可在整图与实际像素间切换，长图默认适宽滚动。点「只看结果」展开文字，点「显示选区」恢复双栏。原文可以编辑、复制和导出 TXT。
 - **截图翻译**　点击「中/A」，在同一窗口对照原文和译文。「只看译文」和「显示原文」切换阅读布局，保留手工校对的内容和当前翻译任务。可切回「提取文字」核对截图。修改原文后旧译文会清空，重新翻译后可单独复制或导出译文。
 
@@ -280,7 +280,7 @@ cargo test --locked --offline --workspace --features qa
 cargo xtask verify
 cargo xtask package --dev --verify
 cargo xtask audit --dev
-cargo xtask smoke artifacts/Moying-2.0.6-win-x64-dev-Portable.zip
+cargo xtask smoke artifacts/Moying-2.0.7-win-x64-dev-Portable.zip
 ```
 
 ### 生成安装版和免安装版
@@ -292,10 +292,10 @@ cargo xtask smoke artifacts/Moying-2.0.6-win-x64-dev-Portable.zip
 
 ### GitHub Releases 发版
 
-正式打包后用 `cargo xtask audit` 核对安装包、免安装包和更新签名。使用与产品版本一致的标签，例如 `v2.0.6`。将以下 5 个文件放在同一个 Release 中。建议先以草稿上传完整，再发布为最新正式版。开头几行写面向用户的更新要点，墨影会提取为纯文本摘要。
+正式打包后用 `cargo xtask audit` 核对安装包、免安装包和更新签名。使用与产品版本一致的标签，例如 `v2.0.7`。将以下 5 个文件放在同一个 Release 中。建议先以草稿上传完整，再发布为最新正式版。开头几行写面向用户的更新要点，墨影会提取为纯文本摘要。
 
-- `Moying-2.0.6-win-x64-Setup.exe`、`Moying-2.0.6-win-x64-Setup.exe.sig` 及 `Moying-2.0.6-win-x64-Setup.exe.sha256`
-- `Moying-2.0.6-win-x64-Portable.zip` 及 `Moying-2.0.6-win-x64-Portable.zip.sha256`
+- `Moying-2.0.7-win-x64-Setup.exe`、`Moying-2.0.7-win-x64-Setup.exe.sig` 及 `Moying-2.0.7-win-x64-Setup.exe.sha256`
+- `Moying-2.0.7-win-x64-Portable.zip` 及 `Moying-2.0.7-win-x64-Portable.zip.sha256`
 
 客户端使用 GitHub 的[最新正式发行版接口](https://docs.github.com/en/rest/releases/releases#get-the-latest-release)。安装程序与独立签名必须来自同一次打包，缺少任一文件时不提供在线安装。开发包和并行预览不自动联网检查。
 

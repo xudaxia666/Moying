@@ -7,7 +7,10 @@ use std::collections::HashMap;
 const MAX_PIXELS: i64 = 32_000_000;
 const BACKUP_PIXELS: i64 = 40_000_000;
 const MAX_EDGE: i32 = 32760;
-const BANDS: usize = 8;
+const BANDS: usize = 16;
+const SAMPLES: usize = 4;
+type Band = [u32; SAMPLES];
+type Line = [Band; BANDS];
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Axis {
     #[default]
@@ -54,12 +57,12 @@ pub fn fingerprint(image: &Pixels) -> u64 {
     }
     value
 }
-fn signatures(image: &Pixels, axis: Axis) -> Vec<[u64; BANDS]> {
+fn signatures(image: &Pixels, axis: Axis) -> Vec<Line> {
     let n = axis.length(image.size()) as usize;
     let cross = axis.cross(image.size()) as usize;
-    let mut result = vec![[0u64; BANDS]; n];
-    for sample in 0..64usize {
-        let point = (sample * 2 + 1) * cross / 128;
+    let mut result = vec![[[0; SAMPLES]; BANDS]; n];
+    for sample in 0..BANDS * SAMPLES {
+        let point = (sample * 2 + 1) * cross / (2 * BANDS * SAMPLES);
         let (mut pos, step) = if axis == Axis::Vertical {
             (point * 4, image.stride() as usize)
         } else {
@@ -67,13 +70,28 @@ fn signatures(image: &Pixels, axis: Axis) -> Vec<[u64; BANDS]> {
         };
         let raw = image.bytes();
         for row in &mut result {
-            let rgb = u32::from_le_bytes(raw[pos..pos + 4].try_into().unwrap()) & 0x00fcfcfc;
-            let h = &mut row[sample / 8];
-            *h = (*h ^ rgb as u64).wrapping_mul(1099511628211);
+            row[sample / SAMPLES][sample % SAMPLES] =
+                u32::from_le_bytes(raw[pos..pos + 4].try_into().unwrap()) & 0x00ffffff;
             pos += step;
         }
     }
     result
+}
+// 生成候选时只看连续三行的粗略颜色，最终用原始采样逐通道核对，避免重绘跨过量化边界时整带失配。
+fn key(lines: &[Line], i: usize, band: usize) -> u64 {
+    let mut hash = 0u64;
+    for line in &lines[i - 1..=i + 1] {
+        for rgb in line[band] {
+            hash = (hash ^ (rgb & 0x00e0e0e0) as u64).wrapping_mul(1099511628211);
+        }
+    }
+    hash
+}
+fn similar(a: &Band, b: &Band) -> bool {
+    a == b
+        || a.iter()
+            .zip(b)
+            .all(|(&x, &y)| (0..3).all(|k| ((x >> (k * 8)) as u8).abs_diff((y >> (k * 8)) as u8) <= 8))
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Match {
@@ -81,32 +99,32 @@ pub enum Match {
     Shift(i32),
     Uncertain,
 }
-fn compare(old: &[[u64; BANDS]], next: &[[u64; BANDS]]) -> Match {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum FrameState {
+    Moving,
+    Stable,
+}
+fn compare(old: &[Line], next: &[Line]) -> Option<(usize, usize)> {
     let n = old.len();
-    if n != next.len() || n < 32 {
-        return Match::Uncertain;
-    }
-    if old == next {
-        return Match::Same;
-    }
-    let margin = (n / 10).max(2);
-    let max = n - 2 * margin - ((n - margin * 2) / 8).max(12);
+    // 不预先裁掉两头。短选区滚动一格时，真正的重叠可能恰好落在边沿。
+    let max = n - (n / 8).max(12);
     let mut votes = vec![0u32; max + 1];
     let mut unique = HashMap::with_capacity(n);
+    let mut moving = vec![[false; BANDS]; n];
     for band in 0..BANDS {
-        let key = |a: &[[u64; BANDS]], i: usize| {
-            a[i - 1][band]
-                .wrapping_mul(1099511628211)
-                .wrapping_add(a[i][band])
-                .wrapping_mul(1099511628211)
-                .wrapping_add(a[i + 1][band])
-        };
         unique.clear();
-        for i in margin..n - margin {
-            unique.entry(key(old, i)).and_modify(|v| *v = 0).or_insert(i);
+        for i in 1..n - 1 {
+            unique.entry(key(old, i, band)).and_modify(|v| *v = 0).or_insert(i);
         }
-        for i in margin..n - margin {
-            if let Some(&j) = unique.get(&key(next, i)) {
+        let mut changed = !similar(&old[0][band], &next[0][band]);
+        for i in 1..n {
+            let here = !similar(&old[i][band], &next[i][band]);
+            moving[i][band] = changed || here;
+            changed = here;
+            if i == n - 1 || !moving[i][band] {
+                continue;
+            }
+            if let Some(&j) = unique.get(&key(next, i, band)) {
                 if j > i && j - i <= max {
                     votes[j - i] += 1
                 }
@@ -118,33 +136,48 @@ fn compare(old: &[[u64; BANDS]], next: &[[u64; BANDS]]) -> Match {
     choices.sort_unstable_by_key(|&d| (u32::MAX - votes[d], d));
     for d in choices.into_iter().take(6) {
         let (mut matched, mut useful) = (0, 0);
-        for i in margin..n - margin - d {
+        let (mut first, mut last) = (n, 0);
+        let mut bands = 0u32;
+        for i in 1..n - d {
             for b in 0..BANDS {
-                let a = old[i + d][b];
-                let p = old[i + d - 1][b];
-                let v = next[i][b];
-                let u = next[i - 1][b];
-                if a == p && v == u {
+                // 两端原位都发生变化才参与验证，固定侧栏、吸顶导航和页脚不应稀释正文的匹配率。
+                if !moving[i][b] || !moving[i + d][b] {
+                    continue;
+                }
+                let a = &old[i + d][b];
+                let p = &old[i + d - 1][b];
+                let v = &next[i][b];
+                let u = &next[i - 1][b];
+                if similar(a, p) && similar(v, u) {
                     continue;
                 }
                 useful += 1;
-                if a == v && p == u {
-                    matched += 1
+                if similar(a, v) && similar(p, u) {
+                    matched += 1;
+                    bands |= 1 << b;
+                    first = first.min(i);
+                    last = i;
                 }
             }
         }
-        if useful < 8 || matched * 100 < useful * 82 {
+        // 只在一条窄带或一小块区域匹配时，可能只是滚动条、悬浮提示在移动。
+        if useful < 8
+            || bands.count_ones() < 2
+            || matched * 100 < useful * 82
+            || last.saturating_sub(first) < (n - d) / 6
+        {
             continue;
         }
-        if let Some(first) = best {
-            if votes[d] * 4 >= votes[first] * 3 {
-                return Match::Uncertain;
+        if let Some((prior, _)) = best {
+            if votes[d] * 4 >= votes[prior] * 3 {
+                return None;
             }
         } else {
-            best = Some(d)
+            // 接缝要落在两帧都能看见的正文内，几何中心可能仍在吸顶栏中。
+            best = Some((d, (first + last) / 2))
         }
     }
-    best.map_or(Match::Uncertain, |d| Match::Shift(d as i32))
+    best
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -166,7 +199,7 @@ pub struct Scroll {
     locked: usize,
     keep: usize,
     revision: u64,
-    hashes: Vec<[u64; BANDS]>,
+    samples: Vec<Line>,
 }
 impl Scroll {
     pub fn new(first: Pixels, axis: Axis) -> Result<Self> {
@@ -188,7 +221,7 @@ impl Scroll {
             locked: 0,
             keep,
             revision: 0,
-            hashes: vec![],
+            samples: vec![],
         })
     }
     pub fn axis(&self) -> Axis {
@@ -217,7 +250,7 @@ impl Scroll {
         ensure!(axis.length(self.target()) >= 32, "滚动方向至少 32 像素。");
         self.axis = axis;
         self.length = axis.length(self.target());
-        self.hashes.clear();
+        self.samples.clear();
         Ok(())
     }
     pub fn last(&self) -> Option<(Join, &Pixels)> {
@@ -227,23 +260,42 @@ impl Scroll {
         self.parts.last().map(|p| (p.junction, &p.piece.image))
     }
     pub fn check(&mut self, next: &Pixels) -> Match {
-        if self.tail.size() != next.size() {
-            return Match::Uncertain;
+        self.alignment(next).0
+    }
+    fn alignment(&mut self, next: &Pixels) -> (Match, i32) {
+        if self.tail.size() != next.size() || self.axis.length(next.size()) < 32 {
+            return (Match::Uncertain, 0);
         }
-        if self.hashes.is_empty() {
-            self.hashes = signatures(&self.tail, self.axis)
+        if self.samples.is_empty() {
+            self.samples = signatures(&self.tail, self.axis)
         }
-        compare(&self.hashes, &signatures(next, self.axis))
+        let lines = signatures(next, self.axis);
+        // 静止时的细微重绘也按同一容差判定，避免自动滚动在发出第一格滚轮前就误报。
+        if self.samples.iter().flatten().zip(lines.iter().flatten()).all(|(a, b)| similar(a, b)) {
+            return (Match::Same, 0);
+        }
+        match compare(&self.samples, &lines) {
+            Some((step, seam)) => (Match::Shift(step as i32), seam as i32),
+            None => (Match::Uncertain, 0),
+        }
     }
     pub fn append(&mut self, next: Pixels) -> Result<bool> {
+        self.append_frame(next, FrameState::Stable)
+    }
+    pub fn append_frame(&mut self, next: Pixels, state: FrameState) -> Result<bool> {
         ensure!(next.size() == self.target(), "尺寸已变化，现有图未更改。");
-        let step = match self.check(&next) {
+        let (result, seam) = self.alignment(&next);
+        let step = match result {
             Match::Same => return Ok(false),
+            // 连续滚动时仅保留位移足够的可靠中间帧，避免小步滚动耗尽分段数。停稳后再处理短尾段或报错。
+            Match::Uncertain if state == FrameState::Moving => return Ok(false),
+            Match::Shift(d) if state == FrameState::Moving && d * 3 < self.axis.length(next.size()) => {
+                return Ok(false);
+            }
             Match::Uncertain => bail!("未找到可靠重叠，请回滚一些再追加。"),
             Match::Shift(d) => d,
         };
-        let seam = ((self.axis.length(next.size()) - step) / 2).max(self.start + 1 - step);
-        self.join(next, step, seam, false)?;
+        self.join(next, step, seam.max(self.start + 1 - step), false)?;
         Ok(true)
     }
     /// 新片段与最近可撤销视口共享数据。旧视口离开撤销预算或被编辑锁定后，只保留实际出现在成图中的像素。
@@ -287,7 +339,7 @@ impl Scroll {
         }
         self.length = new_length;
         self.start = seam;
-        self.hashes.clear();
+        self.samples.clear();
         self.revision += 1;
         Ok(())
     }
@@ -316,7 +368,7 @@ impl Scroll {
         self.start = p.junction.start;
         self.length -= p.junction.shift;
         self.revision += 1;
-        self.hashes.clear();
+        self.samples.clear();
         true
     }
     pub fn page(&self) -> Page {
@@ -395,5 +447,82 @@ mod tests {
         for i in 38..780 {
             assert_eq!(stitched.row(i), page.row(i))
         }
+    }
+
+    #[test]
+    fn fixed_navigation_and_tall_header() {
+        let page = sample(640, 940);
+        let frame = |y| {
+            let mut p = page.crop(Rect::new(0, y, 640, 480)).unwrap();
+            // 模拟整窗选区，左侧导航和上下工具栏不随正文移动。
+            for r in [Rect::size(216, 480), Rect::size(640, 144), Rect::new(0, 448, 640, 32)] {
+                p.blit(&page, r, r.top_left());
+            }
+            p
+        };
+        let mut c = Scroll::new(frame(0), Axis::Vertical).unwrap();
+        for y in [230, 460] {
+            let next = frame(y);
+            assert_eq!(c.check(&next), Match::Shift(230));
+            assert!(c.append(next).unwrap());
+        }
+        let body = Rect::new(216, 144, 424, 764);
+        assert_eq!(c.page().read(body).unwrap().bytes(), page.crop(body).unwrap().bytes());
+    }
+
+    #[test]
+    fn short_overlap_on_both_axes() {
+        let page = sample(860, 860);
+        for axis in [Axis::Vertical, Axis::Horizontal] {
+            let frame = |n| page.crop(axis.clip(page.size(), n, 480)).unwrap();
+            let mut c = Scroll::new(frame(0), axis).unwrap();
+            assert!(c.append(frame(380)).unwrap());
+            assert_eq!(c.page().read(page.size()).unwrap().bytes(), page.bytes());
+        }
+    }
+
+    #[test]
+    fn slight_repaint_does_not_break_alignment() {
+        let page = sample(640, 640);
+        let mut c = Scroll::new(page.crop(Rect::size(640, 480)).unwrap(), Axis::Vertical).unwrap();
+        let mut repainted = page;
+        for px in repainted.bytes_mut().as_chunks_mut::<4>().0 {
+            for channel in &mut px[..3] {
+                *channel = channel.saturating_add(2);
+            }
+        }
+        assert_eq!(c.check(&repainted.crop(Rect::size(640, 480)).unwrap()), Match::Same);
+        assert_eq!(c.check(&repainted.crop(Rect::new(0, 160, 640, 480)).unwrap()), Match::Shift(160));
+    }
+
+    #[test]
+    fn no_join_for_repeated_rows_or_scrollbar_alone() {
+        let mut repeated = Pixels::new(640, 640).unwrap();
+        let stripe = sample(640, 32);
+        for y in (0..640).step_by(32) {
+            repeated.blit(&stripe, stripe.size(), Point::new(0, y));
+        }
+        let first = repeated.crop(Rect::size(640, 480)).unwrap();
+        let mut c = Scroll::new(first.clone(), Axis::Vertical).unwrap();
+        assert_eq!(c.check(&repeated.crop(Rect::new(0, 77, 640, 480)).unwrap()), Match::Uncertain);
+        let mut scrollbar = first;
+        scrollbar.blit(&stripe, Rect::size(12, 32), Point::new(628, 140));
+        let mut next = scrollbar.clone();
+        next.blit(&repeated, Rect::new(628, 140, 12, 32), Point::new(628, 140));
+        next.blit(&stripe, Rect::size(12, 32), Point::new(628, 95));
+        let mut c = Scroll::new(scrollbar, Axis::Vertical).unwrap();
+        assert_eq!(c.check(&next), Match::Uncertain);
+    }
+
+    #[test]
+    fn moving_widget_does_not_scroll_a_stationary_page() {
+        let page = sample(640, 480);
+        let frame = |y| {
+            let mut image = page.clone();
+            image.blit(&page, Rect::size(160, 36), Point::new(240, y));
+            image
+        };
+        let mut c = Scroll::new(frame(220), Axis::Vertical).unwrap();
+        assert_eq!(c.check(&frame(60)), Match::Uncertain);
     }
 }

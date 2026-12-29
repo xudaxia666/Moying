@@ -745,6 +745,8 @@ fn verify_windows(app: &mut App, out: &std::path::Path) -> Result<()> {
     report.push_str("红叉、Esc 取消后，分别核对托盘、最小化、后台、前台和不隐藏主窗口\n");
     picker::hide_home(app, out)?;
     report.push_str("设置页发起截图，框选前后切换隐藏当前窗口，核对重新采集的底图、选区和关闭后的还原\n");
+    crate::long::verify_scroll_frames(app)?;
+    report.push_str("长截图连续滚动跨越多个视口，固定导航和页眉下的正文逐像素通过\n");
     send(app, root, WM_CLOSE, 0, Point::default())?;
     ensure!(!win::visible(root) && !app.exiting, "关闭首页应只收起窗口");
     app.open_home(Page::Home);

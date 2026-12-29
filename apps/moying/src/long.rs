@@ -7,7 +7,7 @@ use crate::{
 };
 use anyhow::{bail, ensure, Context, Result};
 use capture::{
-    scroll::{self, Axis, Scroll},
+    scroll::{self, Axis, FrameState, Scroll},
     Displays, Grabber, WindowLease,
 };
 use document::Page;
@@ -312,6 +312,12 @@ impl Panel for Mini {
     }
 }
 
+struct PendingFrame {
+    tag: u64,
+    // 空闲和自动滚动只需校验指纹，不额外保留一张完整的屏幕图像。
+    candidate: Option<Pixels>,
+}
+
 struct Scrolling {
     region: Rect,
     doc: Scroll,
@@ -326,7 +332,7 @@ struct Scrolling {
     edit_revision: u64,
     target: Option<Wheel>,
     driving: bool,
-    pending: Option<u64>,
+    pending: Option<PendingFrame>,
     ignored: Option<u64>,
     last: u64,
     rejected: Option<(u64, String)>,
@@ -468,7 +474,14 @@ impl Scrolling {
             window.repaint()
         });
     }
-    fn accept_frame(&mut self, frame: Pixels, signature: u64, w: &Window, app: &mut App) -> Result<bool> {
+    fn accept_frame(
+        &mut self,
+        frame: Pixels,
+        signature: u64,
+        state: FrameState,
+        w: &Window,
+        app: &mut App,
+    ) -> Result<bool> {
         if self.ignored == Some(signature) || self.last == signature {
             return Ok(false);
         }
@@ -477,12 +490,14 @@ impl Scrolling {
                 bail!("{why}")
             }
         }
-        match self.doc.append(frame) {
+        match self.doc.append_frame(frame, state) {
+            Ok(false) if state == FrameState::Moving => Ok(false),
             Ok(changed) => {
                 self.last = signature;
                 self.rejected = None;
                 if changed {
                     self.ignored = None;
+                    self.notice = None;
                     self.sync(w, app);
                 }
                 Ok(changed)
@@ -516,23 +531,34 @@ impl Scrolling {
     }
     fn on_frame(&mut self, w: &Window, app: &mut App, image: Pixels) -> Result<()> {
         if !self.current() {
+            self.pending = None;
             if self.driving {
                 bail!("目标窗口已切换或被遮挡，自动滚动已停止。")
             }
             return Ok(());
         }
         let tag = scroll::fingerprint(&image);
-        if self.pending != Some(tag) {
-            self.pending = Some(tag);
+        let rejected = self.rejected.as_ref().is_some_and(|(previous, _)| *previous == tag);
+        if self.pending.as_ref().is_none_or(|pending| pending.tag != tag) {
+            let moving = !self.driving && tag != self.last && Some(tag) != self.ignored;
+            let candidate = (moving && !rejected).then_some(image);
+            let prior = self.pending.replace(PendingFrame { tag, candidate });
             if self.driving && self.wait.elapsed() > Duration::from_millis(4500) {
                 bail!("画面持续变化，已停止自动滚动，请手动缓慢滚动。")
+            }
+            // 手动连滚可能跨过整个选区。后一帧确认画面仍在变化时，先尝试保留上一帧的可靠重叠。
+            // 回到原画面时丢弃短暂变化。自动滚动仍须连续两次取到同一帧才可追加、投递下一格。
+            if moving {
+                if let Some(PendingFrame { tag, candidate: Some(frame) }) = prior {
+                    self.accept_frame(frame, tag, FrameState::Moving, w, app)?;
+                }
             }
             return Ok(());
         }
         self.pending = None;
         self.wait = Instant::now();
-        if self.driving || self.rejected.as_ref().is_none_or(|(v, _)| *v != tag) {
-            self.accept_frame(image, tag, w, app)?;
+        if self.driving || !rejected {
+            self.accept_frame(image, tag, FrameState::Stable, w, app)?;
         }
         if !self.driving {
             return Ok(());
@@ -562,6 +588,7 @@ impl Scrolling {
             return Ok(());
         }
         if !self.current() {
+            self.pending = None;
             if self.driving {
                 bail!("选区被遮挡，请先返回原窗口。")
             }
@@ -582,7 +609,7 @@ impl Scrolling {
         let frame = self.take(w, self.region)?;
         ensure!(self.current(), "目标窗口已切换，已停止追加。");
         let tag = scroll::fingerprint(&frame);
-        self.accept_frame(frame, tag, w, app)?;
+        self.accept_frame(frame, tag, FrameState::Stable, w, app)?;
         Ok(())
     }
     fn edit(&mut self, w: &mut Window, app: &mut App, output: Option<u32>, capture_tail: bool) -> Result<()> {
@@ -1203,4 +1230,58 @@ impl App {
             .and_then(|h| self.panels.get::<Scrolling>(h))
             .is_some_and(|p| !p.suspended)
     }
+}
+
+#[cfg(feature = "qa")]
+pub(crate) fn verify_scroll_frames(app: &mut App) -> Result<()> {
+    // 在隔离桌面回放连续滚动。只向取帧回调传入合成页面，不读取用户屏幕，也不发送真实滚轮。
+    let page = Factory::new()?.image(Rect::size(720, 1720), |c| {
+        c.clear(WHITE);
+        for i in 0..43 {
+            let y = i * 40;
+            c.label(
+                &format!("第 {:02} 行   旅行手记   {:04} 年", i + 1, 1990 + i),
+                Rect::new(212, y, 280, 40),
+                16,
+                INK,
+            );
+            c.label(&format!("行程记录  {:03} 公里", i * 17), Rect::new(511, y, 190, 40), 15, MUTED);
+            c.fill(Rect::new(205, y + 39, 497, 1), 0xeae6e0);
+        }
+    })?;
+    let frame = |offset| -> Result<Pixels> {
+        let mut image = page.crop(Rect::new(0, offset, 720, 480))?;
+        image.blit(&page, Rect::size(720, 82), Point::default());
+        image.blit(&page, Rect::new(215, 0, 190, 480), Point::default());
+        Ok(image)
+    };
+    let screen = win::display(win::rect(app.root.hwnd).center());
+    let region = Rect::new(screen.x, screen.y, 720, 480);
+    app.start_long(region, frame(0)?, None, None, None)?;
+    let bar = app.panels.find::<Scrolling>().context("未打开长截图")?;
+    let result = app.with::<Scrolling, _>(bar, |s, w, a| -> Result<()> {
+        win::cancel_timer(w.hwnd, POLL);
+        s.target = None;
+        for y in [1, 40, 120, 240, 311] {
+            let detected = s.doc.check(&frame(y)?);
+            ensure!(detected == scroll::Match::Shift(y), "列表位移 {y} 识别为 {detected:?}");
+        }
+        s.driving = true;
+        for y in [95, 218, 350] {
+            s.on_frame(w, a, frame(y)?)?;
+        }
+        ensure!(s.doc.count() == 1 && s.last_step.is_none(), "自动滚动未等待画面稳定");
+        s.pause(w);
+        for y in [200, 0, 0, 83, 174, 270, 375, 508, 635, 758, 871, 983, 1103, 1210, 1240, 1240] {
+            s.on_frame(w, a, frame(y)?)?;
+        }
+        ensure!(s.doc.size() == page.size(), "滚动后长图尺寸错误 {:?}", s.doc.size());
+        let body = Rect::new(190, 82, 530, 1638);
+        ensure!(s.doc.page().read(body)?.bytes() == page.crop(body)?.bytes(), "连续滚动丢行或重复");
+        s.on_frame(w, a, frame(1120)?)?;
+        ensure!(s.on_frame(w, a, frame(1120)?).is_err() && s.doc.size() == page.size(), "向上回滚被误拼");
+        Ok(())
+    });
+    app.close_panel(bar);
+    result.context("长截图窗口已关闭")?
 }
