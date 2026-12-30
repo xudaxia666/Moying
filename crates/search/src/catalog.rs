@@ -1,7 +1,7 @@
 use crate::index::{fold, Block, GROUPS};
 use hashbrown::HashTable;
 use std::{
-    collections::{hash_map::RandomState, BTreeMap},
+    collections::{hash_map::RandomState, BTreeMap, BTreeSet},
     hash::BuildHasher,
     sync::Arc,
 };
@@ -21,9 +21,31 @@ pub struct Catalog {
     hash: RandomState,
     pub count: u32,
     pub revision: u64,
+    // 未建库时无需再复制整卷路径。超过上限也退回完整保存，避免大量删除无限占用内存。
+    pending: Option<BTreeSet<String>>,
 }
 
+pub(crate) const MAX_CHANGES: usize = 65_536;
+
 impl Catalog {
+    pub(crate) fn saved(&mut self) {
+        self.pending = Some(BTreeSet::new());
+    }
+    pub(crate) fn pending(&self) -> Option<&BTreeSet<String>> {
+        self.pending.as_ref()
+    }
+    pub(crate) fn changed(&mut self, path: &str) {
+        if let Some(paths) = &mut self.pending {
+            paths.insert(path.to_owned());
+            if paths.len() > MAX_CHANGES {
+                self.pending = None;
+            }
+        }
+    }
+    pub(crate) fn directory(&self, path: &str) -> Option<(Arc<Block>, usize)> {
+        let s = self.find(path)?;
+        Some((self.blocks[s.block as usize].clone(), s.group as usize))
+    }
     pub fn len(&self) -> usize {
         self.lookup.len()
     }
@@ -116,7 +138,9 @@ impl Catalog {
             self.count = next_count;
         } else {
             if self.blocks.last().is_none_or(|last| last.len() == GROUPS) {
-                return self.import(b);
+                self.import(b)?;
+                self.changed(path);
+                return Ok(());
             }
             let pos = self.blocks.len() - 1;
             let i = self.blocks[pos].len();
@@ -133,6 +157,7 @@ impl Catalog {
             self.register(pos, i, path);
             self.count = next_count;
         }
+        self.changed(path);
         self.revision += 1;
         Ok(())
     }
@@ -185,7 +210,17 @@ impl Catalog {
             }
             true
         });
-        for (pos, (_, next)) in remap {
+        let mut buf = Vec::new();
+        for (pos, (indices, next)) in remap {
+            // 块号和组号会随删除重排，落盘按原始完整路径逐个记录，包含已消失的子目录。
+            if self.pending.is_some() {
+                for (i, index) in indices.iter().enumerate() {
+                    if index.is_none() {
+                        let path = self.blocks[pos].dirs.read(i, &mut buf);
+                        self.changed(path);
+                    }
+                }
+            }
             self.count -= (self.blocks[pos].data.len() - next.data.len()) as u32;
             self.blocks[pos] = Arc::new(next);
         }

@@ -419,15 +419,22 @@ impl Storage {
     pub fn cache(&self, v: &Volume) -> PathBuf {
         self.path.join(format!("{}.idx", v.id))
     }
+    pub(crate) fn delta(&self, v: &Volume) -> PathBuf {
+        self.path.join(format!("{}.idx.delta", v.id))
+    }
+    pub(crate) fn check_directory(&self) -> Result<()> {
+        let parent = self.path.parent().context("索引目录无效")?;
+        ensure!(
+            !is_link(&self.path.symlink_metadata()?) && !is_link(&parent.symlink_metadata()?),
+            "索引目录为链接，已跳过访问。"
+        );
+        Ok(())
+    }
     pub fn cache_bytes(&self, remove: bool) -> Result<u64> {
         if !self.path.try_exists()? {
             return Ok(0);
         }
-        let parent = self.path.parent().context("索引目录无效")?;
-        ensure!(
-            !is_link(&self.path.symlink_metadata()?) && !is_link(&parent.symlink_metadata()?),
-            "索引目录为链接，已跳过清理。"
-        );
+        self.check_directory()?;
         let mut bytes = 0;
         for item in fs::read_dir(&self.path)? {
             let entry = item?;
@@ -435,7 +442,7 @@ impl Storage {
             let n = name.to_string_lossy();
             let parts = n.split('.').collect::<Vec<_>>();
             let ours = match parts.as_slice() {
-                [id, "idx"] => guid(id),
+                [id, "idx"] | [id, "idx", "delta"] => guid(id),
                 [id, "idx", tmp, "tmp"] => guid(id) && guid(tmp),
                 _ => false,
             };
@@ -505,10 +512,25 @@ mod tests {
         for path in [r"Q:\tmp1", r"Q:\a\node_modules-other", r"Q:\a\Cache\v"] {
             assert!(!rules.matches(Path::new(path)))
         }
-        for name in ["00000000000000000000000000000000.idx", "other.idx", "index.log", "keep.png"] {
+        for name in [
+            "00000000000000000000000000000000.idx",
+            "00000000000000000000000000000000.idx.delta",
+            "00000000000000000000000000000000.idx.delta.old",
+            "other.idx.delta",
+            "other.idx",
+            "index.log",
+            "keep.png",
+        ] {
             fs::write(store.path.join(name), [1, 2, 3]).unwrap()
         }
-        assert_eq!(store.cache_bytes(true).unwrap(), 3);
+        let other = Storage::new(&root, Path::new(r"Q:\Moying-2"));
+        assert_ne!(other.path, store.path);
+        assert_eq!(other.cache_bytes(false).unwrap(), 0);
+        assert_eq!(store.cache_bytes(false).unwrap(), 6);
+        assert_eq!(store.cache_bytes(true).unwrap(), 6);
+        assert_eq!(store.cache_bytes(false).unwrap(), 0);
+        assert!(store.path.join("other.idx.delta").is_file());
+        assert!(store.path.join("00000000000000000000000000000000.idx.delta.old").is_file());
         assert!(
             store.started() && store.path.join("other.idx").exists() && store.path.join("keep.png").exists()
         );

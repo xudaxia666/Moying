@@ -55,7 +55,7 @@ checksum = "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06"
 
 [[package]]
 name = "bitmap"
-version = "2.0.7"
+version = "2.0.8"
 dependencies = [
  "anyhow",
  "serde",
@@ -78,7 +78,7 @@ checksum = "87a0cf66fd1eb2fb7b822cb78370d82303750809bc6ba855f3f58e517d3238db"
 
 [[package]]
 name = "capture"
-version = "2.0.7"
+version = "2.0.8"
 dependencies = [
  "anyhow",
  "document",
@@ -173,7 +173,7 @@ dependencies = [
 
 [[package]]
 name = "document"
-version = "2.0.7"
+version = "2.0.8"
 dependencies = [
  "anyhow",
  "platform",
@@ -330,7 +330,7 @@ dependencies = [
 
 [[package]]
 name = "language"
-version = "2.0.7"
+version = "2.0.8"
 dependencies = [
  "anyhow",
  "bitmap",
@@ -359,7 +359,7 @@ dependencies = [
 
 [[package]]
 name = "library"
-version = "2.0.7"
+version = "2.0.8"
 dependencies = [
  "anyhow",
  "chrono",
@@ -402,7 +402,7 @@ dependencies = [
 
 [[package]]
 name = "moying"
-version = "2.0.7"
+version = "2.0.8"
 dependencies = [
  "anyhow",
  "capture",
@@ -430,7 +430,7 @@ dependencies = [
 
 [[package]]
 name = "moying-deploy"
-version = "2.0.7"
+version = "2.0.8"
 dependencies = [
  "anyhow",
  "moying-update",
@@ -443,14 +443,14 @@ dependencies = [
 
 [[package]]
 name = "moying-hotkey"
-version = "2.0.7"
+version = "2.0.8"
 dependencies = [
  "windows-sys",
 ]
 
 [[package]]
 name = "moying-index-service"
-version = "2.0.7"
+version = "2.0.8"
 dependencies = [
  "anyhow",
  "embed-resource",
@@ -462,7 +462,7 @@ dependencies = [
 
 [[package]]
 name = "moying-recorder"
-version = "2.0.7"
+version = "2.0.8"
 dependencies = [
  "anyhow",
  "capture",
@@ -479,7 +479,7 @@ dependencies = [
 
 [[package]]
 name = "moying-update"
-version = "2.0.7"
+version = "2.0.8"
 dependencies = [
  "anyhow",
  "moying-hotkey",
@@ -506,7 +506,7 @@ checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "platform"
-version = "2.0.7"
+version = "2.0.8"
 dependencies = [
  "anyhow",
  "bitmap",
@@ -549,7 +549,7 @@ dependencies = [
 
 [[package]]
 name = "recording"
-version = "2.0.7"
+version = "2.0.8"
 dependencies = [
  "anyhow",
  "platform",
@@ -604,7 +604,7 @@ checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
 name = "search"
-version = "2.0.7"
+version = "2.0.8"
 dependencies = [
  "anyhow",
  "chrono",
@@ -677,7 +677,7 @@ dependencies = [
 
 [[package]]
 name = "settings"
-version = "2.0.7"
+version = "2.0.8"
 dependencies = [
  "anyhow",
  "platform",
@@ -739,7 +739,7 @@ dependencies = [
 
 [[package]]
 name = "text"
-version = "2.0.7"
+version = "2.0.8"
 dependencies = [
  "anyhow",
  "chrono",
@@ -815,7 +815,7 @@ checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
 
 [[package]]
 name = "ui"
-version = "2.0.7"
+version = "2.0.8"
 dependencies = [
  "anyhow",
  "platform",
@@ -1046,7 +1046,7 @@ dependencies = [
 
 [[package]]
 name = "xtask"
-version = "2.0.7"
+version = "2.0.8"
 dependencies = [
  "anyhow",
  "moying-hotkey",

@@ -1,10 +1,10 @@
-# 墨影 2.0.7 · 截图、录屏与文件搜索
+# 墨影 2.0.8 · 截图、录屏与文件搜索
 
 <img src="assets/moying.png" width="80" alt="墨影图标" align="right" />
 
 墨影是 Windows x64 桌面工具。框选或点选窗口后可以标注、打码、取字、翻译、贴图和滚动长截，也能录制视频、浏览历史图片组和搜索本机文件。界面与服务均用 Rust 实现，窗口采用 Win32，绘制使用 Direct2D 和 DirectWrite。
 
-[下载最新版](https://github.com/xudaxia666/Moying/releases/latest) · [更新与回退](docs/upgrade.md) · [截图与打码](docs/screenshot-parity.md) · [OCR 和翻译](docs/language.md) · [构建与测试](#构建与测试) · [验收记录](docs/validation-2.0.7.md)
+[下载最新版](https://github.com/xudaxia666/Moying/releases/latest) · [更新与回退](docs/upgrade.md) · [截图与打码](docs/screenshot-parity.md) · [OCR 和翻译](docs/language.md) · [构建与测试](#构建与测试) · [验收记录](docs/validation-2.0.8.md)
 
 <p>
   <img src="docs/images/launcher-home.png" width="38%" alt="墨影首页的六个入口" />
@@ -15,8 +15,8 @@
 
 支持 Windows 10 / 11 x64。录制使用 Windows 媒体组件，N/KN 版需要媒体功能包。窗口录制依赖系统图形捕获支持。目标窗口禁止捕获时不会改录它后面的桌面。
 
-- **安装版**　运行 `Moying-2.0.7-win-x64-Setup.exe`。安装在当前用户目录，附带开始菜单入口和卸载程序。手动升级时，先保存编辑或录制内容并从托盘退出旧版，再选择旧目录。核实过的旧程序文件会备份到相邻的独立回退目录。
-- **免安装版**　将 `Moying-2.0.7-win-x64-Portable.zip` 解压到新的可写目录，保留 `native`、`licenses` 和配套文件，运行 `Moying\Moying.exe`。切换目录时，按需带上个人配置、打码规则和程序旁的离线翻译模型。
+- **安装版**　运行 `Moying-2.0.8-win-x64-Setup.exe`。安装在当前用户目录，附带开始菜单入口和卸载程序。手动升级时，先保存编辑或录制内容并从托盘退出旧版，再选择旧目录。核实过的旧程序文件会备份到相邻的独立回退目录。
+- **免安装版**　将 `Moying-2.0.8-win-x64-Portable.zip` 解压到新的可写目录，保留 `native`、`licenses` 和配套文件，运行 `Moying\Moying.exe`。切换目录时，按需带上个人配置、打码规则和程序旁的离线翻译模型。
 
 - **并行预览**　如果旧版还在运行，可以用 `Moying.exe --preview` 试用。它使用程序旁的 `PreviewData` 目录，不接管启动项、长期授权或系统服务。预览中主动执行的复制、保存、分享或联网动作仍然有效。
 
@@ -78,7 +78,7 @@
 
 ### 缓存清理
 
-打开「通用设置 → 缓存清理」，可以查看本安装目录对应的索引占用。点击「清理缓存」并确认后立即关闭搜索和历史窗口，释放缩略图，停止索引写入，删除卷快照及其临时文件。截图、录屏、搜索范围、个人配置、日志和离线模型都会保留。启用文件搜索时，下次打开搜索或重启墨影会按原范围重新建库。
+打开「通用设置 → 缓存清理」，可以查看本安装目录对应的索引占用。点击「清理缓存」并确认后立即关闭搜索和历史窗口，释放缩略图，停止索引写入，删除卷快照、增量日志及可识别的索引临时文件。截图、录屏、搜索范围、个人配置、日志和离线模型都会保留。启用文件搜索时，下次打开搜索或重启墨影会按原范围重新建库。
 
 ### 文件搜索
 
@@ -103,7 +103,9 @@
 
 定时模式仍监听磁盘通知，将同一目录的多次变更合并处理，新增、改名和删除可能到下一批才反映在结果里。权限变化优先处理。启动校验、通知溢出和大量目录积压时会提前处理。搜索结果在后台静默刷新，打开或复制前会重新检查路径和权限。
 
-索引内容先在内存里更新。首次校验完成后保存快照，之后有变化的磁盘每隔至少 15 分钟合并保存一次，更新周期更长时跟随该周期。正常退出会尝试保存未写入的索引，下一次启动会校验离线变动。
+搜索结果按设置在内存中更新，权限撤回优先处理。首次建库保存完整快照，之后通常每隔至少 15 分钟将有变化的目录、删除记录和日志游标追加到增量文件。正常退出时尝试保存剩余变化。下次启动会重验权限并校对离线变动，目录和游标都没变时跳过写入。
+
+增量积累到一定规模才合并完整快照。常规合并至少间隔 1 小时，设定的更新周期超过 1 小时时沿用更长的间隔。旧版快照可以直接读取。手动重建、修复损坏的缓存或达到增量硬上限时可能提前保存完整快照。详见[索引写入策略和实测](docs/search-index-writes.md)。
 
 **可选的 NTFS 服务。** 完整安装包内含独立组件。在「索引设置 → 更新与加速」打开加速并保存后，按提示授权。普通用户可拒绝授权，继续使用目录扫描。快速模式读取 NTFS 文件记录和更改日志，按请求用户权限筛选目录，文件名和修改日期仍由当前用户进程读取。服务不可用时自动使用普通模式。
 
@@ -280,7 +282,7 @@ cargo test --locked --offline --workspace --features qa
 cargo xtask verify
 cargo xtask package --dev --verify
 cargo xtask audit --dev
-cargo xtask smoke artifacts/Moying-2.0.7-win-x64-dev-Portable.zip
+cargo xtask smoke artifacts/Moying-2.0.8-win-x64-dev-Portable.zip
 ```
 
 ### 生成安装版和免安装版
@@ -292,10 +294,10 @@ cargo xtask smoke artifacts/Moying-2.0.7-win-x64-dev-Portable.zip
 
 ### GitHub Releases 发版
 
-正式打包后用 `cargo xtask audit` 核对安装包、免安装包和更新签名。使用与产品版本一致的标签，例如 `v2.0.7`。将以下 5 个文件放在同一个 Release 中。建议先以草稿上传完整，再发布为最新正式版。开头几行写面向用户的更新要点，墨影会提取为纯文本摘要。
+正式打包后用 `cargo xtask audit` 核对安装包、免安装包和更新签名。使用与产品版本一致的标签，例如 `v2.0.8`。将以下 5 个文件放在同一个 Release 中。建议先以草稿上传完整，再发布为最新正式版。开头几行写面向用户的更新要点，墨影会提取为纯文本摘要。
 
-- `Moying-2.0.7-win-x64-Setup.exe`、`Moying-2.0.7-win-x64-Setup.exe.sig` 及 `Moying-2.0.7-win-x64-Setup.exe.sha256`
-- `Moying-2.0.7-win-x64-Portable.zip` 及 `Moying-2.0.7-win-x64-Portable.zip.sha256`
+- `Moying-2.0.8-win-x64-Setup.exe`、`Moying-2.0.8-win-x64-Setup.exe.sig` 及 `Moying-2.0.8-win-x64-Setup.exe.sha256`
+- `Moying-2.0.8-win-x64-Portable.zip` 及 `Moying-2.0.8-win-x64-Portable.zip.sha256`
 
 客户端使用 GitHub 的[最新正式发行版接口](https://docs.github.com/en/rest/releases/releases#get-the-latest-release)。安装程序与独立签名必须来自同一次打包，缺少任一文件时不提供在线安装。开发包和并行预览不自动联网检查。
 

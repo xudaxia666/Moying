@@ -1,3 +1,4 @@
+mod persistence;
 use crate::{
     cache,
     catalog::Catalog,
@@ -7,10 +8,11 @@ use crate::{
     watch::{Event, Watch},
 };
 use anyhow::{ensure, Context, Result};
-use platform::storage::{is_link, Pending};
+use persistence::Persistence;
+use platform::storage::is_link;
 use std::{
     collections::{HashMap, HashSet},
-    fs::{self, File},
+    fs,
     os::windows::fs::MetadataExt,
     path::{Path, PathBuf},
     sync::{
@@ -78,10 +80,26 @@ struct Scanner {
     root: PathBuf,
     journal: Journal,
     retry: Option<(Instant, u64)>,
+    applying: bool,
 }
 impl Scanner {
+    fn new(volume: Volume, storage: Storage, options: Options) -> Self {
+        Self {
+            root: PathBuf::from(&volume.root),
+            index: Arc::new(Index::new(volume, options.update_interval_seconds)),
+            filter: Exclusions::new(&options, &storage.path),
+            storage,
+            options,
+            journal: Journal::default(),
+            retry: None,
+            applying: false,
+        }
+    }
     fn check(&self) -> Result<()> {
-        ensure!(!self.index.stopped(), "已停止扫描");
+        ensure!(
+            !self.index.stopped() || (self.applying && self.index.persist.load(Ordering::Acquire)),
+            "已停止扫描"
+        );
         Ok(())
     }
     fn set_status(&self, f: impl FnOnce(&mut Progress)) {
@@ -189,12 +207,10 @@ impl Scanner {
             return self.remove(Some(name));
         };
         self.put(b)?;
-        for child in children {
-            previous.remove(&child);
-            if !lock(&self.index.catalog).get(child.to_str().unwrap_or("")).is_some() {
-                self.tree(&child)?
-            }
+        for child in &children {
+            previous.remove(child);
         }
+        // 先删除再新增。只改大小写时，按忽略大小写的前缀清旧树不能同时删掉新树。
         for stale in previous {
             if let Some(s) = stale.to_str() {
                 if lock(&self.index.catalog).get(s).is_some() {
@@ -202,55 +218,15 @@ impl Scanner {
                 }
             }
         }
-        Ok(())
-    }
-    fn load(&mut self) -> Result<()> {
-        let path = self.storage.cache(self.volume());
-        if !path.is_file() || is_link(&path.symlink_metadata()?) {
-            return Ok(());
+        for child in children {
+            if lock(&self.index.catalog).get(child.to_str().unwrap_or("")).is_none() {
+                self.tree(&child)?
+            }
         }
-        let mut verified = HashSet::new();
-        let header = self.volume().header(&self.options);
-        let meta = cache::Meta::parse(&header).map_err(|_| anyhow::anyhow!("卷信息无效"))?;
-        let fresh = Mutex::new(Catalog::default());
-        // 快照的目录范围和权限必须以本次用户身份重验；截断文件不会短暂进入可见查询。
-        let (id, next) = cache::load(
-            File::open(path)?,
-            meta,
-            &fresh,
-            |s| {
-                let p = Path::new(s);
-                !self.filter.matches(p) && can_list(p, &self.root, &mut verified)
-            },
-            || self.index.stopped(),
-        )?;
-        self.check()?;
-        *lock(&self.index.catalog) = fresh.into_inner().map_err(|_| anyhow::anyhow!("快照加载已中止"))?;
-        self.journal = Journal { id, next };
         Ok(())
     }
-    fn write(&self) -> Result<()> {
-        fs::create_dir_all(&self.storage.path)?;
-        ensure!(!is_link(&self.storage.path.symlink_metadata()?), "索引目录是链接");
-        let header = self.volume().header(&self.options);
-        let meta = cache::Meta::parse(&header).map_err(|_| anyhow::anyhow!("卷信息无效"))?;
-        let stopped = || self.index.stopped() && !self.index.persist.load(Ordering::Acquire);
-        let pending = Pending::create(&self.storage.path, |f| {
-            cache::save(
-                f.try_clone()?,
-                meta,
-                &self.index.catalog,
-                self.journal.id,
-                self.journal.next,
-                stopped,
-            )?;
-            Ok(())
-        })?;
-        ensure!(!stopped(), "写入已取消");
-        pending.replace(&self.storage.cache(self.volume()), false)
-    }
-    fn fast(&mut self) -> Result<()> {
-        let update = protocol::fetch(self.volume(), self.journal, &self.index.stop)?;
+
+    fn fast(&mut self, update: protocol::Update) -> Result<()> {
         if update.full {
             lock(&self.index.catalog).begin_scan();
             let mut verified = HashSet::new();
@@ -269,6 +245,7 @@ impl Scanner {
                     Err(_) => self.skip(p),
                 }
             }
+            self.check()?;
             self.remove(None)?;
         } else {
             for path in &update.folders {
@@ -276,6 +253,7 @@ impl Scanner {
                 self.refresh(Path::new(path), false)?
             }
         }
+        self.check()?;
         self.journal = update.point;
         if self.retry.is_some() {
             self.storage.log(self.volume(), "加速已恢复", 0)
@@ -290,6 +268,13 @@ impl Scanner {
         Ok(())
     }
     fn reconcile(&mut self, retry: bool) -> Result<()> {
+        self.reconcile_with(retry, protocol::fetch)
+    }
+    fn reconcile_with(
+        &mut self,
+        retry: bool,
+        fetch: impl FnOnce(&Volume, Journal, &AtomicBool) -> Result<protocol::Update>,
+    ) -> Result<()> {
         if !retry {
             self.set_status(|s| {
                 s.scanning = true;
@@ -298,7 +283,12 @@ impl Scanner {
             })
         }
         if self.options.fast && self.volume().ntfs && !self.volume().portable {
-            if let Err(e) = self.fast() {
+            let update = fetch(self.volume(), self.journal, &self.index.stop);
+            // 退出取消了后台重试，尚未应用服务回包，保留普通扫描的待写数据走收尾流程。
+            if retry && self.index.stopped() {
+                return Ok(());
+            }
+            if let Err(e) = update.and_then(|u| self.fast(u)) {
                 self.check()?;
                 let delay = self.retry.map_or(30, |(_, t)| (t * 2).min(900));
                 self.retry = Some((Instant::now(), delay));
@@ -317,31 +307,38 @@ impl Scanner {
             }
         }
         self.journal = Journal::default();
+        self.set_status(|s| s.journal = Journal::default());
         lock(&self.index.catalog).begin_scan();
         self.tree(&self.root)?;
+        self.check()?;
         self.remove(None)
     }
     fn run(&mut self, rebuild: bool) -> Result<()> {
         let (tx, rx) = mpsc::sync_channel(8192);
         let mut watcher = Watch::start(&self.root, tx.clone());
-        if !rebuild && self.load().is_err() {
-            self.storage.log(self.volume(), "快照校验失败，重新扫描", 0)
-        }
+        let mut save = if rebuild {
+            Persistence::default()
+        } else {
+            self.load().unwrap_or_else(|_| {
+                self.storage.log(self.volume(), "快照校验失败，重新扫描", 0);
+                Persistence::default()
+            })
+        };
+        let clock = Instant::now();
         self.check()?;
         self.reconcile(false)?;
         let mut dirty = Changes::default();
         dirty.drain(&rx, &self.filter);
-        dirty.apply(self, true)?;
-        self.set_status(|s| s.scanning = false);
-        let mut saved = 0;
         if !dirty.reset {
-            if self.write().is_ok() {
-                saved = self.index.revision()
-            } else {
-                self.set_status(|s| s.warning = "索引缓存写入失败。".into())
-            }
+            dirty.apply(self, true)?;
         }
-        let mut last_save = Instant::now();
+        self.set_status(|s| s.scanning = false);
+        if !dirty.reset
+            && !watcher.overflow.load(Ordering::Acquire)
+            && save.flush(self, clock.elapsed(), true).is_err()
+        {
+            self.set_status(|s| s.warning = "索引缓存写入失败。".into())
+        }
         let mut batch = Instant::now();
         let mut check_watch = Instant::now();
         while !self.index.stopped() {
@@ -365,6 +362,10 @@ impl Scanner {
                 self.reconcile(false)?;
                 self.set_status(|s| s.scanning = false);
                 check_watch = Instant::now();
+                dirty.drain(&rx, &self.filter);
+                if dirty.reset || watcher.overflow.load(Ordering::Acquire) {
+                    continue;
+                }
             }
             let now = interval == 0
                 || batch.elapsed() >= Duration::from_secs(interval)
@@ -376,21 +377,22 @@ impl Scanner {
             if self.retry.is_some_and(|(t, d)| t.elapsed() >= Duration::from_secs(d)) {
                 self.reconcile(true)?
             }
-            if self.index.revision() != saved && last_save.elapsed() >= Duration::from_secs(900.max(interval))
+            if !watcher.overflow.load(Ordering::Acquire) && save.flush(self, clock.elapsed(), false).is_err()
             {
-                if self.write().is_ok() {
-                    saved = self.index.revision()
-                } else {
-                    self.set_status(|s| s.warning = "索引缓存写入失败。".into())
-                }
-                last_save = Instant::now()
+                self.set_status(|s| s.warning = "索引缓存写入失败。".into())
             }
         }
-        if self.index.persist.load(Ordering::Acquire)
-            && self.index.count() > 0
-            && self.index.revision() != saved
-        {
-            self.write()?
+        if self.index.persist.load(Ordering::Acquire) {
+            // 正常关闭也要接收周期未到的普通通知。最后一个目录被清空时同样需要写删除记录。
+            let overflow = watcher.overflow.clone();
+            let failed = watcher.failed.clone();
+            drop(watcher);
+            dirty.drain(&rx, &self.filter);
+            dirty.finish(self, overflow.load(Ordering::Acquire) || failed.load(Ordering::Acquire))?;
+            if let Err(e) = save.flush(self, clock.elapsed(), true) {
+                self.storage.log(self.volume(), "退出保存索引失败", 0);
+                return Err(e);
+            }
         }
         Ok(())
     }
@@ -403,6 +405,14 @@ struct Changes {
     reset: bool,
 }
 impl Changes {
+    fn finish(&mut self, s: &mut Scanner, lost: bool) -> Result<()> {
+        // 即使监听中断也处理已收齐的通知。队列自身溢出时只优先处理撤权，
+        // 普通通知可能只含重命名的一端，留给下次启动重新扫描。
+        if self.reset || lost {
+            s.journal = Journal::default();
+        }
+        self.apply(s, !self.reset)
+    }
     fn drain(&mut self, rx: &Receiver<Event>, filter: &Exclusions) {
         for message in rx.try_iter().take(8192) {
             let q = if message.security { &mut self.security } else { &mut self.normal };
@@ -423,7 +433,14 @@ impl Changes {
             }
         }
     }
-    fn apply(&mut self, s: &Scanner, batch: bool) -> Result<()> {
+    fn apply(&mut self, s: &mut Scanner, batch: bool) -> Result<()> {
+        // 正常退出允许完成这一批，停用及重建仍立即取消。
+        s.applying = true;
+        let result = self.refresh(s, batch);
+        s.applying = false;
+        result
+    }
+    fn refresh(&mut self, s: &Scanner, batch: bool) -> Result<()> {
         // 优先处理权限撤回，避免因普通更新设置了较长周期而暴露旧数据。
         for (p, recursive) in self.security.drain() {
             s.check()?;
@@ -445,16 +462,8 @@ struct Active {
 }
 impl Active {
     fn spawn(volume: Volume, storage: Storage, options: Options, rebuild: bool) -> Self {
-        let index = Arc::new(Index::new(volume, options.update_interval_seconds));
-        let mut s = Scanner {
-            root: PathBuf::from(&index.volume.root),
-            index: index.clone(),
-            filter: Exclusions::new(&options, &storage.path),
-            storage,
-            options,
-            journal: Journal::default(),
-            retry: None,
-        };
+        let mut s = Scanner::new(volume, storage, options);
+        let index = s.index.clone();
         let handle = thread::spawn(move || {
             if s.run(rebuild).is_err() && !s.index.stopped() {
                 s.set_status(|p| {
@@ -636,6 +645,12 @@ impl Drop for Session {
 }
 
 #[cfg(test)]
+mod write_volume;
+
+#[cfg(test)]
+mod recovery;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::{Kind, Rows};
@@ -675,7 +690,8 @@ mod tests {
         assert_eq!(rows.row(2).unwrap().name, "资料.PDF");
         assert_eq!(query(&s, "合同 *.pdf", Kind::Pdf).count, 1);
         assert_eq!(rows.locate(docs.join("资料.PDF").to_str().unwrap()), Some(2));
-        assert!(store.cache(&volume).is_file());
+        wait(|| store.cache(&volume).is_file());
+        let original = fs::read(store.cache(&volume)).unwrap();
         let held = s.indexes()[0].clone();
         opt.update_interval_seconds = 1;
         s.configure(opt.clone(), false).unwrap();
@@ -689,18 +705,17 @@ mod tests {
         wait(|| query(&s, "历史", Kind::All).count == 3);
         assert_eq!(rows.row(2).unwrap().path(), docs.join("资料.PDF"));
         assert_eq!(query(&s, "合同", Kind::All).count, 1);
+        opt.update_interval_seconds = 86400;
+        s.configure(opt.clone(), false).unwrap();
+        fs::write(data.join("尚未到期.txt"), [2]).unwrap();
+        thread::sleep(Duration::from_millis(450));
+        assert_eq!(s.count(), 4);
         s.shutdown();
-        let mut scanner = Scanner {
-            root: data.clone(),
-            index: Arc::new(Index::new(volume.clone(), 0)),
-            filter: Exclusions::new(&opt, &store.path),
-            options: opt,
-            storage: store.clone(),
-            journal: Journal::default(),
-            retry: None,
-        };
+        assert_eq!(fs::read(store.cache(&volume)).unwrap(), original);
+        assert!(store.delta(&volume).is_file());
+        let mut scanner = Scanner::new(held.volume.clone(), store.clone(), opt);
         scanner.load().unwrap();
-        assert_eq!(scanner.index.count(), 4);
+        assert_eq!(scanner.index.count(), 5);
         let file = store.cache(&volume);
         let mut bytes = fs::read(&file).unwrap();
         bytes.pop();
@@ -709,7 +724,11 @@ mod tests {
         assert!(scanner.load().is_err());
         assert_eq!(scanner.index.count(), 0);
         s.start(vec![volume.clone()]).unwrap();
-        wait(|| !s.scanning() && s.count() == 4);
+        wait(|| !s.scanning() && s.count() == 5 && !store.delta(&volume).exists());
+        assert_eq!(query(&s, "尚未到期", Kind::All).count, 1);
+        let repaired = fs::read(&file).unwrap();
+        s.configure(s.options.clone(), true).unwrap();
+        wait(|| !s.scanning() && s.count() == 5 && fs::read(&file).is_ok_and(|v| v != repaired));
         s.disable();
         assert!(s.indexes().is_empty());
         assert!(store.cache(&volume).is_file());
