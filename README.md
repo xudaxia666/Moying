@@ -1,10 +1,10 @@
-# 墨影 2.0.8 · 截图、录屏与文件搜索
+# 墨影 2.0.9 · 截图、录屏与文件搜索
 
 <img src="assets/moying.png" width="80" alt="墨影图标" align="right" />
 
 墨影是 Windows x64 桌面工具。框选或点选窗口后可以标注、打码、取字、翻译、贴图和滚动长截，也能录制视频、浏览历史图片组和搜索本机文件。界面与服务均用 Rust 实现，窗口采用 Win32，绘制使用 Direct2D 和 DirectWrite。
 
-[下载最新版](https://github.com/xudaxia666/Moying/releases/latest) · [更新与回退](docs/upgrade.md) · [截图与打码](docs/screenshot-parity.md) · [OCR 和翻译](docs/language.md) · [构建与测试](#构建与测试) · [验收记录](docs/validation-2.0.8.md)
+[下载最新版](https://github.com/xudaxia666/Moying/releases/latest) · [更新与回退](docs/upgrade.md) · [截图与打码](docs/screenshot-parity.md) · [OCR 和翻译](docs/language.md) · [构建与测试](#构建与测试) · [验收记录](docs/validation-2.0.9.md)
 
 <p>
   <img src="docs/images/launcher-home.png" width="38%" alt="墨影首页的六个入口" />
@@ -15,8 +15,8 @@
 
 支持 Windows 10 / 11 x64。录制使用 Windows 媒体组件，N/KN 版需要媒体功能包。窗口录制依赖系统图形捕获支持。目标窗口禁止捕获时不会改录它后面的桌面。
 
-- **安装版**　运行 `Moying-2.0.8-win-x64-Setup.exe`。安装在当前用户目录，附带开始菜单入口和卸载程序。手动升级时，先保存编辑或录制内容并从托盘退出旧版，再选择旧目录。核实过的旧程序文件会备份到相邻的独立回退目录。
-- **免安装版**　将 `Moying-2.0.8-win-x64-Portable.zip` 解压到新的可写目录，保留 `native`、`licenses` 和配套文件，运行 `Moying\Moying.exe`。切换目录时，按需带上个人配置、打码规则和程序旁的离线翻译模型。
+- **安装版**　运行 `Moying-2.0.9-win-x64-Setup.exe`。安装在当前用户目录，附带开始菜单入口和卸载程序。手动升级时，先保存编辑或录制内容并从托盘退出旧版，再选择旧目录。核实过的旧程序文件会备份到相邻的独立回退目录。
+- **免安装版**　将 `Moying-2.0.9-win-x64-Portable.zip` 解压到新的可写目录，保留 `native`、`licenses` 和配套文件，运行 `Moying\Moying.exe`。切换目录时，按需带上个人配置、打码规则和程序旁的离线翻译模型。
 
 - **并行预览**　如果旧版还在运行，可以用 `Moying.exe --preview` 试用。它使用程序旁的 `PreviewData` 目录，不接管启动项、长期授权或系统服务。预览中主动执行的复制、保存、分享或联网动作仍然有效。
 
@@ -172,7 +172,8 @@
 
 选择「马赛克」后，在属性条切换「笔刷」或「框选」。
 
-- **笔刷**　单击打点，按住左键连续涂抹。滑杆可将直径调至 1–128 个原图像素，默认 24。滑杆获得焦点后可用左右方向键逐像素微调。画布上的圆圈预览笔刷范围。
+- **打码样式**　默认使用贴近背景的「暖灰」。点笔刷直径右侧的[样式按钮](docs/images/mosaic-styles.png)可切换「柔雾」或「冰蓝」。选择只影响之后的涂抹、框选和一键打码。复制或保存成功后记住当前样式。
+- **笔刷**　单击打点，按住左键连续涂抹。点击或拖动「笔刷直径」滑杆会自动切到笔刷，直径可调至 1–128 个原图像素，默认 24。滑杆获得焦点后可用左右方向键逐像素微调。画布上的圆圈预览笔刷范围。
 - **框选**　从任意角拖出矩形，松开后遮盖整块区域。每笔、每个框都可以用 Ctrl+Z 单独撤销。复制或保存成功后记住模式和笔刷直径，不改变普通画笔粗细。
 - **一键打码**　在马赛克属性条或小箭头菜单点击「一键打码」，用当前本地 OCR 引擎识别当前选区或拼接后的完整长图。识别成功直接在画布打码，Ctrl+Z 整批撤销。过程中可以取消，不会自动保存或复制图片。[查看合成示例](docs/images/mosaic-automatic.png)
 - **消除打码**　在马赛克属性条或下拉菜单点「消除打码」，把鼠标移到误遮的地方，看到蓝色高亮后单击。一次可消除一整笔涂抹、一个手动框或一处自动打码。重叠时优先消除最后画的一处，其他打码和标注保留。Ctrl+Z 可逐次恢复，再点一次「消除打码」回到之前的笔刷或框选。[查看操作示例](docs/screenshot-parity.md#消除手动和自动打码)
@@ -180,7 +181,7 @@
 
 默认遮住大陆手机号和银行卡的后四位、18 位身份证的八位出生日期、邮箱 `@` 前的账号、带标签的 4–8 位数字验证码。姓名只保留首字，支持「姓名」「联系人」「收件人」等字段，也会尝试识别单独出现或列在名单里的常见中文姓名，以及带「·」「•」的音译姓名。若需整段遮盖手机号、邮箱和身份证，可继续用左侧「截图选项 → 识别敏感文字并遮盖」预览并确认。
 
-打码使用与原图无关的不透明格纹，导出的截图只包含合成后的像素。OCR 可能误识、漏识，词内位置由字宽估算。分享前请检查打码边缘和未识别的字段，必要时手动整行框选并留出余量。切换到长截图会重新采集屏幕，请在长图拼接完成后进入编辑器打码。
+所有样式都用不透明像素遮盖。暖灰参考打码范围外的底色，柔雾等纹理由程序生成，导出的截图只包含合成后的像素。OCR 可能误识、漏识，词内位置由字宽估算。分享前请检查打码边缘和未识别的字段，必要时手动整行框选并留出余量。切换到长截图会重新采集屏幕，请在长图拼接完成后进入编辑器打码。
 
 选择「水印」后，在属性条输入文字，选区同步预览。点输入框内的 × 清空水印，点右侧色块改色，按 Enter 结束文字编辑。普通截图和长截图都可以拖动下方四根滑杆调整水印。
 
@@ -282,7 +283,7 @@ cargo test --locked --offline --workspace --features qa
 cargo xtask verify
 cargo xtask package --dev --verify
 cargo xtask audit --dev
-cargo xtask smoke artifacts/Moying-2.0.8-win-x64-dev-Portable.zip
+cargo xtask smoke artifacts/Moying-2.0.9-win-x64-dev-Portable.zip
 ```
 
 ### 生成安装版和免安装版
@@ -294,10 +295,10 @@ cargo xtask smoke artifacts/Moying-2.0.8-win-x64-dev-Portable.zip
 
 ### GitHub Releases 发版
 
-正式打包后用 `cargo xtask audit` 核对安装包、免安装包和更新签名。使用与产品版本一致的标签，例如 `v2.0.8`。将以下 5 个文件放在同一个 Release 中。建议先以草稿上传完整，再发布为最新正式版。开头几行写面向用户的更新要点，墨影会提取为纯文本摘要。
+正式打包后用 `cargo xtask audit` 核对安装包、免安装包和更新签名。使用与产品版本一致的标签，例如 `v2.0.9`。将以下 5 个文件放在同一个 Release 中。建议先以草稿上传完整，再发布为最新正式版。开头几行写面向用户的更新要点，墨影会提取为纯文本摘要。
 
-- `Moying-2.0.8-win-x64-Setup.exe`、`Moying-2.0.8-win-x64-Setup.exe.sig` 及 `Moying-2.0.8-win-x64-Setup.exe.sha256`
-- `Moying-2.0.8-win-x64-Portable.zip` 及 `Moying-2.0.8-win-x64-Portable.zip.sha256`
+- `Moying-2.0.9-win-x64-Setup.exe`、`Moying-2.0.9-win-x64-Setup.exe.sig` 及 `Moying-2.0.9-win-x64-Setup.exe.sha256`
+- `Moying-2.0.9-win-x64-Portable.zip` 及 `Moying-2.0.9-win-x64-Portable.zip.sha256`
 
 客户端使用 GitHub 的[最新正式发行版接口](https://docs.github.com/en/rest/releases/releases#get-the-latest-release)。安装程序与独立签名必须来自同一次打包，缺少任一文件时不提供在线安装。开发包和并行预览不自动联网检查。
 

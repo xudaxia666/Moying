@@ -55,23 +55,22 @@ impl Canvas {
         }
     }
 
-    /// 仅用固定灰阶生成 8px 格纹。源图中原始文字不能影响遮盖后的任一色块。
-    pub fn mosaic(&self, rects: &[Rect], points: &[Point], width: i32) {
-        let result = (|| -> windows::core::Result<()> {
-            let mut data = vec![0u32; 128 * 128];
-            for y in 0..128 {
-                for x in 0..128 {
-                    data[y * 128 + x] = crate::mosaic_color(x as _, y as _);
-                }
-            }
-            unsafe {
+    /// 固定图块按绘制目标复用，长图中的多处打码无需反复创建位图。
+    fn mosaic_brush(&self, fill: crate::MosaicFill) -> windows::core::Result<ID2D1Brush> {
+        let crate::MosaicFill::Pattern(tile) = fill else {
+            return self.brush(fill.color(0, 0)).cast();
+        };
+        let mut cache = self.mosaic_brushes.borrow_mut();
+        let brush = match cache.entry(tile) {
+            std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+            std::collections::hash_map::Entry::Vacant(entry) => unsafe {
                 let bitmap = self.target.CreateBitmap(
                     D2D_SIZE_U { width: 128, height: 128 },
-                    Some(data.as_ptr().cast()),
+                    Some(tile.0.as_ptr().cast()),
                     512,
                     &D2D1_BITMAP_PROPERTIES { pixelFormat: format(), dpiX: 96., dpiY: 96. },
                 )?;
-                let brush = self.target.CreateBitmapBrush(
+                entry.insert(self.target.CreateBitmapBrush(
                     &bitmap,
                     Some(&D2D1_BITMAP_BRUSH_PROPERTIES {
                         extendModeX: D2D1_EXTEND_MODE_WRAP,
@@ -79,20 +78,25 @@ impl Canvas {
                         interpolationMode: D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR,
                     }),
                     None,
-                )?;
-                let old = self.target.GetAntialiasMode();
-                self.target.SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);
-                for &r in rects {
-                    if !r.empty() {
-                        self.target.FillRectangle(&frect(r), &brush)
-                    }
-                }
-                let result =
-                    self.path(points, width as f32, &brush, false, if width & 1 == 1 { 0.5 } else { 0. });
-                self.target.SetAntialiasMode(old);
-                result
+                )?)
+            },
+        };
+        brush.cast()
+    }
+
+    /// 边缘也按整像素覆盖。嵌套色层只改变颜色，不和底图做透明度混合。
+    pub fn mosaic(&self, rect: Rect, points: &[Point], width: i32, fill: crate::MosaicFill) {
+        let result = self.mosaic_brush(fill).and_then(|brush| unsafe {
+            let old = self.target.GetAntialiasMode();
+            self.target.SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);
+            if !rect.empty() {
+                self.target.FillRectangle(&frect(rect), &brush);
             }
-        })();
+            let result =
+                self.path(points, width as f32, &brush, false, if width & 1 == 1 { 0.5 } else { 0. });
+            self.target.SetAntialiasMode(old);
+            result
+        });
         if let Err(e) = result {
             *self.error.borrow_mut() = Some(e)
         }

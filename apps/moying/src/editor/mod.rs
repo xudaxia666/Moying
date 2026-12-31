@@ -16,7 +16,7 @@ use document::{CutMode, Document, Frame, Hit, Page, Preview, Stamp, Stroke, Tool
 use library::Archive;
 use long_view::LongView;
 use platform::{clipboard::Content, shell, Pixels, Point, Rect};
-use settings::{Key, Mosaic, Numbers, Settings, Style};
+use settings::{Key, Mosaic, MosaicStyle, Numbers, Settings, Style};
 use std::{
     ptr::null_mut,
     sync::{
@@ -105,6 +105,8 @@ pub mod id {
     pub const STOP: u32 = 192;
     pub const CONFIRM_EDIT: u32 = 194;
     pub const REVERT_EDIT: u32 = 196;
+    pub const MOSAIC_STYLES: u32 = 197;
+    pub const MOSAIC_CHOICE: u32 = 200;
     pub const BLOCK: u32 = 999;
 }
 use id::*;

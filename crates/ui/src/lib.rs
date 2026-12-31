@@ -16,12 +16,29 @@ pub const BLUE: u32 = 0x168aff;
 pub const BAR: u32 = 0x292b30;
 pub const WHITE: u32 = 0xffffff;
 pub const BLACK: u32 = 0;
-pub fn mosaic_color(x: i32, y: i32) -> u32 {
-    let block = (x.rem_euclid(128) / 8 + 16 * (y.rem_euclid(128) / 8)) as u32;
-    let seed = block.wrapping_add(412).wrapping_mul(2654435761);
-    let gray = 64 + ((seed >> 13) % 7) * 14;
-    0xff000000 | (gray << 16) | ((gray + 4) << 8) | (gray + 8)
+
+/// 纹理是固定、不透明的 128 × 128 图块，整图导出和 Direct2D 共用同一份像素。
+pub struct MosaicTile(Box<[u32]>);
+impl MosaicTile {
+    pub fn new(f: impl Fn(i32, i32) -> u32) -> Self {
+        Self((0..128 * 128).map(|i| f(i % 128, i / 128) | 0xff000000).collect())
+    }
 }
+
+#[derive(Clone, Copy)]
+pub enum MosaicFill {
+    Solid(u32),
+    Pattern(&'static MosaicTile),
+}
+impl MosaicFill {
+    pub fn color(self, x: i32, y: i32) -> u32 {
+        match self {
+            Self::Solid(rgb) => rgb | 0xff000000,
+            Self::Pattern(tile) => tile.0[(y.rem_euclid(128) * 128 + x.rem_euclid(128)) as usize],
+        }
+    }
+}
+
 pub fn alpha(rgb: u32, opacity: u8) -> u32 {
     (rgb & 0xffffff) | ((opacity.max(1) as u32) << 24)
 }

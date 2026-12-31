@@ -730,6 +730,17 @@ impl Editor {
         ensure!(size(app) == Rect::size(720, 490), "裁剪结果尺寸不符");
         action(app, UNDO)?;
         ensure!(size(app) == Rect::size(760, 2935), "撤销裁剪后未恢复长图");
+        // 缩小画布后从框选直接点直径，导出时仍须按原图像素涂抹。
+        app.with::<Editor, _>(h, |p, _, _| {
+            let view = p.long.as_mut().unwrap();
+            view.mode = Zoom::Custom;
+            view.scale = 0.5;
+        });
+        action(app, EFFECT)?;
+        action(app, BOX)?;
+        action(app, DIAMETER)?;
+        stroke(app, Rect::new(240, 210, 180, 0))?;
+        draw(app, "long-brush.png")?;
         send(app, h, WM_KEYDOWN, VK_RETURN as usize, Point::default())?;
         settle(app)?;
         ensure!(!app.panels.has(h) && app.delivery.copied.len() == 1, "长图未完成或重复复制");
@@ -740,6 +751,11 @@ impl Editor {
         ensure!(
             full.size() == Rect::size(760, 2935) && full.color(550, 460) == 0xff000000,
             "长图打码位置发生变化"
+        );
+        ensure!(
+            full.color(330, 210) == 0xfffcfbf9
+                && (177..=243).all(|y| (full.color(330, y) != 0xffffffff) == (178..=242).contains(&y)),
+            "长图笔刷直径未按原图的 65 像素输出"
         );
         ensure!(full.row(2770) == page.row(2835), "续截位置错误");
         fs::write(out.join("long-final.png"), png)?;

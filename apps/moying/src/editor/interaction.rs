@@ -59,10 +59,15 @@ impl Editor {
             if matches!(e.msg, WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_RBUTTONDOWN) {
                 let hit = w.controls.at(e.pt);
                 if hit != self.menu && !rows.iter().any(|v| v.0 == hit) {
+                    // 效果菜单旁的打码属性可直接操作，点画布仍只收起菜单。
+                    let mosaic_control = matches!(self.menu, EFFECT_DOWN | MOSAIC_STYLES)
+                        && matches!(hit, BRUSH | BOX | DIAMETER | MOSAIC_STYLES);
                     self.menu = 0;
-                    self.ignore_up = true;
                     w.repaint();
-                    return Ok(true);
+                    if !mosaic_control || e.msg == WM_RBUTTONDOWN {
+                        self.ignore_up = e.msg != WM_RBUTTONDOWN;
+                        return Ok(true);
+                    }
                 }
             }
         }
@@ -162,7 +167,10 @@ impl Editor {
                 style.shape = value(style.shape, 1, 32)
             }
             WIDTH => style.stroke = value(style.stroke, 1, 32),
-            DIAMETER => style.brush = value(style.brush, 1, 128),
+            DIAMETER => {
+                style.mosaic = Mosaic::Brush;
+                style.brush = value(style.brush, 1, 128)
+            }
             SIZE => style.text_size = value(style.text_size, 12, 96),
             WM_SIZE_SLIDE => {
                 let n = value(style.watermark.font_size.max(11), 11, 96);
@@ -296,13 +304,17 @@ impl Editor {
         }
     }
     fn act(&mut self, w: &mut Window, id: u32, e: Event, app: &mut App) -> Result<()> {
-        if matches!(id, OPTIONS | MARK_DOWN | EFFECT_DOWN | SHARE) {
+        if matches!(id, OPTIONS | MARK_DOWN | EFFECT_DOWN | SHARE | MOSAIC_STYLES) {
             self.menu(w, id);
             return Ok(());
         }
         self.menu = 0;
         self.first_click = None;
         w.repaint();
+        if let Some(style) = bars::mosaic_choice(id) {
+            self.style.mosaic_style = style;
+            return Ok(());
+        }
         match id {
             SHOT => self.switch_mode(w, Mode::Screenshot, app)?,
             RECORD => self.switch_mode(w, Mode::Recording, app)?,
@@ -683,7 +695,7 @@ impl Editor {
             }
             return Ok(());
         }
-        if vk == VK_DOWN && matches!(w.controls.focus, MARK | EFFECT | SHARE | OPTIONS) {
+        if vk == VK_DOWN && matches!(w.controls.focus, MARK | EFFECT | SHARE | OPTIONS | MOSAIC_STYLES) {
             self.menu(
                 w,
                 match w.controls.focus {

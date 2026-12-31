@@ -97,7 +97,11 @@ impl App {
                     let result = result.and_then(|hits| {
                         if automatic {
                             let d = ed.doc.as_mut().context("截图已关闭。")?;
-                            d.redact(&hits.iter().map(|v| v.bounds).collect::<Vec<_>>(), expected, true)?;
+                            d.redact_with_style(
+                                &hits.iter().map(|v| v.bounds).collect::<Vec<_>>(),
+                                expected,
+                                Some(ed.style.mosaic_style),
+                            )?;
                             ed.set_message(
                                 w,
                                 if hits.is_empty() {
@@ -443,6 +447,9 @@ pub fn verify(app: &mut App, out: &std::path::Path, f: &Factory) -> Result<()> {
     ensure!(!redacted(app), "未能撤销隐私遮盖");
     let expected =
         |a: &App| a.panels.get::<Editor>(h).unwrap().doc.as_ref().unwrap().render(f, Frame::default());
+    let ice = f.image(sample.size(), |c| {
+        document::MosaicPaint::sample(settings::MosaicStyle::Ice, false).swatch(c, sample.size())
+    })?;
     let automatic = |app: &mut App, preference| -> Result<_> {
         app.ocr_preference = preference;
         tap(app, EFFECT_DOWN)?;
@@ -451,14 +458,21 @@ pub fn verify(app: &mut App, out: &std::path::Path, f: &Factory) -> Result<()> {
         ensure!(redacted(app), "自动打码没有发现目标");
         draw(app)?;
         let masked = expected(app)?;
+        let covered = |x, y| {
+            let color = masked.color(x, y);
+            match preference {
+                ocr::Preference::Bundled => (0xfffcfbf9..0xffffffff).contains(&color),
+                _ => color == ice.color(x, y),
+            }
+        };
         for p in [Point::new(189, 107), Point::new(532, 104), Point::new(88, 166)] {
-            ensure!(masked.color(p.x, p.y) == mosaic_color(p.x, p.y), "漏遮 {p:?}")
+            ensure!(covered(p.x, p.y), "漏遮 {p:?}")
         }
         // 验证首字仍可见，遮盖连续覆盖第二个字至末字，包含姓名中间的间隔号。
         for (first, rest) in [(41, 58..120), (169, 186..216), (265, 282..312), (361, 378..615)] {
             ensure!(masked.color(first, 228) == sample.color(first, 228), "误遮姓名首字 {first}");
             for x in rest {
-                ensure!(masked.color(x, 228) == mosaic_color(x, 228), "漏遮姓名 {preference:?} {x}");
+                ensure!(covered(x, 228), "漏遮姓名 {preference:?} {x}");
             }
         }
         Ok(masked)
@@ -467,6 +481,10 @@ pub fn verify(app: &mut App, out: &std::path::Path, f: &Factory) -> Result<()> {
     fs::write(out.join("bundled.png"), document::output::encode(&bundled)?)?;
     tap(app, UNDO)?;
     ensure!(expected(app)?.bytes() == sample.bytes(), "自动打码未整批撤销");
+    tap(app, EFFECT)?;
+    tap(app, MOSAIC_STYLES)?;
+    tap(app, MOSAIC_CHOICE + settings::MosaicStyle::Ice.code() as u32)?;
+    tap(app, EFFECT)?;
     let masked = automatic(app, ocr::Preference::Auto)?;
     tap(app, EFFECT_DOWN)?;
     tap(app, ERASER)?;

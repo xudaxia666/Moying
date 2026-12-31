@@ -185,6 +185,7 @@ pub struct Canvas {
     dwrite: IDWriteFactory,
     formats: RefCell<HashMap<Font, IDWriteTextFormat>>,
     tiles: RefCell<HashMap<TileKey, Tile>>,
+    mosaic_brushes: RefCell<HashMap<*const crate::MosaicTile, ID2D1BitmapBrush>>,
     frame: std::cell::Cell<u64>,
     error: RefCell<Option<windows::core::Error>>,
 }
@@ -201,6 +202,7 @@ impl Canvas {
                 dwrite: factory.dwrite.clone(),
                 formats: Default::default(),
                 tiles: Default::default(),
+                mosaic_brushes: Default::default(),
                 frame: Default::default(),
                 error: Default::default(),
             })

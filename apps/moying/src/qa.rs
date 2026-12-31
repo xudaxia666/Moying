@@ -954,6 +954,8 @@ fn verify_annotation(app: &mut App, out: &std::path::Path, f: &Factory) -> Resul
         c.clear(0xf2f3f4);
         c.image(&bg, Rect::new(0, 10, 1200, 540));
         c.text("复核清单", Rect::new(140, 153, 210, 56), ui::Font::body(33).bold(), 0x26292c);
+        // 固定文字周边底色，避免水墨背景的细微色差影响暖灰基准。
+        c.fill(Rect::new(134, 218, 310, 49), ui::WHITE);
         c.label("在目录中核对今天的截图。", Rect::new(150, 226, 410, 40), 22, 0x484f56)
     })?;
     let mut w = Window::popup("标注验收", image.size(), false)?;
@@ -1018,7 +1020,67 @@ fn verify_annotation(app: &mut App, out: &std::path::Path, f: &Factory) -> Resul
     tap(app, EFFECT_DOWN)?;
     tap(app, MOSAIC)?;
     tap(app, BOX)?;
+    let paint = |a: &App| a.panels.get::<Editor>(h).unwrap().style.mosaic_style;
+    ensure!(paint(app) == settings::MosaicStyle::WarmQuiet, "默认样式应为暖灰近无感");
+    stroke(app, 258, 225, 397, 263)?;
+    let quiet = draw(app, "mosaic-quiet.png")?;
+    ensure!(quiet.color(280, 240) == 0xfffcfbf9, "白底暖灰颜色不符");
+    tap(app, EFFECT_DOWN)?;
+    tap(app, MOSAIC_STYLES)?;
+    draw(app, "mosaic-styles.png")?;
+    for &style in &settings::MosaicStyle::ALL[1..] {
+        tap(app, MOSAIC_CHOICE + style.code() as u32)?;
+        ensure!(paint(app) == style, "样式不可选 {style:?}");
+        if style == settings::MosaicStyle::Mist {
+            stroke(app, 447, 310, 516, 347)?;
+            tap(app, MOSAIC_STYLES)?;
+        }
+    }
     stroke(app, 251, 315, 411, 352)?;
+    // 效果菜单展开时，第一次点击可见的打码属性就应生效。
+    let mosaic = |a: &App| {
+        let ed = a.panels.get::<Editor>(h).unwrap();
+        (ed.menu, ed.style.mosaic, ed.style.brush)
+    };
+    tap(app, EFFECT_DOWN)?;
+    tap(app, BRUSH)?;
+    ensure!(mosaic(app) == (0, settings::Mosaic::Brush, 24), "菜单吞掉了切换笔刷的点击");
+    stroke(app, 550, 420, 550, 420)?;
+    tap(app, BOX)?;
+    let before = doc(app).render(f, document::Frame::default())?;
+    ensure!(before.color(280 - p.x, 240 - p.y) == 0xfffcfbf9, "切换样式改动了已有打码");
+    let ice = f.image(before.size(), |c| {
+        document::MosaicPaint::sample(settings::MosaicStyle::Ice, false).swatch(c, before.size())
+    })?;
+    let masked = |image: &Pixels, x, y| image.color(x - p.x, y - p.y) == ice.color(x - p.x, y - p.y);
+    ensure!(masked(&before, 330, 330) && masked(&before, 560, 420), "框选或笔刷点按未遮盖");
+    let diameter = app.with::<Editor, _>(h, |_, w, _| w.controls.rect(DIAMETER)).unwrap();
+    ensure!(!diameter.empty(), "框选时直径滑杆缺少点击区域");
+    tap(app, EFFECT_DOWN)?;
+    let left = Point::new(diameter.x, diameter.center().y);
+    send(app, h, WM_LBUTTONDOWN, 1, left)?;
+    ensure!(mosaic(app) == (0, settings::Mosaic::Brush, 1), "按下直径滑杆未切换到笔刷");
+    let right = left.shift(diameter.w - 1, 0);
+    send(app, h, WM_MOUSEMOVE, 1, right)?;
+    ensure!(mosaic(app).2 == 128, "拖动时直径没有实时更新");
+    send(app, h, WM_LBUTTONUP, 0, right)?;
+    send(app, h, WM_KEYDOWN, VK_LEFT as usize, right)?;
+    ensure!(mosaic(app).2 == 127, "方向键未微调笔刷直径");
+    send(app, h, WM_LBUTTONDOWN, 1, Point::new(600, 240))?;
+    send(app, h, WM_MOUSEMOVE, 1, Point::new(900, 240))?;
+    let preview = draw(app, "")?;
+    ensure!(preview.color(720, 240) == ice.color(720 - p.x, 240 - p.y), "涂抹过程中没有实时遮盖");
+    send(app, h, WM_LBUTTONUP, 0, Point::new(900, 440))?;
+    draw(app, "mosaic-brush.png")?;
+    let brushed = doc(app).render(f, document::Frame::default())?;
+    ensure!(
+        (176..=304).all(|y| masked(&brushed, 720, y) == (177..=303).contains(&y))
+            && masked(&brushed, 900, 350)
+            && !masked(&brushed, 720, 350),
+        "涂抹未按直径沿折线遮盖"
+    );
+    tap(app, UNDO)?;
+    ensure!(doc(app).render(f, document::Frame::default())?.bytes() == before.bytes(), "涂抹未按笔撤销");
     tap(app, MARK_DOWN)?;
     tap(app, TEXT)?;
     stroke(app, 174, 310, 174, 310)?;
@@ -1079,6 +1141,9 @@ fn verify_annotation(app: &mut App, out: &std::path::Path, f: &Factory) -> Resul
     click::<Editor>(app, h, DONE)?;
     settle(app)?;
     ensure!(!app.panels.has(h) && app.delivery.copied.len() == 1, "完成未生成唯一输出");
+    let saved = app.config.read()?.style;
+    ensure!(saved.mosaic_style == settings::MosaicStyle::Ice, "未记住选择的打码样式");
+    ensure!(saved.mosaic == settings::Mosaic::Brush && saved.brush == 127, "完成后未记住笔刷模式和直径");
     if app.config.0.exists() {
         let value = fs::read_to_string(&app.config.0)?;
         ensure!(!value.contains("内部核对样张") && !value.contains("取消输入"), "配置保留了水印或标注正文");

@@ -1,3 +1,4 @@
+use crate::MosaicPaint;
 use platform::{Point, Rect};
 use settings::{Mosaic, Numbers, Style, Watermark};
 use ui::{alpha, Canvas, Font, BLACK, BLUE, WHITE};
@@ -57,6 +58,7 @@ pub struct Stroke {
     pub text: String,
     pub style: Numbers,
     pub mosaic: Mosaic,
+    pub(crate) mosaic_paint: MosaicPaint,
 }
 impl Stroke {
     pub fn new(tool: Tool, p: Point, style: &Style, filled: bool) -> Self {
@@ -75,6 +77,7 @@ impl Stroke {
             text: String::new(),
             style: style.numbers,
             mosaic: style.mosaic,
+            mosaic_paint: MosaicPaint::sample(style.mosaic_style, false),
         }
     }
     pub fn first(&self) -> Point {
@@ -162,12 +165,22 @@ impl Stroke {
             })
     }
     pub fn draw(&self, c: &Canvas) {
-        self.draw_color(c, self.color, false)
+        if self.tool == Tool::Mosaic {
+            self.draw_mosaic(c, self.mosaic_paint)
+        } else {
+            self.draw_color(c, self.color)
+        }
+    }
+    pub(super) fn draw_mosaic(&self, c: &Canvas, paint: MosaicPaint) {
+        match self.mosaic {
+            Mosaic::Rectangle => paint.draw_box(c, self.box_bounds()),
+            Mosaic::Brush => paint.draw_brush(c, &self.points, self.width),
+        }
     }
     pub fn highlight(&self, c: &Canvas) {
-        self.draw_color(c, alpha(BLUE, 168), true)
+        self.draw_color(c, alpha(BLUE, 168))
     }
-    fn draw_color(&self, c: &Canvas, ink: u32, hover: bool) {
+    fn draw_color(&self, c: &Canvas, ink: u32) {
         let a = self.first();
         let b = self.last();
         let r = Rect::between(a, b);
@@ -219,20 +232,10 @@ impl Stroke {
             }
             Tool::Mosaic if self.mosaic == Mosaic::Rectangle => {
                 let r = self.box_bounds();
-                if hover {
-                    c.fill(r, ink);
-                    c.border(r, BLUE, 1.)
-                } else {
-                    c.mosaic(&[r], &[], 0)
-                }
+                c.fill(r, ink);
+                c.border(r, BLUE, 1.)
             }
-            Tool::Mosaic => {
-                if hover {
-                    c.stroke(&self.points, width, ink)
-                } else {
-                    c.mosaic(&[], &self.points, self.width)
-                }
-            }
+            Tool::Mosaic => c.stroke(&self.points, width, ink),
             _ => {}
         }
     }

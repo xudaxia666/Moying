@@ -1,13 +1,15 @@
 //! 文档的真值是原始像素分块和可重放的命令序列。窗口、缩略导航和导出共用同一套坐标映射。
 mod mark;
+mod mosaic;
 pub mod output;
 mod page;
 use anyhow::{ensure, Result};
 pub use mark::{number, Stamp, Stroke, Tool};
+pub use mosaic::MosaicPaint;
 use page::Patch;
 pub use page::{Cut, CutMode, Page, Piece};
 use platform::{Pixels, Point, Rect};
-use settings::Numbers;
+use settings::{MosaicStyle, Numbers};
 use std::sync::Arc;
 use ui::{Canvas, Factory};
 
@@ -26,14 +28,20 @@ impl Frame {
     }
 }
 #[derive(Clone, Debug)]
+struct MaskArea {
+    rect: Rect,
+    // 隐私预览确认的黑色遮盖没有样式，不允许按单项擦除。
+    paint: Option<MosaicPaint>,
+}
+#[derive(Clone, Debug)]
 enum Mark {
     Ink(Stroke),
-    Mask { boxes: Vec<Rect>, automatic: bool },
+    Mask(Vec<MaskArea>),
     Watermark(Stamp),
 }
 impl Mark {
     fn private(&self) -> bool {
-        matches!(self, Self::Mask { .. }) || matches!(self,Self::Ink(s) if s.tool==Tool::Mosaic)
+        matches!(self, Self::Mask(_)) || matches!(self,Self::Ink(s) if s.tool==Tool::Mosaic)
     }
 }
 #[derive(Clone, Debug)]
@@ -185,8 +193,11 @@ impl Document {
             self.add(Op::Clear)
         }
     }
-    pub fn commit(&mut self, s: Stroke) {
+    pub fn commit(&mut self, mut s: Stroke) {
         if s.valid() {
+            if s.tool == Tool::Mosaic {
+                s.mosaic_paint = self.mosaic_paint(s.mosaic_paint.style, s.bounds(), &[]);
+            }
             self.add(Op::ink(s))
         }
     }
@@ -195,11 +206,35 @@ impl Document {
         Ok(())
     }
     pub fn redact(&mut self, regions: &[Rect], expected: u64, automatic: bool) -> Result<()> {
+        self.redact_with_style(regions, expected, automatic.then(MosaicStyle::default))
+    }
+    pub fn redact_with_style(
+        &mut self,
+        regions: &[Rect],
+        expected: u64,
+        style: Option<MosaicStyle>,
+    ) -> Result<()> {
         ensure!(self.revision == expected, "截图内容已变化，请重新识别后遮盖。");
         let bounds = self.size();
-        let boxes: Vec<_> = regions.iter().map(|r| r.intersect(bounds)).filter(|r| !r.empty()).collect();
+        // 长图上可能有大量识别框。按纵坐标筛选相邻框，保留原顺序用于命中、消除和重放。
+        let mut nearby = regions.to_vec();
+        nearby.sort_unstable_by_key(|r| r.y);
+        let height = nearby.iter().map(|r| r.h).max().unwrap_or(0);
+        let boxes: Vec<_> = regions
+            .iter()
+            .map(|r| r.intersect(bounds))
+            .filter(|r| !r.empty())
+            .map(|rect| {
+                let paint = style.map(|s| {
+                    let start = nearby.partition_point(|b| b.y + height <= rect.y - 2);
+                    let end = nearby.partition_point(|b| b.y < rect.bottom() + 2);
+                    self.mosaic_paint(s, rect, &nearby[start..end])
+                });
+                MaskArea { rect, paint }
+            })
+            .collect();
         if !boxes.is_empty() {
-            self.add(Op::Draw(Arc::new(Mark::Mask { boxes, automatic }), Point::default()))
+            self.add(Op::Draw(Arc::new(Mark::Mask(boxes)), Point::default()))
         }
         Ok(())
     }
@@ -302,12 +337,12 @@ impl Document {
                         Mark::Ink(s) if !erase && s.bounds().inflate(tolerance).contains(q) => {
                             Some((0, s.bounds()))
                         }
-                        Mark::Mask { boxes, automatic: true } if erase => boxes
+                        Mark::Mask(boxes) if erase => boxes
                             .iter()
-                            .copied()
                             .enumerate()
                             .rev()
-                            .find(|(_, r)| r.inflate(tolerance).contains(q)),
+                            .find(|(_, b)| b.paint.is_some() && b.rect.inflate(tolerance).contains(q))
+                            .map(|(n, b)| (n, b.rect)),
                         _ => None,
                     };
                     if let Some((item, r)) = found {
@@ -323,13 +358,13 @@ impl Document {
         let Some(Op::Draw(m, d)) = self.ops.get(hit.index) else { return };
         let new = match m.as_ref() {
             Mark::Ink(s) if s.tool == Tool::Mosaic => Op::Removed,
-            Mark::Mask { boxes, automatic: true } if hit.item < boxes.len() => {
+            Mark::Mask(boxes) if boxes.get(hit.item).is_some_and(|b| b.paint.is_some()) => {
                 let mut boxes = boxes.clone();
                 boxes.remove(hit.item);
                 if boxes.is_empty() {
                     Op::Removed
                 } else {
-                    Op::Draw(Arc::new(Mark::Mask { boxes, automatic: true }), *d)
+                    Op::Draw(Arc::new(Mark::Mask(boxes)), *d)
                 }
             }
             _ => return,
@@ -395,17 +430,20 @@ impl Document {
                                         s.highlight(c)
                                     }
                                 }
-                                Mark::Mask { boxes, automatic } => {
-                                    if *automatic {
-                                        c.mosaic(boxes, &[], 0)
-                                    } else {
-                                        for r in boxes {
-                                            c.fill(*r, 0)
+                                Mark::Mask(boxes) => {
+                                    for b in boxes {
+                                        if b.rect.intersect(region).empty() {
+                                            continue;
+                                        }
+                                        if let Some(paint) = b.paint {
+                                            paint.draw_box(c, b.rect)
+                                        } else {
+                                            c.fill(b.rect, 0)
                                         }
                                     }
-                                    if let Some(r) = highlight.and_then(|v| boxes.get(v.item)) {
-                                        c.fill(*r, ui::alpha(ui::BLUE, 116));
-                                        c.border(*r, ui::BLUE, 1.)
+                                    if let Some(b) = highlight.and_then(|v| boxes.get(v.item)) {
+                                        c.fill(b.rect, ui::alpha(ui::BLUE, 116));
+                                        c.border(b.rect, ui::BLUE, 1.)
                                     }
                                 }
                                 Mark::Watermark(stamp) => stamp.draw(c, region),
@@ -420,7 +458,12 @@ impl Document {
                 stamp.draw(c, visible)
             }
             if let Some(gesture) = preview.gesture {
-                gesture.draw(c)
+                if gesture.tool == Tool::Mosaic {
+                    gesture
+                        .draw_mosaic(c, self.mosaic_paint(gesture.mosaic_paint.style, gesture.bounds(), &[]))
+                } else {
+                    gesture.draw(c)
+                }
             }
         });
     }
@@ -450,35 +493,24 @@ impl Document {
         let size = self.size();
         ensure!(size.inflate(pad).encloses(window) && !part.empty(), "输出范围无效");
         // 原图加普通遮盖是取字、长图复制和隐私预览最常见的导出。直接拼回目标行，
-        // 避免为几十个小遮盖反复上传整张视口。与画布共用相同的实心灰阶格纹。
+        // 避免为几十个小遮盖反复上传整张视口。与画布共用相同的不透明色层。
         if frame == Frame::default() && !self.ops.iter().any(|v| matches!(v, Op::Cut(_))) {
             let ops = &self.ops[self.start()..];
             if ops.iter().all(|op| match op {
-                Op::Draw(m, _) => matches!(m.as_ref(), Mark::Mask { .. }),
+                Op::Draw(m, _) => matches!(m.as_ref(), Mark::Mask(_)),
                 Op::Frame(_) | Op::Removed => true,
                 _ => false,
             }) {
                 let mut pixels = self.page.read(part)?;
                 for op in ops {
                     let Op::Draw(m, d) = op else { continue };
-                    let Mark::Mask { boxes, automatic } = m.as_ref() else { continue };
+                    let Mark::Mask(boxes) = m.as_ref() else { continue };
+                    let origin = Point::new(part.x - d.x, part.y - d.y);
                     for b in boxes {
-                        let hit = b.shift(d.x, d.y).intersect(part);
-                        if hit.empty() {
-                            continue;
-                        }
-                        let local = hit.shift(-part.x, -part.y);
-                        if !*automatic {
-                            pixels.solid(local, 0xff000000);
-                            continue;
-                        }
-                        for y in hit.y..hit.bottom() {
-                            let row = pixels.row_mut(y - part.y);
-                            for x in hit.x..hit.right() {
-                                let i = (x - part.x) as usize * 4;
-                                row[i..i + 4]
-                                    .copy_from_slice(&ui::mosaic_color(x - d.x, y - d.y).to_le_bytes());
-                            }
+                        if let Some(paint) = b.paint {
+                            paint.write_box(&mut pixels, b.rect, origin);
+                        } else {
+                            pixels.solid(b.rect.shift(-origin.x, -origin.y), 0xff000000);
                         }
                     }
                 }
@@ -540,6 +572,84 @@ mod tests {
             }
         }
         Page::single(page)
+    }
+    #[test]
+    fn mosaic_replaces_pixels_in_preview_tiles_and_output() {
+        let _apt = platform::Apartment::sta().unwrap();
+        let factory = Factory::new().unwrap();
+        let masks = [Rect::new(7, 10, 75, 29), Rect::new(91, 8, 92, 31)];
+        let page = |secret| {
+            let mut p = Pixels::new(192, 52).unwrap();
+            p.solid(p.size(), 0xffffffff);
+            p.solid(Rect::new(86, 0, 106, 52), 0xff202123);
+            for r in masks {
+                p.solid(r, secret);
+            }
+            Page::single(p)
+        };
+        for &style in MosaicStyle::ALL {
+            let mut doc = Document::new(page(0xffd02a73));
+            doc.redact_with_style(&masks, 0, Some(style)).unwrap();
+            let output = doc.render(&factory, Frame::default()).unwrap();
+            let drawn = factory.image(doc.size(), |c| doc.draw(c, doc.size(), Preview::default())).unwrap();
+            assert!(drawn.bytes() == output.bytes(), "预览与直接合成不符 {style:?}");
+            let tile = Rect::new(17, 15, 153, 22);
+            let crop = doc.render_region(&factory, Frame::default(), tile).unwrap();
+            assert!(crop.bytes() == output.crop(tile).unwrap().bytes(), "跨块色层不一致 {style:?}");
+            let mut other = Document::new(page(0xff013f55));
+            for r in masks {
+                let mut s = Stroke::new(
+                    Tool::Mosaic,
+                    r.top_left(),
+                    &Style { mosaic: Mosaic::Rectangle, mosaic_style: style, ..Style::default() },
+                    false,
+                );
+                s.extend(Point::new(r.right() - 1, r.bottom() - 1));
+                other.commit(s);
+            }
+            let manual = other.render(&factory, Frame::default()).unwrap();
+            assert!(manual.bytes() == output.bytes(), "手动框选和自动打码受原文影响 {style:?}");
+            assert!(manual.bytes().as_chunks::<4>().0.iter().all(|p| p[3] == 255));
+            if style == MosaicStyle::WarmQuiet {
+                assert_eq!(output.color(38, 21), 0xfffcfbf9);
+                assert_eq!(output.color(134, 21), 0xff262626);
+            }
+        }
+    }
+    #[test]
+    fn mosaic_brush_stays_opaque_across_edits() {
+        let _apt = platform::Apartment::sta().unwrap();
+        let f = Factory::new().unwrap();
+        for &style in MosaicStyle::ALL {
+            let draw = |secret| {
+                let mut p = Pixels::new(140, 90).unwrap();
+                p.solid(p.size(), 0xffeeeeee);
+                p.solid(Rect::new(25, 23, 70, 24), secret);
+                let mut doc = Document::new(Page::single(p));
+                let mut s = Stroke::new(
+                    Tool::Mosaic,
+                    Point::new(18, 35),
+                    &Style { mosaic_style: style, ..Style::default() },
+                    false,
+                );
+                s.extend(Point::new(110, 35));
+                s.extend(Point::new(110, 70));
+                let preview = f
+                    .image(doc.size(), |c| {
+                        doc.draw(c, doc.size(), Preview { gesture: Some(&s), ..Default::default() })
+                    })
+                    .unwrap();
+                doc.commit(s);
+                let hit = doc.hit(Point::new(45, 35), true, 0).unwrap();
+                doc.erase(hit);
+                doc.undo();
+                let output = doc.render(&f, Frame::default()).unwrap();
+                assert!(preview.bytes() == output.bytes(), "涂抹预览不一致 {style:?}");
+                assert_eq!(output.color(25, 65), 0xffeeeeee);
+                output
+            };
+            assert!(draw(0xffffffff).bytes() == draw(0xff000000).bytes(), "笔刷漏出原图 {style:?}");
+        }
     }
     #[test]
     fn erase_topmost_only_and_restore() {

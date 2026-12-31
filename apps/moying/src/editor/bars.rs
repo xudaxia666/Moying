@@ -7,6 +7,24 @@ const LIT: u32 = 0x9ed5ff;
 const HUD: u32 = 0x161719;
 const FG: u32 = 0xe1e2e4;
 
+fn mosaic_label(style: MosaicStyle) -> &'static str {
+    match style {
+        MosaicStyle::WarmQuiet => "暖灰",
+        MosaicStyle::Mist => "柔雾",
+        MosaicStyle::Ice => "冰蓝",
+    }
+}
+pub(super) fn mosaic_choice(id: u32) -> Option<MosaicStyle> {
+    MosaicStyle::ALL.iter().copied().find(|s| MOSAIC_CHOICE + s.code() as u32 == id)
+}
+fn mosaic_swatch(c: &Canvas, rect: Rect, style: MosaicStyle) {
+    let mid = rect.center().y;
+    for (dark, top, bottom) in [(true, rect.y, mid), (false, mid, rect.bottom())] {
+        document::MosaicPaint::sample(style, dark).swatch(c, Rect::edges(rect.x, top, rect.right(), bottom))
+    }
+    c.round_border(rect, 2., 0x6475828c, 1.);
+}
+
 #[derive(Clone, Copy)]
 struct Bar {
     r: Rect,
@@ -400,7 +418,7 @@ impl Editor {
         let width = if is_long { 524 } else { 556 };
         let panel_w = match self.tool {
             Tool::Rectangle | Tool::Ellipse => 650,
-            Tool::Mosaic => 600,
+            Tool::Mosaic => 700,
             Tool::Erase => 232,
             Tool::Watermark => 574,
             Tool::Text | Tool::Number => 514,
@@ -553,19 +571,35 @@ impl Editor {
             Tool::Mosaic => {
                 b.btn(c, u, BRUSH, (x, 52), "笔刷", style.mosaic == Mosaic::Brush);
                 b.btn(c, u, BOX, (x + 56, 52), "框选", style.mosaic == Mosaic::Rectangle);
-                b.text(c, 120, 48, "直径", FG);
-                b.slider(
-                    c,
-                    u,
-                    if style.mosaic == Mosaic::Brush { DIAMETER } else { 0 },
-                    b.at(166, 4, 133, 32),
-                    style.brush,
-                    (1, 128),
+                b.text(c, 118, 64, "笔刷直径", FG);
+                b.slider(c, u, DIAMETER, b.at(182, 4, 130, 32), style.brush, (1, 128));
+                b.text(c, 312, 60, &format!("{} px", style.brush), FG);
+                let button = b.at(373, 5, 98, 30);
+                let open = self.menu == MOSAIC_STYLES;
+                c.round(
+                    button,
+                    5. * b.s,
+                    if open {
+                        ACTIVE
+                    } else if u.hot(button) {
+                        0x44464a
+                    } else {
+                        0x35383e
+                    },
                 );
-                b.text(c, 300, 62, &format!("{} px", style.brush), FG);
-                b.btn_icon(c, u, AUTO_MASK, (373, 88), "一键打码", false);
-                b.btn_icon(c, u, ERASER, (466, 89), "消除打码", false);
-                let r = b.at(562, 4, 32, 32);
+                mosaic_swatch(c, b.at(380, 10, 25, 20), style.mosaic_style);
+                b.text(c, 406, 46, mosaic_label(style.mosaic_style), if open { LIT } else { FG });
+                let middle = b.at(452, 4, 16, 32).center();
+                let dy = if open { -b.px(2) } else { b.px(2) };
+                c.polyline(
+                    &[middle.shift(-b.px(4), -dy), middle.shift(0, dy), middle.shift(b.px(4), -dy)],
+                    FG,
+                    b.s,
+                );
+                u.tip(MOSAIC_STYLES, button, "打码样式 · 用于新笔迹、框选和一键打码");
+                b.btn_icon(c, u, AUTO_MASK, (475, 88), "一键打码", false);
+                b.btn_icon(c, u, ERASER, (568, 89), "消除打码", false);
+                let r = b.at(662, 4, 32, 32);
                 icon(c, r, RULES, FG);
                 u.tip(RULES, r, "打码规则…");
                 return;
@@ -692,6 +726,17 @@ impl Editor {
                 (ERASER, "消除打码", "单击移除一处", self.tool == Tool::Erase),
                 (RULES, "打码规则…", "管理与导入", false),
             ],
+            MOSAIC_STYLES => MosaicStyle::ALL
+                .iter()
+                .map(|&style| {
+                    (
+                        MOSAIC_CHOICE + style.code() as u32,
+                        mosaic_label(style),
+                        "",
+                        self.style.mosaic_style == style,
+                    )
+                })
+                .collect(),
             SHARE => crate::share::CLIENTS
                 .iter()
                 .enumerate()
@@ -709,13 +754,26 @@ impl Editor {
     }
     fn draw_menu(&self, c: &Canvas, u: &mut Controls) {
         let rows = self.menu_rows();
-        let s = self.dpi;
-        let w = (if self.prefs.font >= 16 { 278. } else { 228. } * s) as i32;
+        let at = u.rect(self.menu);
+        let width = if self.menu == MOSAIC_STYLES {
+            156.
+        } else if self.prefs.font >= 16 {
+            278.
+        } else {
+            228.
+        };
+        let s = if self.menu == MOSAIC_STYLES {
+            // 属性条靠近屏幕中间时，整列样式仍须留在同侧，不能盖住开关。
+            let room = (at.y - self.screen.y).max(self.screen.bottom() - at.bottom());
+            self.dpi.min(room as f32 / (16. + 36. * rows.len() as f32)).min(self.screen.w as f32 / width)
+        } else {
+            self.dpi
+        };
+        let w = (width * s) as i32;
         let rh = (36. * s) as i32;
         let h = rows.len() as i32 * rh + (10. * s) as i32;
-        let at = u.rect(self.menu);
         let gap = (6. * s) as i32;
-        let y = if at.y - gap - h > self.screen.y { at.y - gap - h } else { at.bottom() + gap };
+        let y = if at.y - gap - h >= self.screen.y { at.y - gap - h } else { at.bottom() + gap };
         let block = Rect::new(at.center().x - w / 2, y, w, h).fitted(self.screen);
         c.round(block, 8. * s, BAR);
         c.round_border(block, 8. * s, 0x606060, s);
@@ -736,6 +794,10 @@ impl Editor {
                 rh
             } else if self.menu == OPTIONS {
                 (11. * s) as i32
+            } else if let Some(style) = mosaic_choice(*id) {
+                let sample = Rect::new(r.x + rh / 4, r.y + rh / 6, rh * 4 / 3, rh * 2 / 3);
+                mosaic_swatch(c, sample, style);
+                rh * 11 / 6
             } else {
                 icon(c, Rect::new(r.x, r.y, rh, rh).inflate(-2), *id, FG);
                 rh

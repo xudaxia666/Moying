@@ -242,6 +242,7 @@ impl Ini {
                 radius: number("CornerRadius", 0, 0, 48),
                 shadow: flag(S, "Shadow", false),
                 mosaic: Mosaic::parse(self.get(S, "MosaicMode", "")),
+                mosaic_style: MosaicStyle::parse(self.get(S, "MosaicStyle", "")),
                 brush: number("MosaicBrushSize", 24, 1, 128),
                 numbers: Numbers::parse(self.get(S, "NumberStyle", "")),
                 watermark: Watermark {
@@ -286,7 +287,7 @@ fn values(p: &Settings) -> Result<Entries> {
         "AdditionalPresets"=>serde_json::to_string(&p.presets[1..])?,"LastHistoryPreset"=>p.last.as_ref().map(serde_json::to_string).transpose()?.unwrap_or_default(),
         "HistoryLayout"=>p.layout.name(),"HistoryTime"=>p.time.name(),"PinnedZoomEnabled"=>p.pin_zoom,"ZoomStepPercent"=>p.zoom_step,
         "CopyColorKey"=>p.color_key,"ShowPixelLoupe"=>p.loupe,"HideMoying"=>p.hide_moying,"DoubleClickToFinish"=>p.double_click,
-        "ShapeWidth"=>t.shape,"StrokeWidth"=>t.stroke,"MosaicMode"=>t.mosaic.code(),"MosaicBrushSize"=>t.brush,
+        "ShapeWidth"=>t.shape,"StrokeWidth"=>t.stroke,"MosaicMode"=>t.mosaic.code(),"MosaicStyle"=>t.mosaic_style.code(),"MosaicBrushSize"=>t.brush,
         "NumberStyle"=>t.numbers.code(),"TextSize"=>t.text_size,"InkColor"=>format!("#{:06X}",t.ink&0xffffff),
         "CornerRadius"=>t.radius,"Shadow"=>t.shadow,"WatermarkFontSize"=>t.watermark.font_size,"WatermarkDensity"=>t.watermark.density,
         "WatermarkAngle"=>t.watermark.angle,"WatermarkTransparency"=>t.watermark.transparency);
@@ -370,6 +371,23 @@ mod tests {
         let old = Ini::from_bytes(b"[General]\nHotKey=F3\n").unwrap().read();
         assert!(old.hotkeys && old.search_key.is_empty() && old.shot_key == "F3");
         assert_eq!(d.style, Style::default());
+        let old = Ini::from_bytes(b"[Screenshot]\nMosaicMode=1\nMosaicBrushSize=48\n").unwrap().read();
+        assert_eq!(old.style.mosaic, Mosaic::Rectangle);
+        assert_eq!(old.style.brush, 48);
+        assert_eq!(old.style.mosaic_style, MosaicStyle::WarmQuiet);
+        assert_eq!(MosaicStyle::ALL, &[MosaicStyle::WarmQuiet, MosaicStyle::Mist, MosaicStyle::Ice]);
+        for old_code in ["1", "2", "5", "6", "unknown"] {
+            assert_eq!(MosaicStyle::parse(old_code), MosaicStyle::WarmQuiet);
+        }
+        assert_eq!(MosaicStyle::parse("3"), MosaicStyle::Mist);
+        assert_eq!(MosaicStyle::parse("4"), MosaicStyle::Ice);
+        for &style in MosaicStyle::ALL {
+            let mut p = old.clone();
+            p.style.mosaic_style = style;
+            let code = &values(&p).unwrap()[&(S, "MosaicStyle")];
+            let raw = format!("[Screenshot]\nMosaicStyle={code}\n");
+            assert_eq!(Ini::from_bytes(raw.as_bytes()).unwrap().read().style.mosaic_style, style);
+        }
     }
     #[test]
     fn preset_defaults_and_explicit_nulls() {

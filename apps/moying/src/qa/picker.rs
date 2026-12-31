@@ -320,5 +320,39 @@ fn top_selection(app: &mut App, f: &Factory, out: &std::path::Path, mut shot: Pi
         let r = button(app, id);
         ensure!(!r.empty() && r.intersect(range).empty(), "松手后控件 {id} 消失或遮住选区");
     }
+    // 各缩放比例下，模式条和属性条都不能挡住框选后的直径滑杆。
+    click::<Editor>(app, h, EFFECT)?;
+    render::<Editor>(app, h, f, None)?;
+    let dark = Point::new(range.center().x, (70. * d) as i32);
+    drag(app, h, dark.shift(-40, 0), dark.shift(40, 0))?;
+    let painted = render::<Editor>(app, h, f, None)?;
+    ensure!(painted.color(dark.x, dark.y) == 0xff3a3b3d, "深色背景未贴合暖灰近无感 {d}");
+    for id in [BOX, DIAMETER] {
+        click::<Editor>(app, h, id)?;
+        render::<Editor>(app, h, f, None)?;
+    }
+    let ed = app.panels.get::<Editor>(h).unwrap();
+    ensure!(
+        ed.style.mosaic == settings::Mosaic::Brush && (64..=65).contains(&ed.style.brush),
+        "缩放 {d} 时点击直径滑杆中点未正确切换笔刷"
+    );
+    send(app, h, WM_MOUSEMOVE, 0, range.center())?;
+    render::<Editor>(app, h, f, Some(&out.join(format!("mosaic-{d}.png"))))?;
+    click::<Editor>(app, h, MOSAIC_STYLES)?;
+    render::<Editor>(app, h, f, Some(&out.join(format!("mosaic-menu-{d}.png"))))?;
+    for &style in settings::MosaicStyle::ALL {
+        let id = MOSAIC_CHOICE + style.code() as u32;
+        let r = button(app, id);
+        ensure!(
+            shot.size().encloses(r) && !r.empty() && button(app, MOSAIC_STYLES).intersect(r).empty(),
+            "缩放 {d} 时打码样式菜单越界"
+        );
+    }
+    send(app, h, WM_KEYDOWN, VK_DOWN as _, Point::default())?;
+    send(app, h, WM_KEYDOWN, VK_RETURN as _, Point::default())?;
+    ensure!(
+        app.panels.get::<Editor>(h).unwrap().style.mosaic_style == settings::MosaicStyle::Mist,
+        "键盘选择样式失败"
+    );
     send(app, h, WM_KEYDOWN, VK_ESCAPE as _, Point::default())
 }

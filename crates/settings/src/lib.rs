@@ -26,6 +26,8 @@ coded!(HistoryLayout: Vertical=0,Horizontal=1);
 coded!(TimeDisplay: PastDays=0,Always=1,OnHover=2);
 coded!(FrameRate: Auto=0,Fixed=1,Variable=2);
 coded!(Mosaic: Brush=0,Rectangle=1);
+// 样式独立于笔刷 / 框选。保留试用版编码，已移除的样式与缺省值都回到近无感暖灰。
+coded!(MosaicStyle: WarmQuiet=0,Mist=3,Ice=4);
 coded!(Numbers: Decimal=0,Alphabetic=1);
 impl Serialize for Grouping {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
@@ -133,6 +135,7 @@ pub struct Style {
     pub radius: i32,
     pub shadow: bool,
     pub mosaic: Mosaic,
+    pub mosaic_style: MosaicStyle,
     pub brush: i32,
     pub numbers: Numbers,
     pub watermark: Watermark,
@@ -147,6 +150,7 @@ impl Default for Style {
             radius: 0,
             shadow: false,
             mosaic: Mosaic::Brush,
+            mosaic_style: MosaicStyle::default(),
             brush: 24,
             numbers: Numbers::Decimal,
             watermark: Watermark::default(),
