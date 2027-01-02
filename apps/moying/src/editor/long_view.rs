@@ -688,6 +688,16 @@ impl Editor {
         action(app, SHAPE)?;
         stroke(app, Rect::new(35, 39, 220, 100))?;
         action(app, SELECT)?;
+        let mark = point(app, 35, 39);
+        drag(app, h, mark, mark)?;
+        send(app, h, WM_LBUTTONDBLCLK, 1, mark)?;
+        send(app, h, WM_LBUTTONUP, 0, mark)?;
+        draw(app, "")?;
+        ensure!(
+            app.panels.get::<Editor>(h).unwrap().long.as_ref().unwrap().editing.is_some(),
+            "长图选择模式双击已有标注应进入修改"
+        );
+        action(app, REVERT_EDIT)?;
         stroke(app, Rect::new(35, 39, 12, 8))?;
         action(app, EDIT)?;
         draw(app, "long-annotation.png")?;
@@ -759,6 +769,24 @@ impl Editor {
         );
         ensure!(full.row(2770) == page.row(2835), "续截位置错误");
         fs::write(out.join("long-final.png"), png)?;
+
+        let h = Editor::long_editor(app, Page::single(full.clone()), null_mut(), None)?;
+        render::<Editor>(app, h, f, None)?;
+        click::<Editor>(app, h, EFFECT)?;
+        render::<Editor>(app, h, f, None)?;
+        let ed = app.panels.get::<Editor>(h).unwrap();
+        let p = ed.range.intersect(ed.projection.viewport).center();
+        ensure!(ed.tool == Tool::Mosaic, "长图未选中马赛克");
+        drag(app, h, p, p)?;
+        let ed = app.panels.get::<Editor>(h).context("长图单击时提前退出")?;
+        ensure!(ed.doc.as_ref().unwrap().redacted(), "长图第一击没有产生打码 {p:?}");
+        send(app, h, WM_LBUTTONDBLCLK, 1, p)?;
+        send(app, h, WM_LBUTTONUP, 0, p)?;
+        settle(app)?;
+        ensure!(!app.panels.has(h), "长图标注双击后仍在编辑 {p:?}");
+        ensure!(app.delivery.copied.len() == 2, "长图累计复制次数错误 {}", app.delivery.copied.len());
+        let png = app.delivery.copied[1].formats().next().unwrap().1;
+        ensure!(platform::pixels::decode(png, 0)?.bytes() == full.bytes(), "双击为长图添加了多余打码");
         Ok(())
     }
 }

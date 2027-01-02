@@ -140,6 +140,7 @@ pub(super) fn hide_home(app: &mut App, out: &std::path::Path) -> Result<()> {
 }
 
 pub(super) fn verify(app: &mut App, f: &Factory, out: &std::path::Path) -> Result<()> {
+    annotation_double_click(app, f)?;
     let mut shot = pattern(1200, 740)?;
     let p = Point::new(300, 240);
     shot.solid(Rect::new(p.x, p.y, 1, 1), 0xff367be5);
@@ -256,6 +257,116 @@ pub(super) fn verify(app: &mut App, f: &Factory, out: &std::path::Path) -> Resul
         settings_sample(app, f, out, Rect::size(w, height), d)?;
     }
     Ok(())
+}
+
+fn annotation_double_click(app: &mut App, f: &Factory) -> Result<()> {
+    let shot = pattern(1366, 768)?;
+    let archive = app.data.join("标注双击");
+    fs::create_dir_all(&archive)?;
+    let start = Point::new(240, 230);
+    let end = Point::new(480, 310);
+    let done = Point::new(690, 350);
+    for tool in [SHAPE, TEXT, MARK, PEN, EFFECT, ERASER, ARROW, ELLIPSE, HIGHLIGHT, WATERMARK] {
+        let h = picker(app, shot.clone(), if tool == TEXT { 1.25 } else { 1. })?;
+        let count = app.delivery.copied.len();
+        if tool == SHAPE {
+            app.with::<Editor, _>(h, |ed, _, _| {
+                ed.archive = Some(library::Archive {
+                    root: archive.clone(),
+                    group: settings::Grouping::Direct,
+                    start: chrono::Local::now().naive_local(),
+                })
+            });
+        }
+        let draw = |a: &mut App| render::<Editor>(a, h, f, None).map(|_| ());
+        let tap = |a: &mut App, id| -> Result<()> {
+            click::<Editor>(a, h, id)?;
+            draw(a)
+        };
+        drag(app, h, Point::new(130, 150), Point::new(1110, 490))?;
+        draw(app)?;
+        match tool {
+            ELLIPSE => tap(app, SHAPE)?,
+            TEXT => tap(app, MARK_DOWN)?,
+            ERASER => {
+                tap(app, EFFECT)?;
+                drag(app, h, done.shift(-45, 0), done.shift(45, 0))?;
+                tap(app, EFFECT_DOWN)?;
+            }
+            HIGHLIGHT | WATERMARK => tap(app, EFFECT_DOWN)?,
+            _ => {}
+        }
+        tap(app, tool)?;
+        match tool {
+            TEXT => {
+                drag(app, h, start, start)?;
+                draw(app)?;
+                input::<Editor>(app, h, IN_PLACE, "保留文字")?;
+                let field = app.with::<Editor, _>(h, |_, w, _| w.controls.field(IN_PLACE)).unwrap();
+                send(app, field, WM_LBUTTONDBLCLK, 1, Point::new(1, 1))?;
+                send(app, field, WM_LBUTTONUP, 0, Point::new(1, 1))?;
+                ensure!(!app.delivery.busy(), "在已有文字中选词时误完成");
+            }
+            MARK => drag(app, h, start, start)?,
+            PEN => {
+                drag(app, h, start, end)?;
+                // 快速回到上一笔起点续画，即使收到双击消息也不能丢掉那一笔。
+                send(app, h, WM_LBUTTONDBLCLK, 1, start)?;
+                send(app, h, WM_LBUTTONUP, 0, start.shift(0, 90))?;
+                let ed = app.panels.get::<Editor>(h).context("续画时提前完成")?;
+                ensure!(ed.doc.as_ref().unwrap().revision == 2, "续画丢失笔迹");
+            }
+            WATERMARK => input::<Editor>(app, h, WM_TEXT, "样张")?,
+            ERASER => {}
+            _ => drag(app, h, start, end)?,
+        }
+        let ed = app.panels.get::<Editor>(h).context("标注期间提前完成")?;
+        let frame = ed.frame;
+        let mut expected = ed.doc.clone().unwrap();
+        drag(app, h, done, done)?;
+        // 文字和水印在离开输入框时确认。文字工具的第二下会落到新建的空白 EDIT 子窗口。
+        if matches!(tool, TEXT | WATERMARK) {
+            expected = app.panels.get::<Editor>(h).unwrap().doc.clone().unwrap();
+        }
+        ensure!(expected.modified(), "未提交标注 {tool}");
+        if tool == TEXT {
+            draw(app)?;
+            let field = app.with::<Editor, _>(h, |_, w, _| w.controls.field(IN_PLACE)).unwrap();
+            ensure!(!field.is_null(), "文字工具未生成新输入框");
+            send(app, field, WM_LBUTTONDOWN, 1, Point::default())?;
+        } else {
+            send(app, h, WM_LBUTTONDBLCLK, 1, done)?;
+        }
+        send(app, h, WM_LBUTTONUP, 0, done)?;
+        settle(app)?;
+        ensure!(
+            !app.panels.has(h) && app.delivery.copied.len() == count + 1,
+            "标注双击未完成或重复复制 {tool}"
+        );
+        let copy = app.delivery.copied.pop().unwrap();
+        let png = copy.formats().next().unwrap().1;
+        let actual = platform::pixels::decode(png, 0)?;
+        let expected = expected.render(f, frame)?;
+        ensure!(
+            actual.size() == expected.size() && actual.bytes() == expected.bytes(),
+            "双击改变成图 {tool}"
+        );
+        if tool == SHAPE {
+            let files = fs::read_dir(&archive)?.collect::<std::io::Result<Vec<_>>>()?;
+            ensure!(files.len() == 1 && fs::read(files[0].path())? == png, "标注双击归档与复制结果不符");
+        }
+    }
+    let h = picker(app, shot, 1.)?;
+    app.with::<Editor, _>(h, |ed, _, _| ed.prefs.double_click = false);
+    drag(app, h, Point::new(130, 150), Point::new(1110, 490))?;
+    render::<Editor>(app, h, f, None)?;
+    click::<Editor>(app, h, MARK)?;
+    drag(app, h, done, done)?;
+    send(app, h, WM_LBUTTONDBLCLK, 1, done)?;
+    send(app, h, WM_LBUTTONUP, 0, done)?;
+    let ed = app.panels.get::<Editor>(h).context("关闭双击完成后仍退出")?;
+    ensure!(!ed.busy && ed.doc.as_ref().unwrap().revision == 2, "关闭双击完成后未保留连续序号");
+    send(app, h, WM_KEYDOWN, VK_ESCAPE as _, Point::default())
 }
 
 /// 在真实设置页的“置”字上验收放大镜。画面与输入来自测试窗口，不读用户屏幕。

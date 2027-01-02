@@ -39,7 +39,8 @@ fn run() -> Result<()> {
     let updated = matches!(args.as_slice(), [arg, stage] if arg == "--after-update" && moying_update::stage_name(stage));
     #[cfg(feature = "qa")]
     let _desktop = if args.first().is_some_and(|s| s == "--verify")
-        && matches!(args.get(2).map(String::as_str), Some("windows" | "history-scroll"))
+        // 长图编辑用空格加左键平移，回放画布点击时隔离用户当前的按键和鼠标捕获。
+        && matches!(args.get(2).map(String::as_str), Some("windows" | "history-scroll" | "long"))
     {
         Some(qa::Desktop::create()?)
     } else {

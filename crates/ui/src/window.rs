@@ -22,6 +22,7 @@ pub const ACTION: u32 = WM_APP + 3;
 pub const EDIT_KEY: u32 = WM_APP + 4;
 pub const RESTORE: u32 = WM_APP + 5;
 pub const TASKBAR: u32 = WM_APP + 6;
+pub const CAPTION_DOWN: u32 = WM_APP + 7;
 pub const LEAVE: u32 = WM_MOUSELEAVE;
 pub const KEY: u32 = WM_KEYDOWN;
 pub const SYS_KEY: u32 = WM_SYSKEYDOWN;
@@ -365,6 +366,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: usize, l: isize) ->
                 | WAKE
                 | ACTION
                 | EDIT_KEY
+                | CAPTION_DOWN
                 | RESTORE
                 | WM_CONTEXTMENU
         )
@@ -399,6 +401,9 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: usize, l: isize) ->
         ) {
             let p = platform::geometry::mouse(l);
             (p, screen_point(hwnd, p))
+        } else if msg == CAPTION_DOWN {
+            let s = screen_point(w as HWND, platform::geometry::mouse(l));
+            (client_point(hwnd, s), s)
         } else {
             let s = if matches!(msg, WM_MOUSEWHEEL | WM_MOUSEHWHEEL) {
                 platform::geometry::mouse(l)

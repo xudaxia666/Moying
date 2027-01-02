@@ -200,6 +200,11 @@ struct Adjust {
     dx: i32,
     dy: i32,
 }
+struct CanvasClick {
+    at: Point,
+    time: u32,
+    before: Option<Document>,
+}
 /// 截图临时隐藏主窗时，区分前台、后台和最小化。后两种状态也带有 WS_VISIBLE。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum HomeRestore {
@@ -289,7 +294,7 @@ pub struct Editor {
     pub completed: bool,
     pub restore_bar: Option<HWND>,
     pub(crate) restore_home: HomeRestore,
-    pub first_click: Option<(Point, u32)>,
+    first_click: Option<CanvasClick>,
     tip: Option<(u32, Instant)>,
 }
 impl Editor {

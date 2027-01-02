@@ -60,6 +60,15 @@ unsafe extern "system" fn edit_proc(h: HWND, msg: u32, w: usize, l: isize, id: u
     if msg == WM_NCDESTROY {
         CAPTIONS.with_borrow_mut(|v| v.remove(&h));
     }
+    // 画布第一次按下会在原位置创建标注输入框，第二次按下可能落到子窗口。
+    // 仅通知空白标注框的点击，已有文字的选词和输入法仍完全交给原生 EDIT。
+    if data == 2
+        && matches!(msg, WM_LBUTTONDOWN | WM_LBUTTONDBLCLK)
+        && GetWindowTextLengthW(h) == 0
+        && !composing(h)
+    {
+        SendMessageW(GetParent(h), window::CAPTION_DOWN, h as usize, l);
+    }
     if matches!(msg, WM_PAINT | WM_PRINT | WM_PRINTCLIENT | WM_ERASEBKGND) {
         let pixels = CAPTIONS.with_borrow(|v| v.get(&h).map(|(_, image)| image.clone()));
         if let Some(image) = pixels {

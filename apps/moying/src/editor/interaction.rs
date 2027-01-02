@@ -2,6 +2,30 @@ use super::*;
 use bars::{handles, size_id, COLORS};
 use windows_sys::Win32::UI::WindowsAndMessaging::EN_CHANGE;
 
+impl CanvasClick {
+    fn new(e: Event) -> Self {
+        Self { at: e.pt, time: e.time, before: None }
+    }
+    fn near(&self, p: Point) -> bool {
+        unsafe {
+            (p.x - self.at.x).abs() <= GetSystemMetrics(SM_CXDOUBLECLK) / 2 + 1
+                && (p.y - self.at.y).abs() <= GetSystemMetrics(SM_CYDOUBLECLK) / 2 + 1
+        }
+    }
+    fn interrupted(&self, e: Event, mouse_down: bool) -> bool {
+        match e.msg {
+            WM_KEYDOWN | WM_SYSKEYDOWN | win::EDIT_KEY | WM_CANCELMODE => true,
+            WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_MOUSEWHEEL => true,
+            WM_COMMAND => (e.w >> 16) as u32 == EN_CHANGE,
+            // 正常松手释放捕获也会发来此消息，只有中途失去捕获才取消。
+            WM_CAPTURECHANGED => mouse_down,
+            WM_MOUSEMOVE => mouse_down && !self.near(e.pt),
+            WM_LBUTTONUP => !self.near(e.pt),
+            _ => false,
+        }
+    }
+}
+
 impl Editor {
     fn track_pointer(&mut self, p: Point, scale: f32) {
         self.pointer = p;
@@ -16,6 +40,50 @@ impl Editor {
         } else {
             self.dpi = scale
         }
+    }
+
+    fn take_double_click(&mut self, w: &Window, e: Event) -> bool {
+        let Some(click) = self.first_click.take() else { return false };
+        let Some(doc) = &self.doc else { return false };
+        if !self.prefs.double_click || self.mouse_down || !click.near(e.pt) {
+            return false;
+        }
+        // 系统双击已经判定过间隔。只有普通按下（如跨到新建的文字框）才需自行核对时间。
+        if e.msg != WM_LBUTTONDBLCLK && e.time.wrapping_sub(click.time) > unsafe { GetDoubleClickTime() } {
+            return false;
+        }
+        // 自动贴窗的第一击之后可能刚好有工具条出现在鼠标下，沿用原来的完成优先级。
+        if self.tool == Tool::Select {
+            return e.msg != win::CAPTION_DOWN;
+        }
+        let hit = w.controls.at(e.pt);
+        let blank = hit == IN_PLACE && self.inline.as_ref().is_some_and(|(_, text)| text.is_empty());
+        if (hit != 0 && !blank)
+            || (e.msg == win::CAPTION_DOWN && (!blank || w.controls.field(IN_PLACE) != e.w as HWND))
+            || !self.range.contains(e.pt)
+            || !self.projection.viewport.contains(e.pt)
+            || self.active_handle(e.pt).is_some()
+            || self.long.is_some() && settings::keys::down(VK_SPACE)
+        {
+            return false;
+        }
+        // 只撤回本次双击第一下产生的点、序号或擦除，保留此前的标注及撤销/重做历史。
+        if let Some(before) = click.before {
+            if doc.revision != before.revision + 1 {
+                return false;
+            }
+            self.doc = Some(before);
+        }
+        true
+    }
+
+    fn document_for_mark(&mut self) -> &mut Document {
+        let doc = self.doc.as_mut().unwrap();
+        if let Some(click) = &mut self.first_click {
+            // 仅点按需要暂存，原图像素和已有标注通过 Arc 共享。
+            click.before = Some(doc.clone());
+        }
+        doc
     }
 
     pub(super) fn filter(&mut self, w: &mut Window, e: Event, app: &mut App) -> Result<bool> {
@@ -75,18 +143,14 @@ impl Editor {
             self.ignore_up = false;
             return Ok(true);
         }
-        if self.first_click.is_some() && matches!(e.msg, WM_LBUTTONDOWN | WM_LBUTTONDBLCLK) {
-            let (pt, time) = self.first_click.take().unwrap();
-            let valid = unsafe {
-                e.time.wrapping_sub(time) <= GetDoubleClickTime()
-                    && (e.pt.x - pt.x).abs() <= GetSystemMetrics(SM_CXDOUBLECLK) / 2 + 1
-                    && (e.pt.y - pt.y).abs() <= GetSystemMetrics(SM_CYDOUBLECLK) / 2 + 1
-            };
-            if valid && self.prefs.double_click && self.tool == Tool::Select && self.doc.is_some() {
-                self.ignore_up = true;
-                self.finish(w, DONE, app)?;
-                return Ok(true);
-            }
+        if self.first_click.as_ref().is_some_and(|click| click.interrupted(e, self.mouse_down)) {
+            self.first_click = None;
+        }
+        if matches!(e.msg, WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | win::CAPTION_DOWN)
+            && self.take_double_click(w, e)
+        {
+            self.finish(w, DONE, app)?;
+            return Ok(true);
         }
         if matches!(e.msg, WM_LBUTTONDOWN | WM_LBUTTONDBLCLK) {
             self.notice = None;
@@ -516,7 +580,7 @@ impl Editor {
             if let Some(bg) = &mut self.frozen {
                 bg.update(p, 0, self.mode);
                 bg.drag = Some((bg.global(p), bg.hover));
-                self.first_click = Some((p, e.time));
+                self.first_click = Some(CanvasClick::new(e));
             }
         } else {
             let hit = self.active_handle(p);
@@ -526,8 +590,10 @@ impl Editor {
                 return Ok(());
             } else if self.range.contains(p) && self.projection.viewport.contains(p) {
                 if double && self.tool == Tool::Select && self.prefs.double_click {
-                    self.ignore_up = true;
                     return self.finish(w, DONE, app);
+                }
+                if self.prefs.double_click && self.tool != Tool::Select {
+                    self.first_click = Some(CanvasClick::new(e));
                 }
                 let point = self.projection.to_image(p);
                 let erase_tolerance = self.erase_tolerance();
@@ -554,7 +620,7 @@ impl Editor {
                     Tool::Number => {
                         let mut s = Stroke::new(Tool::Number, point, &self.style, false);
                         s.text = doc.next_number(s.style);
-                        doc.commit(s)
+                        self.document_for_mark().commit(s)
                     }
                     _ => self.gesture = Some(Stroke::new(self.tool, point, &self.style, self.filled)),
                 }
@@ -636,12 +702,14 @@ impl Editor {
             if self.range.contains(p) {
                 stroke.extend(self.projection.to_image(p))
             }
-            self.doc.as_mut().unwrap().commit(stroke)
+            if stroke.valid() {
+                self.document_for_mark().commit(stroke)
+            }
         } else if let Some(hit) = self.erase_press.take() {
             let tolerance = self.erase_tolerance();
             let doc = self.doc.as_mut().unwrap();
             if doc.hit(self.projection.to_image(p), true, tolerance) == Some(hit) {
-                doc.erase(hit)
+                self.document_for_mark().erase(hit)
             }
             self.erase = None
         } else if let Some(bg) = &mut self.frozen {

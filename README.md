@@ -1,10 +1,10 @@
-# 墨影 2.0.9 · 截图、录屏与文件搜索
+# 墨影 2.0.10 · 截图、录屏与文件搜索
 
 <img src="assets/moying.png" width="80" alt="墨影图标" align="right" />
 
 墨影是 Windows x64 桌面工具。框选或点选窗口后可以标注、打码、取字、翻译、贴图和滚动长截，也能录制视频、浏览历史图片组和搜索本机文件。界面与服务均用 Rust 实现，窗口采用 Win32，绘制使用 Direct2D 和 DirectWrite。
 
-[下载最新版](https://github.com/xudaxia666/Moying/releases/latest) · [更新与回退](docs/upgrade.md) · [截图与打码](docs/screenshot-parity.md) · [OCR 和翻译](docs/language.md) · [构建与测试](#构建与测试) · [验收记录](docs/validation-2.0.9.md)
+[下载最新版](https://github.com/xudaxia666/Moying/releases/latest) · [更新与回退](docs/upgrade.md) · [截图与打码](docs/screenshot-parity.md) · [OCR 和翻译](docs/language.md) · [构建与测试](#构建与测试) · [验收记录](docs/validation-2.0.10.md)
 
 <p>
   <img src="docs/images/launcher-home.png" width="38%" alt="墨影首页的六个入口" />
@@ -15,8 +15,8 @@
 
 支持 Windows 10 / 11 x64。录制使用 Windows 媒体组件，N/KN 版需要媒体功能包。窗口录制依赖系统图形捕获支持。目标窗口禁止捕获时不会改录它后面的桌面。
 
-- **安装版**　运行 `Moying-2.0.9-win-x64-Setup.exe`。安装在当前用户目录，附带开始菜单入口和卸载程序。手动升级时，先保存编辑或录制内容并从托盘退出旧版，再选择旧目录。核实过的旧程序文件会备份到相邻的独立回退目录。
-- **免安装版**　将 `Moying-2.0.9-win-x64-Portable.zip` 解压到新的可写目录，保留 `native`、`licenses` 和配套文件，运行 `Moying\Moying.exe`。切换目录时，按需带上个人配置、打码规则和程序旁的离线翻译模型。
+- **安装版**　运行 `Moying-2.0.10-win-x64-Setup.exe`。安装在当前用户目录，附带开始菜单入口和卸载程序。手动升级时，先保存编辑或录制内容并从托盘退出旧版，再选择旧目录。核实过的旧程序文件会备份到相邻的独立回退目录。
+- **免安装版**　将 `Moying-2.0.10-win-x64-Portable.zip` 解压到新的可写目录，保留 `native`、`licenses` 和配套文件，运行 `Moying\Moying.exe`。切换目录时，按需带上个人配置、打码规则和程序旁的离线翻译模型。
 
 - **并行预览**　如果旧版还在运行，可以用 `Moying.exe --preview` 试用。它使用程序旁的 `PreviewData` 目录，不接管启动项、长期授权或系统服务。预览中主动执行的复制、保存、分享或联网动作仍然有效。
 
@@ -148,7 +148,9 @@
 
 截图选区有八个调整点，顶部可设置圆角和阴影。下方单击形状、箭头或画笔即可绘制，属性条可调粗细和颜色。左侧「截图选项」可识别敏感文字并预览遮盖范围。绿勾或 Enter 复制图片，Ctrl+S 保存 PNG，Esc 取消。
 
-「通用设置 → 截图与历史 → 双击选区完成」默认开启。自动贴合时直接双击，或选好范围后在图内双击左键，都等同于点绿勾。普通截图复制图片，「截图并保存」同时自动归档。拖动仍可移动选区。使用标注工具时先再次点击当前工具停止绘制，再双击完成。此开关也适用于长图编辑器，不改变贴图和历史预览的双击还原。
+「通用设置 → 截图与历史 → 双击选区完成」默认开启。自动贴合时直接双击，或选好范围后在图内双击左键，都等同于点绿勾。普通截图复制图片，「截图并保存」同时自动归档。未启用标注工具时，拖动图内区域仍可移动选区。
+
+画框、加文字或打码后，无需切换工具，直接在图内双击即可完成。正在输入文字时，在输入框外双击会保留已输入的文字，框内双击仍可选词。长图编辑器也支持双击完成，使用「选择」工具双击已有标注仍会打开修改窗口。贴图和历史预览的双击还原不受影响。
 
 点击[分享箭头](docs/images/capture-share-menu.png)，选择微信、QQ、钉钉、飞书或企业微信。墨影会复制成图并尝试唤起桌面客户端。选择会话后，把右上角浮窗中的缩略图拖入聊天框，或按 Ctrl+V 粘贴，然后在客户端确认发送。墨影不会自动选择联系人、上传或代发。显示「未找到」时，可先打开客户端再展开分享菜单。
 
@@ -283,7 +285,7 @@ cargo test --locked --offline --workspace --features qa
 cargo xtask verify
 cargo xtask package --dev --verify
 cargo xtask audit --dev
-cargo xtask smoke artifacts/Moying-2.0.9-win-x64-dev-Portable.zip
+cargo xtask smoke artifacts/Moying-2.0.10-win-x64-dev-Portable.zip
 ```
 
 ### 生成安装版和免安装版
@@ -295,10 +297,10 @@ cargo xtask smoke artifacts/Moying-2.0.9-win-x64-dev-Portable.zip
 
 ### GitHub Releases 发版
 
-正式打包后用 `cargo xtask audit` 核对安装包、免安装包和更新签名。使用与产品版本一致的标签，例如 `v2.0.9`。将以下 5 个文件放在同一个 Release 中。建议先以草稿上传完整，再发布为最新正式版。开头几行写面向用户的更新要点，墨影会提取为纯文本摘要。
+正式打包后用 `cargo xtask audit` 核对安装包、免安装包和更新签名。使用与产品版本一致的标签，例如 `v2.0.10`。将以下 5 个文件放在同一个 Release 中。建议先以草稿上传完整，再发布为最新正式版。开头几行写面向用户的更新要点，墨影会提取为纯文本摘要。
 
-- `Moying-2.0.9-win-x64-Setup.exe`、`Moying-2.0.9-win-x64-Setup.exe.sig` 及 `Moying-2.0.9-win-x64-Setup.exe.sha256`
-- `Moying-2.0.9-win-x64-Portable.zip` 及 `Moying-2.0.9-win-x64-Portable.zip.sha256`
+- `Moying-2.0.10-win-x64-Setup.exe`、`Moying-2.0.10-win-x64-Setup.exe.sig` 及 `Moying-2.0.10-win-x64-Setup.exe.sha256`
+- `Moying-2.0.10-win-x64-Portable.zip` 及 `Moying-2.0.10-win-x64-Portable.zip.sha256`
 
 客户端使用 GitHub 的[最新正式发行版接口](https://docs.github.com/en/rest/releases/releases#get-the-latest-release)。安装程序与独立签名必须来自同一次打包，缺少任一文件时不提供在线安装。开发包和并行预览不自动联网检查。
 
